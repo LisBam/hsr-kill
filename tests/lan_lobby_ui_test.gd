@@ -46,6 +46,8 @@ func _ready() -> void:
 	main_menu.set_next_player_count(2)
 	(_main_instance.get_node("%MainMenuPlayerCountInput") as SpinBox).get_line_edit().text = "2"
 	lan_button.pressed.emit()
+	# 入口异步加载规则库；保留冷启动点击，待入口具备渲染条件再核对模态与焦点。
+	await GameDatabase.wait_until_ready()
 	await get_tree().process_frame
 	# 玩家名称只读文本；连接入口只能显示联机设置保存值，不得恢复昵称输入框。
 	var display_name_value: Label = connection_panel.get_node("%LanDisplayNameValue") as Label
@@ -222,17 +224,21 @@ func _ready() -> void:
 	# 崩铁主题大厅边框；切换前记录当前主题结果，确保之后确实发生重绘。
 	var space_surface_style: StyleBoxFlat = online_lobby_panel.get_node("%OnlineLobbySurface").get_theme_stylebox("panel") as StyleBoxFlat
 	GameSettings.set_ui_style(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD)
+	# 主题信号合并到空闲帧，先等待实际广播，再核对重建后的样式。
+	await GameSettings.ui_style_changed
 	await get_tree().process_frame
-	# 高级黑金主题大厅边框；必须使用新增主题的香槟金语义，且不能保留崩铁风格旧颜色。
+	# 局外面板描边按设计保留 30% 不透明度。高级黑金主题大厅边框；必须使用新增主题的香槟金语义，且不能保留崩铁风格旧颜色。
 	var premium_surface_style: StyleBoxFlat = online_lobby_panel.get_node("%OnlineLobbySurface").get_theme_stylebox("panel") as StyleBoxFlat
-	if not premium_surface_style.border_color.is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border")) or premium_surface_style.border_color.is_equal_approx(space_surface_style.border_color):
+	if not premium_surface_style.border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border"), 0.30)) or premium_surface_style.border_color.is_equal_approx(space_surface_style.border_color):
 		_fail("premium_theme_refresh")
 		return
 	GameSettings.set_ui_style(UIStyleRegistry.STYLE_DECADE_WOOD)
+	# 主题信号合并到空闲帧，先等待实际广播，再核对重建后的样式。
+	await GameSettings.ui_style_changed
 	await get_tree().process_frame
 	# 暖木主题大厅边框；必须来自统一主题注册表，不能保留崩铁风格的旧颜色。
 	var wood_surface_style: StyleBoxFlat = online_lobby_panel.get_node("%OnlineLobbySurface").get_theme_stylebox("panel") as StyleBoxFlat
-	if not wood_surface_style.border_color.is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "border")) or wood_surface_style.border_color.is_equal_approx(space_surface_style.border_color):
+	if not wood_surface_style.border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "border"), 0.30)) or wood_surface_style.border_color.is_equal_approx(space_surface_style.border_color):
 		_fail("theme_refresh")
 		return
 	leave_button.pressed.emit()

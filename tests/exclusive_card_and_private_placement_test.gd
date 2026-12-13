@@ -506,6 +506,13 @@ func _test_secret_placement_broadcast_boundary() -> bool:
 	# 被放置的实体；取该玩家手牌中的第一张，只使用稳定 UID。
 	var placed_card: CardInstance = _controller.state.get_player(owner_id).hand[0]
 	var placed_uid: int = placed_card.uid
+	# 强制覆盖该牌曾参与技能的情形，避免角色随机分配或 AI 行动时刻改变导致泄漏用例偶发。
+	var owner: PlayerState = _controller.state.get_player(owner_id)
+	owner.skill_history.append({"skill_id":"privacy_probe", "turn_number":1, "context":{"target_id":owner_id, "mark_id":"probe", "card_uid":placed_uid, "nested":{"card_uids":[placed_uid]}}})
+	# 权威存档仍须完整，公开记录保留次数信息，序列化不得改写原记录。
+	var public_record: Dictionary = (owner.to_dict(owner_id, false).skill_history as Array).back()
+	if public_record.context != {"target_id":owner_id, "mark_id":"probe"} or owner.to_dict(owner_id, true).skill_history.back().context.nested.card_uids != [placed_uid]:
+		return _fail("skill_history_projection")
 	var baseline_hand_size: int = _controller.state.get_player(owner_id).hand.size()
 	var baseline_pile_size: int = _controller.state.draw_pile.size()
 	var baseline_history_size: int = _controller.state.card_move_history.size()
@@ -565,6 +572,7 @@ func _test_secret_placement_broadcast_boundary() -> bool:
 		_collect_snapshot_card_uids(viewer_snapshot, visible_card_uids)
 		if visible_card_uids.has(placed_uid):
 			return _fail("placed_card_uid_leaked_in_snapshot viewer=%d" % player.player_id)
+	owner.skill_history.pop_back()
 	# 位次落地结果用真实牌堆顺序验证；同时把位次 1 也覆盖一次。
 	# 位次是“放置那一刻从顶往下数”的相对位次，因此新的顶牌会把此前所有牌整体下压一位。
 	var previous_top_uid: int = _controller.state.draw_pile.back().uid

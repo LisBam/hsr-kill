@@ -195,7 +195,8 @@ func refresh_ui_style() -> void:
 	_avatar_frame.add_theme_stylebox_override("panel", _make_slot_frame_style())
 	# 当前踢出按钮背景；在主题危险色基础上加深，避免与普通错误提示和高亮操作混淆。
 	var kick_button_color: Color = BattleUIStyle.get_color("danger").darkened(kick_button_darken_amount)
-	MENU_STYLE.apply_interaction_button(_kick_button, kick_button_color, BattleUIStyle.get_color("danger"), true)
+	# 此处需要显式加深的管理按钮底色；主按钮模式会强制用描边色覆盖该参数。
+	MENU_STYLE.apply_interaction_button(_kick_button, kick_button_color, BattleUIStyle.get_color("danger"), false)
 	_kick_button.add_theme_font_size_override("font_size", kick_button_font_size)
 	for state_name: StringName in [&"normal", &"hover", &"pressed", &"focus", &"disabled"]:
 		# 当前踢出按钮状态样式；压缩上下边距后，所有交互状态都保持同一31像素固定高度。

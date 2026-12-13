@@ -109,6 +109,13 @@ func _process(_delta: float) -> void:
 			remaining -= 1
 		if not _viewport_entries.is_empty():
 			break
+	# 若装配已用尽本帧预算，提前发起队首插画的非阻塞准备。下一帧可以直接领取，
+	# 避免单并发下每创建一张牌后又空等一帧才提交下一张；不额外创建视图或提高并发上限。
+	if remaining < maxi(visible_views_per_frame, 1):
+		# 首屏尚未就绪时绝不抢占其加载名额，空队列不请求任何资源。
+		var next_entries: Array[Dictionary] = _buffer_entries if _viewport_entries.is_empty() else _viewport_entries
+		if not next_entries.is_empty():
+			ArtworkLoader.prepare_from_definition(next_entries.front().get("definition", {}))
 	if range_changed or _cover.visible != (not _viewport_entries.is_empty()):
 		_cover.set_loading(not _viewport_entries.is_empty(), _scroll)
 	if _viewport_entries.is_empty() and _buffer_entries.is_empty():

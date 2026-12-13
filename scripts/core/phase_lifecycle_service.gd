@@ -24,7 +24,7 @@ func begin(base_name: String, player_id: int, event_data: Dictionary, parent_eve
 	# 活动生命周期键；实例ID防止旧窗口恢复后覆盖同名新阶段。
 	var lifecycle_key: String = "%d:%s%s" % [player_id, base_name, instance_scope]
 	# 阶段实例；下一序列ID单调递增，即使重开也不会复用旧身份。
-	var lifecycle_context: Dictionary = {"status":"starting", "event_data":event_data.duplicate(true), "parent_event_id":parent_event_id, "lifecycle_id":int(_host._next_rule_sequence_id), "lifecycle_key":lifecycle_key, "source_id":player_id if source_id < 0 else source_id}
+	var lifecycle_context: Dictionary = {"status":"starting", "event_data":event_data.duplicate(true), "parent_event_id":parent_event_id, "lifecycle_id":int(_host._sequence_runtime.next_id), "lifecycle_key":lifecycle_key, "source_id":player_id if source_id < 0 else source_id}
 	_host._started_phase_lifecycles[lifecycle_key] = lifecycle_context
 	# 内容上下文；回调单独保留在服务中，context仅包含可序列化规则数据。
 	var context: Dictionary = _context(base_name, player_id, lifecycle_context)
@@ -51,7 +51,7 @@ func complete(base_name: String, player_id: int, event_data: Dictionary, parent_
 	if str(lifecycle_context.get("status", "body")) != "body":
 		return
 	lifecycle_context["status"] = "ending"
-	lifecycle_context["lifecycle_id"] = int(_host._next_rule_sequence_id)
+	lifecycle_context["lifecycle_id"] = int(_host._sequence_runtime.next_id)
 	lifecycle_context["event_data"] = (lifecycle_context.get("event_data", {}) as Dictionary).duplicate(true)
 	lifecycle_context.event_data.merge(event_data, true)
 	_host._started_phase_lifecycles[lifecycle_key] = lifecycle_context

@@ -1,5 +1,8 @@
 extends Node
 
+## 战斗层语义按当前主题单独覆盖，局外调色板不能作为局内选择状态的预期值。
+const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
+
 ## 停云与限定技状态专项回归。覆盖静态资料、赐福首杀距离、来源死亡清理、光覆单项复原、AI目标及限定技按钮三态。
 
 ## 本测试共用的权威对局控制器；技能、标记、距离与选择均通过正式组件执行。
@@ -259,7 +262,7 @@ func _test_limited_skill_button_colors() -> bool:
 	var unavailable_color: Color = unavailable_style.bg_color
 	var used_color: Color = used_style.bg_color
 	button.queue_free()
-	if available_color != BattleUIStyle.get_color("danger") or selected_style.border_color != BattleUIStyle.get_color("accent") or unavailable_color.get_luminance() >= available_color.get_luminance() or used_color.get_luminance() >= unavailable_color.get_luminance() or used_color.s >= unavailable_color.s:
+	if available_color != BATTLE_STYLE.get_color("danger") or selected_style.border_color != BATTLE_STYLE.get_color("accent") or selected_style.border_width_top != 3 or unavailable_color.get_luminance() >= available_color.get_luminance() or used_color.get_luminance() >= unavailable_color.get_luminance() or used_color.s >= unavailable_color.s:
 		return _fail("limited_skill_button_colors=%s/%s/%s" % [available_color, unavailable_color, used_color])
 	return true
 

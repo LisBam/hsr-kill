@@ -15,6 +15,7 @@ func _run() -> void:
 	await _test_resumed_handler_child()
 	await _test_sequential_cards()
 	await _test_terminal_window_child()
+	await _test_card_damage_rescue_chain()
 	_test_pause_scope()
 	_controller.free()
 	if not _failed:
@@ -262,3 +263,63 @@ func _test_terminal_window_child() -> void:
 	await _settle_nested()
 	_check(observed == [20], "terminal window lost child completion")
 	_check_clean("terminal native child")
+
+
+## 同一张牌跨三次选择。伤害修改技能、求桃与获救后窗口都必须先于外层时机下一个技能。
+func _test_card_damage_rescue_chain() -> void:
+	_reset_controller()
+	_controller.state.get_player(2).hp = 1
+	# 外层虚拟酒与救援桃各自消耗一张实体，归档后不允许残留处理中材料。
+	var material: CardInstance = _add_material()
+	# 唯一救援牌，通过正式响应动作消费，不能直接改写体力。
+	var peach: CardInstance = _add_material("tao")
+	# 按实际进入时机记录顺序；低优先级处理器读取的是子结算完成后的事实。
+	var trace: Array[String] = []
+	# 外层使用事件身份；根节点全程保持开放，救援结束后父牌才允许归档。
+	var outer: Array[int] = []
+	_controller.trigger_manager.subscribe("useCard", self, func(event: RuleEvent) -> void:
+		if _is_outer(event, material.uid):
+			outer.append(_controller.event_scheduler.get_current_event_id())
+			trace.append("use")
+			_controller.damage(0, 2, 1)
+	, 20)
+	_controller.trigger_manager.subscribe("damageBegin1", self, func(event: RuleEvent) -> void:
+		trace.append("modify")
+		_pause_window(event)
+	)
+	_controller.trigger_manager.subscribe("dyingAfter", self, func(event: RuleEvent) -> void:
+		trace.append("rescued")
+		_pause_window(event)
+	)
+	_controller.trigger_manager.subscribe("damageAfter", self, func(_event: RuleEvent) -> void: trace.append("damage_after"))
+	_controller.trigger_manager.subscribe("useCard", self, func(event: RuleEvent) -> void:
+		if _is_outer(event, material.uid):
+			trace.append("use_resume")
+			_check(_controller.state.get_player(2).hp == 1, "parent saw unresolved rescue")
+	)
+	_controller.trigger_manager.subscribe("useCardAfter", self, func(event: RuleEvent) -> void:
+		if _is_outer(event, material.uid):
+			trace.append("use_after")
+	)
+	_controller.execute_virtual_card_use(0, "jiu", [material.uid], [], "", {"ignore_phase_limit":true})
+	await _wait_for_choice()
+	_check(trace == ["use", "modify"] and _controller.state.get_player(2).hp == 1, "damage crossed modifier " + str(trace))
+	_submit_choice()
+	await _wait_for_choice()
+	# 受伤已提交但外层酒没有生效；先核对窗口所有权再通过网络同形的动作往返提交。
+	var pending: Dictionary = _controller._pending_card_choice
+	_check(pending.get("context", {}).get("kind", "") == "dying_response" and _controller.state.get_player(2).hp == 0, "rescue request missing")
+	_check(outer.size() == 1 and _controller.event_scheduler.is_event_pending(outer[0]) and _controller.state.get_player(0).wine_bonus == 0, "outer finalized while dying")
+	# 将动作经过 JSON 数值归一化后交给本机权威入口，重复投递不得关闭下一个询问。
+	var rescue: PlayerAction = PlayerAction.new("choose_cards", 0)
+	rescue.payload = {"request_id":pending.get("request_id", -1), "selected_card_uids":[peach.uid], "selected_target_ids":[], "confirmed":true}
+	_check(_controller.submit_action(PlayerAction.from_dict(JSON.parse_string(JSON.stringify(rescue.to_dict())))), "serialized rescue rejected")
+	await _wait_for_choice()
+	_check(trace == ["use", "modify", "rescued"] and _controller.state.get_player(2).hp == 1, "parent crossed rescued window " + str(trace))
+	_check(not _controller.submit_action(rescue) and _controller.has_pending_card_choice(), "duplicate response consumed next choice")
+	_submit_choice()
+	await _settle_nested()
+	_check(trace == ["use", "modify", "rescued", "damage_after", "use_resume", "use_after"], "rescue continuation order " + str(trace))
+	_check(material.zone == "discard_pile" and peach.zone == "discard_pile" and _controller.state.get_player(0).wine_bonus == 1, "nested costs or outer effect not committed once")
+	_check(outer.size() == 1 and not _controller.event_scheduler.is_event_pending(outer[0]), "outer card leaked")
+	_check_clean("card damage rescue chain")

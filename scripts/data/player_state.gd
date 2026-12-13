@@ -530,6 +530,27 @@ func get_acquired_opportunity_snapshot_rebuild_count() -> int:
 	return _acquired_opportunity_snapshot_rebuild_count
 
 
+## 技能发动属于公开事实，但技能自带的完整上下文可能关联手牌或秘密置牌。
+## 存档和权威推演保留原上下文；广播与回放只公开现有次数判定使用的标量，新增字段默认私有。
+func _serialize_skill_history(reveal_private: bool) -> Array[Dictionary]:
+	if reveal_private:
+		return skill_history.duplicate(true)
+	# 逐项投影而非递归删键，避免嵌套材料、视为牌与后续新增字段穿透。
+	var history: Array[Dictionary] = []
+	for record: Dictionary in skill_history:
+		# 发动身份、回合与事件元信息沿用权威记录，不共享可变上下文。
+		var entry: Dictionary = record.duplicate()
+		# 目标和标记是公开次数检查所需的两个维度。
+		var context: Dictionary = record.get("context", {})
+		entry["context"] = {}
+		if context.get("target_id") is int or context.get("target_id") is float:
+			entry.context["target_id"] = int(context.target_id)
+		if context.get("mark_id") is String:
+			entry.context["mark_id"] = context.mark_id
+		history.append(entry)
+	return history
+
+
 ## 返回适合指定观察者的状态快照；他人只能看到手牌数量，不能看到牌面。
 func to_dict(viewer_id: int = -1, reveal_private: bool = false) -> Dictionary:
 	# 序列化后的装备区；装备属于公共信息，始终包含完整实体牌数据。
@@ -640,7 +661,7 @@ func to_dict(viewer_id: int = -1, reveal_private: bool = false) -> Dictionary:
 		"wheel_duel_lineup_index": wheel_duel_lineup_index if reveal_private or viewer_id == player_id else -1,
 		"wheel_duel_defeated_count": wheel_duel_defeated_count,
 		# 技能发动历史是公开事实；AI用稳定回合号与目标上下文判断“每回合每名角色限一次”。
-		"skill_history": skill_history.duplicate(true),
+		"skill_history": _serialize_skill_history(reveal_private),
 		"skill_history_count": skill_history.size(),
 	}
 	# 「其他角色不可知」的置牌事实：只有使用者本人能读到，因此判定条件同时要求「观察者就是本人」与「权威全量序列化」。

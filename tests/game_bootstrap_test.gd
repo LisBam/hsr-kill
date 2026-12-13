@@ -51,10 +51,20 @@ func _run() -> void:
 		_fail("启动没有进入未开局的正式首页")
 		return
 	await get_tree().process_frame
-	print("GAME_BOOTSTRAP_PASS ", JSON.stringify({"feedback_ms":feedback_ms, "main_ready_ms":(Time.get_ticks_usec() - started) / 1000.0}))
+	# 主场景反馈时刻只包括切换和第一帧，测试清理耗时不应算入启动时间。
+	var main_ready_ms: float = (Time.get_ticks_usec() - started) / 1000.0
 	await GameDatabase.wait_until_ready()
-	main.queue_free()
+	# 在数据库就绪回调退出后由场景树卸载正式场景，监视器保留到释放断言完成。
 	await get_tree().process_frame
+	packed = null
+	get_tree().unload_current_scene()
+	get_tree().current_scene = self
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if is_instance_valid(main) or is_instance_valid(bootstrap):
+		_fail("启动场景未完成释放")
+		return
+	print("GAME_BOOTSTRAP_PASS ", JSON.stringify({"feedback_ms":feedback_ms, "main_ready_ms":main_ready_ms}))
 	get_tree().quit()
 
 

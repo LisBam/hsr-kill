@@ -713,9 +713,9 @@ func _test_round_end_timing_boundary() -> bool:
 	_round_end_dispatch_count = 0
 	_controller.state.current_player_id = 2
 	_controller.state.current_phase = "finish"
-	_controller._current_turn_is_extra = true
+	_controller._turn_order.is_extra = true
 	_controller._continue_after_phase_after(2)
-	_controller._current_turn_is_extra = false
+	_controller._turn_order.is_extra = false
 	if _round_end_dispatch_count != 0:
 		return _fail("round_end_extra_turn_dispatch=%d" % _round_end_dispatch_count)
 	# 收尾：更换对局ID使上面已经登记的阶段切换失效，避免测试退出前在最小状态上开始真实回合。

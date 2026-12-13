@@ -1,5 +1,8 @@
 extends Node
 
+## 战斗层语义按当前主题单独覆盖，局外调色板不能作为局内选择状态的预期值。
+const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
+
 ## 开局自定义专项回归。验证房主设置、全武将座次身份自选、AI武将调整与玩家/AI手气卡流程。
 
 ## 专项集成测试使用的固定玩家人数；1名真人与3名AI可覆盖剩余名额分配和AI调整。
@@ -374,14 +377,20 @@ func _test_character_selection_panel_layout() -> bool:
 		return _fail("seat_from_leader_assignment_completion")
 	# 自选模式候选可视高度；关闭座次身份自选后，候选区应释放原控件占位并扩展到确认按钮上方。
 	var custom_candidate_height: float = candidate_scroll.size.y
-	# 二号位与反贼按钮；选中后字体必须切换为各自边框语义色，形成明确反馈。
+	# 二号位与反贼按钮；选中后检查背景、语义色和可读前景，避免金色实底使用同色文字。
 	selection_panel.call("_select_seat", 2)
 	selection_panel.call("_select_identity", "rebel")
 	# 动态座次按钮映射；二号位按钮应使用主题强调色。
 	var seat_buttons: Dictionary = selection_panel.get("_seat_button_views") as Dictionary
 	# 动态身份按钮映射；反贼按钮应使用绿色身份语义色。
 	var identity_buttons: Dictionary = selection_panel.get("_identity_button_views") as Dictionary
-	if (seat_buttons[2] as Button).get_theme_color("font_color") != BattleUIStyle.get_color("accent") or (identity_buttons["rebel"] as Button).get_theme_color("font_color") != BattleUIStyle.get_color("identity_rebel"):
+	# 已选座次应持续按下，金色实底与文字对比遵循公开的可读性规则。
+	var seat: Button = seat_buttons[2] as Button
+	# 身份按钮保留反贼色和白字，焦点样式不能把文字覆盖成底色。
+	var rebel: Button = identity_buttons["rebel"] as Button
+	# 座次色读取战斗主题，与普通菜单强调色独立。
+	var accent: Color = BATTLE_STYLE.get_color("accent")
+	if not seat.button_pressed or (seat.get_theme_stylebox("normal") as StyleBoxFlat).bg_color != accent or seat.get_theme_color("font_color") != BattleUIStyle.readable_ink(accent) or (rebel.get_theme_stylebox("normal") as StyleBoxFlat).bg_color != BATTLE_STYLE.get_color("identity_rebel") or rebel.get_theme_color("font_color") != Color.WHITE:
 		main_instance.queue_free()
 		return _fail("assignment_selected_feedback")
 	# 全武将模式；主框扩展到视口安全边距，座次身份控件隐藏，全部牌面仍保持1倍原尺寸。

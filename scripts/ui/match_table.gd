@@ -1,5 +1,8 @@
 extends Control
 
+## 统一材料键与有序目标协议；只传递数据，不依赖当前对局、场景或角色。
+const CHOICE_COMBINATIONS = preload("res://scripts/data/choice_combinations.gd")
+
 ## 局内外壳样式；只组织面板与按钮层次，不改变规则语义色和内容尺寸。
 const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
 ## 未配置座次语义色时保留场景原金色；仅用于旧主题兼容，不影响座位排序。
@@ -3560,7 +3563,7 @@ func _get_selectable_target_ids() -> Array[int]:
 func _get_inline_combination_target_ids(target_mapping: Dictionary, selected_card_uids: Array[int], fallback_target_ids: Array[int]) -> Array[int]:
 	# 已声明的完整材料组合；山倾通过该数组让界面无需解析字典键即可判断前缀兼容性。
 	var valid_card_combinations: Array = (_inline_card_choice.get("context", {}) as Dictionary).get("valid_card_combinations", []) as Array
-	if valid_card_combinations.is_empty():
+	if not (_inline_card_choice.get("context", {}) as Dictionary).has("valid_card_combinations"):
 		return fallback_target_ids
 	# 当前目标位置；已选目标按点击顺序形成完整目标数组前缀。
 	var target_position: int = _selected_target_ids.size()
@@ -3568,18 +3571,11 @@ func _get_inline_combination_target_ids(target_mapping: Dictionary, selected_car
 	var result: Array[int] = []
 	for card_combination_variant: Variant in valid_card_combinations:
 		# 当前完整材料组合；只要包含已选材料前缀即可继续展示其目标。
-		var card_combination: Array[int] = []
-		for card_uid_variant: Variant in card_combination_variant as Array:
-			card_combination.append(int(card_uid_variant))
-		var contains_selected_cards: bool = true
-		for selected_card_uid: int in selected_card_uids:
-			if not card_combination.has(selected_card_uid):
-				contains_selected_cards = false
-				break
-		if not contains_selected_cards:
+		var card_combination: Array = card_combination_variant as Array
+		if not CHOICE_COMBINATIONS.contains_materials(card_combination, selected_card_uids):
 			continue
 		# 当前材料组合对应的完整目标数组；缺失映射时禁止回退到全部目标。
-		var target_combinations: Array = target_mapping.get(_make_card_combination_key(card_combination), []) as Array
+		var target_combinations: Array = target_mapping.get(CHOICE_COMBINATIONS.material_key(card_combination), []) as Array
 		for target_combination_variant: Variant in target_combinations:
 			# 当前有序目标组合；目标位置超出长度时表示该组合已完成，不能再添加目标。
 			var target_combination: Array = target_combination_variant as Array
@@ -3598,17 +3594,6 @@ func _get_inline_combination_target_ids(target_mapping: Dictionary, selected_car
 					result.append(next_target_id)
 	return result
 
-
-## 将材料UID集合规范化为稳定组合键；排序只影响映射查询，不改变玩家点击顺序。
-func _make_card_combination_key(card_uids: Array[int]) -> String:
-	# 排序后的UID副本；同一材料组合无论点击先后都命中同一键。
-	var normalized_uids: Array[int] = card_uids.duplicate()
-	normalized_uids.sort()
-	# 字符串键；网络快照经过JSON化后仍保持一致。
-	var key_parts: Array[String] = []
-	for card_uid: int in normalized_uids:
-		key_parts.append(str(card_uid))
-	return ",".join(key_parts)
 
 
 ## 返回当前卡牌是否由规则层自动展开全体目标；此类牌仍禁止武将牌点击改目标，但会用展开结果做预览暗置。
@@ -4701,27 +4686,10 @@ func _is_inline_candidate_compatible(candidate_uid: int) -> bool:
 		return false
 	# 选择上下文；组合约束由技能源码预先计算，界面只判断选择前缀。
 	var context: Dictionary = _inline_card_choice.get("context", {}) as Dictionary
-	# 完整合法组合；空数组表示所有基础候选可自由组合。
-	var valid_card_combinations: Array = context.get("valid_card_combinations", []) as Array
-	if valid_card_combinations.is_empty():
-		return true
-	# 待验证选择前缀；新候选只在至少一条完整组合中与全部已选牌共同出现时可用。
+	# 只有未声明白名单时可自由组合。显式空数组不得表现为任意牌均可选择。
 	var tentative_selection: Array[int] = _inline_selected_card_uids.duplicate()
 	tentative_selection.append(candidate_uid)
-	for combination_variant: Variant in valid_card_combinations:
-		# 当前完整合法组合；元素转换为整数UID后进行成员匹配。
-		var combination: Array[int] = []
-		for card_uid_variant: Variant in combination_variant as Array:
-			combination.append(int(card_uid_variant))
-		# 当前组合是否包含全部选择前缀；成员顺序不影响寒鸦等组合规则。
-		var contains_all_selected: bool = true
-		for selected_uid: int in tentative_selection:
-			if not combination.has(selected_uid):
-				contains_all_selected = false
-				break
-		if contains_all_selected:
-			return true
-	return false
+	return CHOICE_COMBINATIONS.can_extend(context, tentative_selection)
 
 
 ## 返回可自动选中的装备触发UID；兼容普通装备触发equipment_uid与八卦阵优先响应immediate_response_equipment_uid。

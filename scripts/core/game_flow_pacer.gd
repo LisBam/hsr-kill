@@ -58,8 +58,7 @@ func has_pending_skill_interval() -> bool:
 
 ## 等待指定秒数后尝试执行任务；普通流程计时器服从场景树暂停，process_always任务可在暂停期间完成已展示的固定等待。
 func _run_after_delay(task_key: String, task_token: int, delay_seconds: float, callback: Callable, process_always: bool) -> void:
-	await get_tree().create_timer(delay_seconds, process_always).timeout
-	_execute_if_current(task_key, task_token, callback)
+	get_tree().create_timer(delay_seconds, process_always).timeout.connect(_execute_if_current.bind(task_key, task_token, callback), CONNECT_ONE_SHOT)
 
 
 ## 仅执行仍为该业务键最新版本的回调；执行前删除登记值，允许回调继续安排下一阶段。

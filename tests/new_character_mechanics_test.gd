@@ -90,6 +90,8 @@ func _run() -> void:
 		return
 	if not _test_ai_active_skill_progress_recovery():
 		return
+	if not _test_constrained_choice_budget():
+		return
 	if not _test_ai_choice_fallback_integrity():
 		return
 	if not await _test_himeko_card_use_linghang_choice_resumption():
@@ -206,9 +208,7 @@ func _reset_state(player_count: int) -> void:
 	_controller._active_extra_discard_phase.clear()
 	_controller._active_independent_play_phase.clear()
 	# 专项场景之间清空额外回合队列与恢复栈，避免前一技能登记的回合在后一场景收尾时被消费。
-	_controller._extra_turn_queue.clear()
-	_controller._extra_turn_resume_player_ids.clear()
-	_controller._current_turn_is_extra = false
+	_controller._turn_order.reset()
 	_controller._extra_play_phase_counts.clear()
 	_controller._extra_play_phase_returns_to_finish.clear()
 	_controller._extra_play_phase_return_points.clear()
@@ -3885,3 +3885,58 @@ func _fail(message: String) -> bool:
 	printerr("NEW_CHARACTER_MECHANICS_FAIL %s" % message)
 	get_tree().quit(1)
 	return false
+
+
+## 请求同时用于判定是否有解和 AI 枚举。仅在候选尾部合法时仍应找到解，且预算只计入实际合法项。
+func _test_constrained_choice_budget() -> bool:
+	_reset_state(2)
+	# 超过默认 256 种双选组合的最小测试规模之一，尾部合法对不应被截掉。
+	const COUNT: int = 24
+	# 编号从 1 连续递增，末两项组合在全部 276 种组合的最后。
+	var candidates: Array[Dictionary] = []
+	for uid: int in range(1, COUNT + 1):
+		candidates.append({"uid":uid})
+	# 无效、逆序及重复白名单项验证过滤和去重；目标顺序不能随材料归一化一起排序。
+	var context: Dictionary = {"valid_card_combinations":[[1, 99], [24, 23], [23, 24]], "target_combinations_by_card_combination":{"23,24":[[1, 0]]}}
+	# 接入正式动作枚举，必须给出唯一可提交的有序结果。
+	var request: Dictionary = {"request_id":701, "chooser_id":0, "choice_type":"card_target", "min_card_select":2, "max_card_select":2, "min_target_select":2, "max_target_select":2, "target_ids":[0, 1], "candidates":candidates, "context":context}
+	# 选牌动作只含权威材料，未授权的组合和重复顺序不能占据预算。
+	var actions: Array[Dictionary] = _controller._build_card_choice_actions(request)
+	if actions.size() != 1 or actions[0].payload.selected_card_uids != [23, 24] or actions[0].payload.selected_target_ids != [1, 0]:
+		return _fail("choice_budget=%s" % [actions])
+	# 同一规则经过 JSON 恢复后，逆序点击材料仍应匹配，逆序目标则必须被拒绝。
+	var choice: ChoiceRequest = ChoiceRequest.new(99, 0, "card_target")
+	choice.request_id = 701
+	choice.card_ids = [1, 23, 24]
+	choice.target_ids = [0, 1]
+	choice.min_card_count = 2
+	choice.max_card_count = 2
+	choice.min_target_count = 2
+	choice.max_target_count = 2
+	choice.active_context = JSON.parse_string(JSON.stringify(context)) as Dictionary
+	# 通过同一请求反复验证，不消费令牌，隔离协议校验与结算调度。
+	var response: ChoiceResponse = ChoiceResponse.new(701, 99, 0, true)
+	response.card_ids = [24, 23]
+	response.target_ids = [1, 0]
+	if not choice.validate_response(response).is_empty() or response.card_ids != [24, 23]:
+		return _fail("choice_material_order")
+	response.target_ids = [0, 1]
+	if choice.validate_response(response).is_empty():
+		return _fail("choice_target_order")
+	# 多个合法组按原候选位置排列；白名单顺序和 JSON 浮点类型均不能改变结果。
+	context["valid_card_combinations"] = [[24, 23], [3, 1], [2, 1]]
+	context["target_combinations_by_card_combination"] = {"1,2":[[1, 0], [0, 1]], "1,3":[[1, 1], [99, 0], [0, 1]], "23,24":[[1, 0]]}
+	actions = _controller._build_card_choice_actions(JSON.parse_string(JSON.stringify(request)) as Dictionary)
+	if actions.size() != 4 or actions[0].payload.selected_card_uids != [1, 2] or actions[1].payload.selected_target_ids != [0, 1] or actions[2].payload.selected_card_uids != [1, 3] or actions[3].payload.selected_card_uids != [23, 24]:
+		return _fail("choice_group_order=%s" % [actions])
+	request["max_card_select"] = 1
+	request["min_card_select"] = 1
+	request["context"] = {"valid_card_combinations":[[24]], "valid_target_combinations":[[1, 0]]}
+	actions = _controller._build_card_choice_actions(request)
+	if actions.size() != 1 or actions[0].payload.selected_card_uids != [24] or actions[0].payload.selected_target_ids != [1, 0]:
+		return _fail("choice_single_constraint=%s" % [actions])
+	# 与牌桌共用的前缀协议，空白名单与无约束、重复材料与不同材料必须可区分。
+	const COMBINATIONS = preload("res://scripts/data/choice_combinations.gd")
+	if COMBINATIONS.can_extend({"valid_card_combinations":[]}, [1]) or not COMBINATIONS.can_extend({}, [1]) or COMBINATIONS.can_extend(context, [1, 1]) or not COMBINATIONS.can_extend(context, [2, 1]):
+		return _fail("choice_prefix_constraint")
+	return true

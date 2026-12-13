@@ -343,10 +343,7 @@ func _test_serial_performance_end_to_end() -> bool:
 	_controller.state.current_phase = "finish"
 	_controller.state.round_number = 31
 	_controller.state.turn_number = 4
-	_controller._current_turn_is_extra = false
-	_controller._extra_turn_queue.clear()
-	_controller._extra_turn_resume_player_ids.clear()
-	_controller._pending_turn_start_context.clear()
+	_controller._turn_order.reset()
 	# 参演技能；期望按编号升序执行：编号100（玩家1）→ 编号144（玩家2）→ 编号200（玩家0）。
 	_install_joy_skills({0:[["test_joy_b", 200]], 1:[["test_joy_c", 100]], 2:[["test_joy_a", 144]]})
 	# 机缘不参与本用例；概率置0保证机缘判定不接管流程，同时保留其随机数消耗行为。

@@ -129,9 +129,7 @@ func _reset_state(player_count: int) -> void:
 	_controller._active_extra_discard_phase.clear()
 	_controller._active_independent_play_phase.clear()
 	# 专项场景之间清空额外回合队列与恢复栈，避免前一技能登记的回合在后一场景收尾时被消费。
-	_controller._extra_turn_queue.clear()
-	_controller._extra_turn_resume_player_ids.clear()
-	_controller._current_turn_is_extra = false
+	_controller._turn_order.reset()
 	_controller._extra_play_phase_counts.clear()
 	_controller._extra_play_phase_returns_to_finish.clear()
 	_controller._extra_play_phase_return_points.clear()
@@ -558,7 +556,7 @@ func _test_wansi_extra_turn() -> bool:
 	# 取消不发动；不登记任何待执行效果，也不消耗本回合额度。
 	if not _submit_pending_choice(0, [], [], false):
 		return false
-	if _controller.get_starring_role_player_id() != -1 or not _controller._extra_turn_queue.is_empty():
+	if _controller.get_starring_role_player_id() != -1 or not _controller._turn_order.queued.is_empty():
 		return _fail("wansi_cancel_effect starring=%d" % _controller.get_starring_role_player_id())
 	# 用护盾吸收一次伤害：体力仍为1且再次触发确认，证明取消没有消耗本回合额度。
 	ren.shield = 3
@@ -568,19 +566,19 @@ func _test_wansi_extra_turn() -> bool:
 	# 确认发动；伤害当刻不执行任何效果，只登记待执行的回合号。
 	if not _submit_pending_choice(0, [], [], true, "wansi_confirm_yes"):
 		return false
-	if _controller.get_starring_role_player_id() != -1 or not _controller._extra_turn_queue.is_empty():
-		return _fail("wansi_immediate_effect starring=%d queue=%s" % [_controller.get_starring_role_player_id(), _controller._extra_turn_queue])
+	if _controller.get_starring_role_player_id() != -1 or not _controller._turn_order.queued.is_empty():
+		return _fail("wansi_immediate_effect starring=%d queue=%s" % [_controller.get_starring_role_player_id(), _controller._turn_order.queued])
 	# 本回合结束后兑现两段效果：先成为主演，再登记一个额外回合。
 	_controller._emit_rule_timing("phaseAfter", 0, 0, 0, {"turn_number":_controller.state.turn_number})
 	if _controller.get_starring_role_player_id() != 0:
 		return _fail("wansi_not_starring=%d" % _controller.get_starring_role_player_id())
-	if not _controller._extra_turn_queue.has(0):
-		return _fail("wansi_no_extra_turn queue=%s" % _controller._extra_turn_queue)
+	if not _controller._turn_order.queued.has(0):
+		return _fail("wansi_no_extra_turn queue=%s" % _controller._turn_order.queued)
 	# 同一个回合号只兑现一次；重复派发本回合结束时机不会再次登记额外回合。
-	_controller._extra_turn_queue.clear()
+	_controller._turn_order.queued.clear()
 	_controller._emit_rule_timing("phaseAfter", 0, 0, 0, {"turn_number":_controller.state.turn_number})
-	if not _controller._extra_turn_queue.is_empty():
-		return _fail("wansi_double_settlement queue=%s" % _controller._extra_turn_queue)
+	if not _controller._turn_order.queued.is_empty():
+		return _fail("wansi_double_settlement queue=%s" % _controller._turn_order.queued)
 	# 他人回合受伤：这是本技能最常见的触发方式（被对手打到1点体力）。
 	# 登记必须绑定“受伤所在的那个回合”，因此该回合结束时同样要兑现两段效果；
 	# 若只订阅持有者自己的回合，这里的登记在对手回合结束收不到时机、等到自己回合时回合号又已变化，永远不会兑现。
@@ -599,14 +597,14 @@ func _test_wansi_extra_turn() -> bool:
 		return false
 	# 与登记回合无关的第三个角色回合结束时不兑现，避免退化成“随便谁的回合结束都生效”。
 	_controller._emit_rule_timing("phaseAfter", 2, 2, 2, {"turn_number":_controller.state.turn_number})
-	if _controller.get_starring_role_player_id() != -1 or not _controller._extra_turn_queue.is_empty():
-		return _fail("wansi_unrelated_turn_settled starring=%d queue=%s" % [_controller.get_starring_role_player_id(), _controller._extra_turn_queue])
+	if _controller.get_starring_role_player_id() != -1 or not _controller._turn_order.queued.is_empty():
+		return _fail("wansi_unrelated_turn_settled starring=%d queue=%s" % [_controller.get_starring_role_player_id(), _controller._turn_order.queued])
 	# 该登记所属的1号回合结束：必须在这里兑现，而不是等到0号自己的回合。
 	_controller._emit_rule_timing("phaseAfter", 1, 1, 1, {"turn_number":_controller.state.turn_number})
 	if _controller.get_starring_role_player_id() != 0:
 		return _fail("wansi_other_turn_not_starring=%d" % _controller.get_starring_role_player_id())
-	if not _controller._extra_turn_queue.has(0):
-		return _fail("wansi_other_turn_no_extra_turn queue=%s" % _controller._extra_turn_queue)
+	if not _controller._turn_order.queued.has(0):
+		return _fail("wansi_other_turn_no_extra_turn queue=%s" % _controller._turn_order.queued)
 	return true
 
 

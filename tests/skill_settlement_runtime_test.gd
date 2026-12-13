@@ -167,9 +167,9 @@ func _test_resume_wakeup_liveness_after_early_return() -> bool:
 		return _fail("liveness_initial_schedule_missing")
 	# 模拟入口次序：先作废旧唤醒，再同步排空；深度门控让本次排空在消费前立即返回。
 	_controller._invalidate_scheduled_settlement_resume()
-	_controller._rule_sequence_execution_depth += 1
+	_controller._sequence_runtime.executing.append(-1)
 	_controller.resume_settlement_pipeline()
-	_controller._rule_sequence_execution_depth -= 1
+	_controller._sequence_runtime.executing.pop_back()
 	# 队列仍有待办且当前没有任何门控在等待外部输入，因此必须重新登记唯一唤醒。
 	if _controller._deferred_skill_settlements.is_empty():
 		return _fail("liveness_queue_unexpectedly_drained")

@@ -212,6 +212,10 @@ func _run() -> void:
 	if not await _wait_until(func() -> bool: return (main_instance.get("_card_views") as Dictionary).has(FIRST_HAND_UID) and (main_instance.get("_card_views") as Dictionary).has(SECOND_HAND_UID)):
 		_fail("virtual_hand_reuse_return")
 		return
+	# 快照断言结束后等待启动任务收尾，再关闭场景，避免资源加载仍在运行时退出进程。
+	await GameDatabase.wait_until_ready()
+	main_instance.queue_free()
+	await get_tree().process_frame
 	print("VIRTUAL_HAND_CHOICE_PASS")
 	get_tree().quit(0)
 

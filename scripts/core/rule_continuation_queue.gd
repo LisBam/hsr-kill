@@ -3,7 +3,7 @@ extends RefCounted
 
 ## 规则续接栈。同步规则在插入异步选择前保存可序列化后续步骤，最内层事件完成后按后进先出顺序恢复。
 
-## 下一条续接记录的稳定编号；从1递增，0与负数始终表示无效记录，重新开局时恢复默认值。
+## 下一条续接记录的稳定编号；从1递增，0与负数始终表示无效记录，重新开局不复用旧编号。
 var _next_continuation_id: int = 1
 
 ## 尚未恢复的续接记录；数组尾部是最内层中断点，记录只包含稳定类型和可序列化上下文。
@@ -36,7 +36,7 @@ func pop() -> Dictionary:
 		return {}
 	# 最内层续接记录；后进先出保证嵌套选择先恢复直接父事件，再恢复更外层流程。
 	var continuation: Dictionary = _continuations.pop_back() as Dictionary
-	return continuation.duplicate(true)
+	return continuation
 
 
 ## 返回最内层续接记录的深拷贝但不移除；结算管线可据此让模式边界等待技能后续先完成。
@@ -44,6 +44,18 @@ func peek() -> Dictionary:
 	if _continuations.is_empty():
 		return {}
 	return (_continuations.back() as Dictionary).duplicate(true)
+
+
+## 在同步步骤热路径只核对自己的槽位，避免复制整条已访问上下文。
+func is_top(continuation_id: int) -> bool:
+	return not _continuations.is_empty() and int(_continuations.back().continuation_id) == continuation_id
+
+
+## 只在最内层记录为规则步骤时返回对应正整数身份，其他类型与空栈均返回 -1。
+func top_sequence_id() -> int:
+	if _continuations.is_empty() or _continuations.back().continuation_type != "rule_sequence":
+		return -1
+	return int(_continuations.back().context.get("sequence_id", -1))
 
 
 ## 按稳定编号移除一条尚未恢复的记录；用于子事件同步完成时撤销父流程预先登记的保险续接点。
@@ -86,10 +98,9 @@ func to_array() -> Array[Dictionary]:
 	return result
 
 
-## 清空旧对局全部续接并重置稳定编号；重新开局、终局和半成品开局失败都必须调用。
+## 清空旧对局全部续接并保留编号水位；重新开局、终局和半成品开局失败都必须调用。
 func reset() -> void:
 	_continuations.clear()
-	_next_continuation_id = 1
 
 
 ## 将已登记内容安排在当前结算栈之后；适用于换将与回合交接，不影响普通子内容的后进先出。

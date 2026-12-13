@@ -347,9 +347,9 @@ func _test_liveness_hook_after_early_return() -> bool:
 	_controller.request_developer_effect(DeveloperEffectService.EFFECT_GAIN_SHIELD, 0, 1)
 	# 模拟入口次序：先作废旧唤醒，再用规则序列深度门控让本次排空在消费前立即返回。
 	_controller._invalidate_scheduled_settlement_resume()
-	_controller._rule_sequence_execution_depth += 1
+	_controller._sequence_runtime.executing.append(-1)
 	_controller.resume_settlement_pipeline()
-	_controller._rule_sequence_execution_depth -= 1
+	_controller._sequence_runtime.executing.pop_back()
 	# 队列仍有待办且没有等待外部输入，因此必须重新登记唯一唤醒。
 	if _controller.get_developer_effect_pending_count() != 1:
 		return _fail("liveness_queue_unexpectedly_drained=%d" % _controller.get_developer_effect_pending_count())

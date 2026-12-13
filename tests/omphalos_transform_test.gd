@@ -523,7 +523,7 @@ func _test_lunhui_and_yongjie_return() -> bool:
 	# 忠臣2因轮回离场且忠臣3保持既有离场；原文已移除翻面效果，反贼1必须保持正面。
 	if owner.character_id != "kaesilanna" or owner.max_hp != 5 or owner.hp != 5 or not owner.equipment_area_abolished or not owner.judgment_area_abolished or not _controller.get_player_mark(0, "huozhong").is_empty():
 		return _fail("lunhui_owner=%s/%d/%d" % [owner.character_id, owner.max_hp, owner.hp])
-	if not _controller.state.get_player(2).out_of_game or not _controller.state.get_player(3).out_of_game or _controller.state.get_player(1).out_of_game or _controller.state.get_player(1).face_down or not _controller._extra_turn_queue.has(0):
+	if not _controller.state.get_player(2).out_of_game or not _controller.state.get_player(3).out_of_game or _controller.state.get_player(1).out_of_game or _controller.state.get_player(1).face_down or not _controller._turn_order.queued.has(0):
 		return _fail("lunhui_others")
 	if _controller.get_skill_instance(0, "yongjie") == null or _controller.get_skill_instance(0, "lunhui") != null:
 		return _fail("lunhui_skill_replace")

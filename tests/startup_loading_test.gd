@@ -61,5 +61,18 @@ func _ready() -> void:
 	assert(synchronous_cards.keys() == card_ids, "直接同步读取应得到完整后台结果")
 	separate_database.queue_free()
 	await get_tree().process_frame
+	# 页面隐藏后停止请求新插画，只等待原后台任务被领取，不能带着挂起的引擎任务退出。
+	main.hide()
+	for cleanup_frame: int in range(120):
+		if ArtworkLoader.poll_pending() == 0:
+			break
+		await get_tree().process_frame
+	if ArtworkLoader.poll_pending() != 0:
+		printerr("FAIL 未能回收插画加载任务")
+		get_tree().quit(1)
+		return
+	main.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	print("STARTUP_LOADING_PASS")
 	get_tree().quit()

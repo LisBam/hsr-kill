@@ -126,7 +126,7 @@ func dispatch(event: RuleEvent, start_player_id: int, seat_order: Array[int], pa
 	if event == null:
 		return null
 	# 同一RuleEvent对象在自身回调返回前不得再次派发，否则同一技能会无限重入。
-	if _active_dispatch_events.has(event):
+	if _active_dispatch_events.has(event) or is_dispatch_deferred(event):
 		event.cancel("trigger_reentrant_event")
 		_record_dispatch_fault("trigger_reentrant_event", event)
 		return event
@@ -212,6 +212,9 @@ func _dispatch_arranged(event: RuleEvent, arranged: Array[Dictionary], start_ind
 		if not is_instance_valid(owner):
 			continue
 		# 当前动态条件；前一项效果可能已经改变状态，因此恢复前仍需重新校验。
+		if not _matches_role(entry, event):
+			continue
+		# 只复核快照中的订阅，满足条件的新注册留到下一次时机。
 		var condition: Callable = entry.get("condition", Callable()) as Callable
 		if condition.is_valid() and not bool(condition.call(event)):
 			continue
@@ -253,37 +256,15 @@ func _store_deferred_dispatch(event: RuleEvent, arranged: Array[Dictionary], nex
 		_deferred_dispatches.append(deferred_entry)
 
 
-## 恢复最早暂停的有序触发续列；返回 true 表示仍有选择、嵌套子时机或预算续列等待，调用方应再次让统一结算管线取得控制权。
-## 嵌套时机中的“最早”按直接父子关系解释为最内层未完成续列；同一时机内部仍保持初次确定的座次顺序。
+## 最内层先恢复。两种入口共用相同的候选复核、预算和终态清理，遇到再次等待即交还控制权。
 func resume_deferred(pause_condition: Callable = Callable()) -> bool:
 	while not _deferred_dispatches.is_empty():
-		# 当前续列；先进先出保证嵌套时机也遵循原始触发先后。
-		# 跨嵌套层级按后进先出恢复直接子时机；同一时机内部处理器仍按原始触发先后执行。
-		var deferred_dispatch: Dictionary = _deferred_dispatches.pop_back() as Dictionary
-		# 原规则事件；事件可能已因终局或规则取消终止，此时不再执行任何后续技能。
-		var event: RuleEvent = deferred_dispatch.get("event") as RuleEvent
-		if event == null or event.is_terminal():
-			continue
-		# 初次派发确定的处理器副本；不重新 arrange，避免选择期间新增订阅改变本时机顺序。
-		var arranged: Array[Dictionary] = []
-		for entry_variant: Variant in deferred_dispatch.get("entries", []) as Array:
-			arranged.append(entry_variant as Dictionary)
-		# 下一项索引；已经完成的技能不会在恢复后重复询问。
-		var next_index: int = int(deferred_dispatch.get("next_index", 0))
-		# 已有新的选择等待时保持原续列顺序，不调用任何后续技能。
-		if (pause_condition.is_valid() and bool(pause_condition.call())) or (content_wait_condition.is_valid() and bool(content_wait_condition.call(event))):
-			_deferred_dispatches.append(deferred_dispatch)
+		if resume_next_deferred(pause_condition):
 			return true
-		if _execute_arranged_slice(event, arranged, next_index, pause_condition):
-			return true
-		event.data.erase("_trigger_dispatch_deferred")
-		if not event.is_terminal():
-			event.finish()
 	return false
 
 
-## 只恢复最内层的一条有序触发续列；调用方可在每条续列之间优先处理其新建的判定等子流程，避免越过父时机。
-## 返回 true 表示本条续列恢复期间仍存在选择、嵌套子时机或预算续列；没有续列或同步完成时返回 false。
+## 只推进一段，供结算管线在各段之间重新检查子结算。返回 true 表示本段仍需等待。
 func resume_next_deferred(pause_condition: Callable = Callable()) -> bool:
 	if _deferred_dispatches.is_empty():
 		return false
@@ -291,16 +272,17 @@ func resume_next_deferred(pause_condition: Callable = Callable()) -> bool:
 	var deferred_dispatch: Dictionary = _deferred_dispatches.pop_back() as Dictionary
 	# 原规则事件；终止或失效事件无需恢复，直接视为本条续列完成。
 	var event: RuleEvent = deferred_dispatch.get("event") as RuleEvent
-	if event == null or event.is_terminal():
+	if event == null:
+		return false
+	if event.is_terminal():
+		event.data.erase("_trigger_dispatch_deferred")
 		return false
 	# 已有新选择时不能执行任何处理器；把原续列放回栈顶等待下一次恢复。
 	if (pause_condition.is_valid() and bool(pause_condition.call())) or (content_wait_condition.is_valid() and bool(content_wait_condition.call(event))):
 		_deferred_dispatches.append(deferred_dispatch)
 		return true
 	# 初次派发时已经固定的处理器顺序；恢复时不得重新排列或引入新注册项。
-	var arranged: Array[Dictionary] = []
-	for entry_variant: Variant in deferred_dispatch.get("entries", []) as Array:
-		arranged.append(entry_variant as Dictionary)
+	var arranged: Array[Dictionary] = deferred_dispatch.entries
 	# 下一项处理器索引；已经完成的技能不会重复询问或再次执行。
 	var next_index: int = int(deferred_dispatch.get("next_index", 0))
 	if _execute_arranged_slice(event, arranged, next_index, pause_condition):
@@ -353,6 +335,7 @@ func abort_all_deferred_dispatches(reason: String = "trigger_dispatch_aborted") 
 			continue
 		if not event.is_terminal():
 			event.cancel(reason)
+		event.data.erase("_trigger_dispatch_deferred")
 		aborted_events.append(event)
 	_deferred_dispatches.clear()
 	return aborted_events.size()
@@ -412,3 +395,11 @@ func _record_dispatch_fault(reason: String, event: RuleEvent) -> void:
 		"fault_count":_fault_count,
 	}
 	dispatch_faulted.emit(_last_fault.duplicate(true))
+
+
+## 终局连同步回调也要失效，防止回调返回后又登记续列。普通切片超限只清理等待项。
+func abort_dispatches(reason: String) -> void:
+	for event: RuleEvent in _active_dispatch_events:
+		if not event.is_terminal():
+			event.cancel(reason)
+	abort_all_deferred_dispatches(reason)

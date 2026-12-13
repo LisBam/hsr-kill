@@ -1,6 +1,18 @@
 class_name MatchController
 extends Node
 
+## 枚举器只接收请求、预算与无材料技能查询，无权修改当前对局。
+const CHOICE_ACTION_BUILDER = preload("res://scripts/core/choice_action_builder.gd")
+
+## 统一材料键与有序目标协议；只传递数据，不依赖当前对局、场景或角色。
+const CHOICE_COMBINATIONS = preload("res://scripts/data/choice_combinations.gd")
+
+## 队列组件只决定额外回合插入与返回座位，不驱动表现层或推进时机。
+const TURN_ORDER = preload("res://scripts/core/turn_order.gd")
+
+## 步骤运行时复用控制器的唯一规则续接栈，负责直接子内容和等待条件。
+const SEQUENCE_RUNTIME = preload("res://scripts/core/rule_sequence_runtime.gd")
+
 ## 濒死开始与获救收尾组件；共用规则步骤调度，不单独维护恢复栈。
 const DYING_RESOLUTION_SERVICE_SCRIPT = preload("res://scripts/core/dying_resolution_service.gd")
 
@@ -487,7 +499,7 @@ var _primary_offline_human_player_id: int = -1
 
 ## 回合操控登记的过程性回合索引；键为被操控者稳定 player_id，值为 {turn_player_id, turn_number}。
 ## 权威事实始终是 PlayerState.turn_input_delegate_id，本字典只是因为字段本身无法表达“登记发生在哪个回合”
-## 而存在的匹配数据（性质同 _extra_turn_queue），只用于跨回合安全到期：无关角色的回合结束不得清除别人的登记。
+## 而存在的匹配数据，只用于跨回合安全到期：无关角色的回合结束不得清除别人的登记。
 ## 它不进观察者快照、不进权威存档、不进回放；存档恢复后为空时以“当前回合结束无条件清除”为安全回退，
 ## 只可能提前一轮到期，不会产生永久残留。修改它的匹配条件会直接影响到期时点，必须与登记写入点成对维护。
 var _turn_input_delegation_turns: Dictionary = {}
@@ -714,14 +726,8 @@ var _hand_view_as_turn_expiries: Dictionary = {}
 ## 活动的可暂停步骤内容；键为单调序列ID，只有内存持有Callable，续接队列只保存ID与游标。
 var _rule_sequences: Dictionary = {}
 
-## 下一步骤序列身份；跨重开保持单调，旧选择不能命中新序列。
-var _next_rule_sequence_id: int = 1
-
-## 当前正在执行内容步骤的调用深度；同步AI应答只回写结果，不允许在回调返回前重入续接管线。
-var _rule_sequence_execution_depth: int = 0
-
-## 当前正在执行回调的步骤身份；登记原生子内容后，下一步等待其完整归档。
-var _active_rule_sequence_ids: Array[int] = []
+## 同步执行路径只由步骤组件维护，深度取自栈长，不另计可漂移的计数器。
+var _sequence_runtime: SEQUENCE_RUNTIME = SEQUENCE_RUNTIME.new(self)
 
 ## 已成功进入 Begin 的阶段生命周期集合；键为“玩家ID:阶段名”，防止跳过或取消阶段伪造 End 与 After。
 var _started_phase_lifecycles: Dictionary = {}
@@ -774,17 +780,8 @@ var _judgment_request_sequence: int = 0
 ## 对局级暂停在事件运行时持有的全局 token；-1表示当前没有同步阻塞事件栈。
 var _gameplay_event_pause_token: int = -1
 
-## 等待执行的额外完整回合角色队列；角色 ID 按技能结算顺序追加，死亡角色在执行前安全跳过。
-var _extra_turn_queue: Array[int] = []
-
-## 额外回合结束后需要恢复的原行动角色栈；最外层记录原当前角色的正常下家。
-var _extra_turn_resume_player_ids: Array[int] = []
-
-## 回合开始前机缘立即执行额外回合时待恢复的待开始回合上下文；键为玩家ID与starts_new_round，空字典表示额外回合链结束后恢复正常下家。
-var _pending_turn_start_context: Dictionary = {}
-
-## 当前回合是否属于额外回合；用于阻止额外回合结束时错误按该角色座次推进正常轮转。
-var _current_turn_is_extra: bool = false
+## 回合链状态按对局隔离；新局为空，普通与机缘前奏共享同一个返回点管理器。
+var _turn_order: TURN_ORDER = TURN_ORDER.new()
 
 ## 每名角色等待执行的额外出牌阶段数量；键为玩家 ID，值为尚未消费的正整数次数。
 var _extra_play_phase_counts: Dictionary = {}
@@ -1084,14 +1081,13 @@ func get_stall_diagnostics() -> Dictionary:
 	# 续接栈顶规则序列记录的外层阶段身份；-1表示该序列不属于任何独立额外出牌阶段。
 	# 只有“屏障成立 + 阶段归属延后条目数量大于0”同时出现才是本次修复针对的活锁前兆，因此三个值必须一起暴露。
 	var diagnostics_top_sequence_phase_id: int = -1
-	var diagnostics_top_continuation: Dictionary = _rule_continuations.peek()
-	if str(diagnostics_top_continuation.get("continuation_type", "")) == "rule_sequence":
-		# 栈顶规则序列对象；已失效序列不参与诊断，避免输出过期阶段身份。
-		var diagnostics_sequence: RuleStepSequence = _rule_sequences.get(int((diagnostics_top_continuation.get("context", {}) as Dictionary).get("sequence_id", -1))) as RuleStepSequence
-		if diagnostics_sequence != null:
-			diagnostics_top_sequence_phase_id = int(diagnostics_sequence.enclosing_play_phase_id)
+	# 只读栈顶对应的活动内容，无序列或已经结束时为 null，不从快照恢复执行。
+	var diagnostics_sequence: RuleStepSequence = _rule_sequences.get(_rule_continuations.top_sequence_id()) as RuleStepSequence
+	if diagnostics_sequence != null:
+		diagnostics_top_sequence_phase_id = diagnostics_sequence.enclosing_play_phase_id
 	return {
 		"monitorable": true,
+		"sequence": diagnostics_sequence.describe_wait() if diagnostics_sequence != null else {},
 		"waiting_for_human": is_waiting_for_human_input(),
 		"fingerprint": _compose_stall_fingerprint(),
 		# 屏障与阶段归属延后结算的只读诊断三元组；本函数只读，绝不写入故障计数或修改任何队列。
@@ -1714,10 +1710,7 @@ func _teardown_previous_match_runtime() -> void:
 	_uninstall_all_card_runtimes()
 	_uninstall_all_player_effects()
 	_conquest_temporary_exit_requested = false
-	_extra_turn_queue.clear()
-	_extra_turn_resume_player_ids.clear()
-	_pending_turn_start_context.clear()
-	_current_turn_is_extra = false
+	_turn_order.reset()
 	_extra_play_phase_counts.clear()
 	_extra_play_phase_returns_to_finish.clear()
 	_extra_play_phase_return_points.clear()
@@ -2902,9 +2895,8 @@ func _exit_tree() -> void:
 ## 使全部旧延后唤醒失效并重置技能续结算诊断；重新开局、放弃对局与半成品回滚共用。
 func _reset_settlement_runtime_guard() -> void:
 	_rule_sequences.clear()
-	_active_rule_sequence_ids.clear()
+	_sequence_runtime.executing.clear()
 	_active_rule_timing_events.clear()
-	_rule_sequence_execution_depth = 0
 	_invalidate_scheduled_settlement_resume()
 	_settlement_pipeline_running = false
 	_next_skill_settlement_id = 1
@@ -3062,10 +3054,7 @@ func _begin_play_choice(player_id: int, phase_entry: bool = false) -> void:
 func _has_active_play_choice() -> bool:
 	if _play_choice_request_id < 0 or state == null or _play_choice_match_id != state.match_id or _play_choice_actor_id != state.current_player_id:
 		return false
-	for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-		if int(request_data.get("request_id", -1)) == _play_choice_request_id and int(request_data.get("event_id", -1)) == _play_choice_event_id:
-			return true
-	return false
+	return event_scheduler.has_pending_choice(_play_choice_request_id, _play_choice_event_id)
 
 
 ## 返回当前活动chooseToUse的只读请求快照；请求已经结束或不属于当前记录时返回空字典。
@@ -3073,10 +3062,7 @@ func _get_active_play_choice_snapshot() -> Dictionary:
 	if not _has_active_play_choice():
 		return {}
 	# 当前待处理请求快照；只返回与控制器记录的请求ID和事件ID同时一致的一项。
-	for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-		if int(request_data.get("request_id", -1)) == _play_choice_request_id and int(request_data.get("event_id", -1)) == _play_choice_event_id:
-			return request_data
-	return {}
+	return event_scheduler.get_choice_snapshot(_play_choice_request_id, _play_choice_event_id)
 
 
 ## 判断一条最新合法动作能否由既有chooseToUse快照表达；技能、普通牌与装备分别校验各自独立入口。
@@ -3587,7 +3573,11 @@ func _schedule_ai_card_choice_response(request_id: int, chooser_id: int) -> void
 ## 等待设置的响应时间后提交 AI 选择；决策和最终提交仍复用与玩家完全一致的标准动作入口。
 func _run_ai_card_choice_after_delay(request_id: int, chooser_id: int, token: int) -> void:
 	# AI 计时器不在场景树暂停期间推进；恢复后从剩余等待时间继续，而不是立即补交动作。
-	await get_tree().create_timer(_get_effective_ai_response_delay_seconds(), false).timeout
+	_schedule_ai_response(_resolve_ai_card_choice.bind(request_id, chooser_id, token))
+
+
+## 计时只表示允许尝试提交；先核对原请求及控制权，过期任务不能接管新窗口。
+func _resolve_ai_card_choice(request_id: int, chooser_id: int, token: int) -> void:
 	if _scheduled_ai_choice_request_id == request_id:
 		_scheduled_ai_choice_request_id = -1
 	if is_gameplay_paused() or state == null or state.game_over or _pending_card_choice.is_empty():
@@ -3754,325 +3744,9 @@ func _abort_unresolvable_ai_choice(request_id: int, reason: String) -> void:
 	_ensure_ai_progress_after_resolution()
 
 
-## 枚举选择请求的基础合法动作；单选逐张枚举，多选为基础 AI 提供满足最少数量的稳定组合。
+## 所有自动操作和空候选判定使用同一个请求枚举器。提交时仍按当前状态复核。
 func _build_card_choice_actions(choice_request: Dictionary) -> Array[Dictionary]:
-	# 合法动作结果；所有动作共享当前请求 ID 以防跨窗口提交。
-	var result: Array[Dictionary] = []
-	# 请求选择类型；文字控制项与卡牌、目标维度使用不同候选字段。
-	var choice_type: String = str(choice_request.get("choice_type", "card"))
-	# 是否允许取消；只有可取消请求才生成 confirmed=false 动作。
-	var allow_cancel: bool = bool(choice_request.get("allow_cancel", false))
-	# 请求最少选择数；为0时允许显式放弃。
-	var min_select: int = int(choice_request.get("min_card_select", choice_request.get("min_select", 0)))
-	# 请求最多选择数；单选请求会为每张候选生成一个动作。
-	var max_select: int = int(choice_request.get("max_card_select", choice_request.get("max_select", 0)))
-	# 目标选择范围；普通选牌默认为0，纯选目标和组合选择由请求显式提供。
-	var min_target_select: int = int(choice_request.get("min_target_select", 0))
-	# 目标选择上限；用于单目标逐项枚举或组合请求生成稳定基础动作。
-	var max_target_select: int = int(choice_request.get("max_target_select", 0))
-	# 请求序号；提交时由控制器再次核对。
-	var request_id: int = int(choice_request.get("request_id", -1))
-	# 选择者 ID；动作必须由被询问角色发出。
-	var chooser_id: int = int(choice_request.get("chooser_id", -1))
-	# 序列化候选；只读取稳定 UID。
-	var candidates: Array = choice_request.get("candidates", []) as Array
-	# 当前目标候选；只包含稳定玩家 ID。
-	var target_ids: Array = choice_request.get("target_ids", []) as Array
-	# 牌到完整有序目标组合的映射；用于同一技能内不同材料转化出不同目标数或目标语义的情况。
-	var choice_context: Dictionary = choice_request.get("context", {}) as Dictionary
-	var target_combinations_by_card_id: Dictionary = choice_context.get("target_combinations_by_card_id", {}) as Dictionary
-	# 多材料组合到完整有序目标组合的映射；用于【山倾】等必须先支付多张材料再指定目标的复合请求。
-	var target_combinations_by_card_combination: Dictionary = choice_context.get("target_combinations_by_card_combination", {}) as Dictionary
-	if allow_cancel:
-		var pass_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-		pass_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[], "selected_control_id":"", "confirmed":false}
-		result.append(pass_action.to_dict())
-	if choice_type == "arrange":
-		# 排序请求的AI顺序由创建技能给出；缺失建议时保持候选原顺序并全部置于牌堆顶。
-		var arrangement_context: Dictionary = choice_request.get("context", {}) as Dictionary
-		var ordered_uids: Array[int] = _int_array(arrangement_context.get("ai_ordered_card_uids", []) as Array)
-		if ordered_uids.size() != candidates.size():
-			ordered_uids.clear()
-			for candidate_variant: Variant in candidates:
-				ordered_uids.append(int((candidate_variant as Dictionary).get("uid", -1)))
-		# AI顶行数量；限制到全部候选范围，0表示将所有剩余牌置于牌堆底。
-		var top_count: int = clampi(int(arrangement_context.get("ai_top_count", ordered_uids.size())), 0, ordered_uids.size())
-		var arrange_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-		arrange_action.payload = {"request_id":request_id, "selected_card_uids":ordered_uids, "selected_target_ids":[], "selected_control_id":"top_count_%d" % top_count, "confirmed":true}
-		result.append(arrange_action.to_dict())
-		return result
-	if choice_type == "target_control":
-		# 目标与选项组合；每个合法“目标集合×文字选项”都生成独立动作，技能AI可统一比较完整收益。
-		for selection_count: int in range(maxi(min_target_select, 0), mini(max_target_select, target_ids.size()) + 1):
-			# 当前目标组合；通常为单目标，仍沿用通用枚举以保持协议可复用。
-			var target_combinations: Array = []
-			_collect_target_id_combinations(target_ids, selection_count, 0, [], target_combinations)
-			for target_combination_variant: Variant in target_combinations:
-				# 当前稳定目标数组；提交顺序与权威候选顺序一致。
-				var target_combination: Array[int] = _int_array(target_combination_variant as Array)
-				for option_variant: Variant in choice_request.get("control_options", []) as Array:
-					# 当前控制项稳定ID；空ID不生成无法通过权威校验的动作。
-					var option_id: String = str((option_variant as Dictionary).get("id", ""))
-					if option_id.is_empty():
-						continue
-					var combined_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-					combined_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":target_combination.duplicate(), "selected_control_id":option_id, "confirmed":true}
-					result.append(combined_action.to_dict())
-		return result
-	if choice_type in ["control", "bool"]:
-		for option_variant: Variant in choice_request.get("control_options", []) as Array:
-			# 当前文字选项；每个稳定 ID 生成一个标准确认动作，最终提交仍由 ChoiceRequest 再次校验。
-			var option_id: String = str((option_variant as Dictionary).get("id", ""))
-			if option_id.is_empty():
-				continue
-			var control_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-			control_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[], "selected_control_id":option_id, "confirmed":true}
-			result.append(control_action.to_dict())
-		return result
-	if choice_type == CARD_POSITION_CHOICE_TYPE:
-		# 位次组合请求；每张手牌 × 两个位次各生成一个确认动作，取消动作已在上方 allow_cancel 分支统一生成。
-		# 必须生成合法动作：请求在创建时会用本函数自检“是否存在任何可提交动作”，
-		# 枚举为空会被直接拒绝，表现为界面点技能毫无反应、AI 的请求永久挂住。
-		for candidate_variant: Variant in candidates:
-			# 当前手牌候选；只读取稳定 UID，具体合法性仍由 _submit_card_choice 复核。
-			var position_candidate_uid: int = int((candidate_variant as Dictionary).get("uid", -1))
-			if position_candidate_uid < 0:
-				continue
-			for pile_slot_option_id: String in [PILE_SLOT_OPTION_TOP, PILE_SLOT_OPTION_SECOND]:
-				var position_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-				position_action.payload = {"request_id":request_id, "selected_card_uids":[position_candidate_uid], "selected_target_ids":[], "selected_control_id":pile_slot_option_id, "confirmed":true}
-				result.append(position_action.to_dict())
-		return result
-	if choice_type in [YINLANG_COMPOSE_CHOICE_TYPE, YINLANG_MINT_CHOICE_TYPE]:
-		# 自由控制项类型；合法答案无法预先枚举，因此只按技能给出的短名单生成确认动作。
-		# 必须生成合法动作：请求创建时会用本函数自检“是否存在任何可提交动作”，
-		# 枚举为空会被直接拒绝，表现为界面点技能毫无反应、AI 的请求永久挂住。
-		# 短名单来自 context["ai_candidate_control_ids"]，由创建请求的技能按自身收益模型排序给出。
-		var free_control_context: Dictionary = choice_request.get("context", {}) as Dictionary
-		# 已生成的控制项；去重并限制长度，避免技能给出重复或超长名单时动作数失控。
-		var emitted_control_ids: Array[String] = []
-		for candidate_control_variant: Variant in free_control_context.get("ai_candidate_control_ids", []) as Array:
-			# 当前候选控制项；空值不生成无法通过权威校验的动作。
-			var candidate_control_id: String = str(candidate_control_variant)
-			if candidate_control_id.is_empty() or emitted_control_ids.has(candidate_control_id):
-				continue
-			if emitted_control_ids.size() >= YINLANG_AI_CANDIDATE_LIMIT:
-				break
-			emitted_control_ids.append(candidate_control_id)
-			var free_control_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-			free_control_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[], "selected_control_id":candidate_control_id, "confirmed":true}
-			result.append(free_control_action.to_dict())
-		return result
-	if choice_type == "respond":
-		# 无材料响应技能作为独立确认动作进入同一AI候选集合；费用与牌型在提交阶段再次权威校验。
-		var response_context: Dictionary = choice_request.get("context", {}) as Dictionary
-		var response_patterns: Array[String] = _string_array(response_context.get("response_patterns", []) as Array)
-		for skill_id_variant: Variant in response_context.get("active_skill_ids", []) as Array:
-			# 当前响应技能；只有明确返回匹配定义ID的无材料技能才生成动作。
-			var cardless_skill_id: String = str(skill_id_variant)
-			var cardless_skill: SkillDefinition = get_skill_instance(chooser_id, cardless_skill_id)
-			if cardless_skill == null or cardless_skill.get_cardless_response_definition_id(response_patterns).is_empty():
-				continue
-			var cardless_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-			cardless_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[], "cardless_response_skill_id":cardless_skill_id, "confirmed":true}
-			result.append(cardless_action.to_dict())
-	# 零材料布尔确认；技能必须显式声明 ai_allow_confirm，普通可取消选牌不会凭空生成确认动作。
-	if max_select == 0 and max_target_select == 0 and bool((choice_request.get("context", {}) as Dictionary).get("ai_allow_confirm", false)):
-		var confirm_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-		confirm_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[], "confirmed":true}
-		result.append(confirm_action.to_dict())
-	if max_select == 0 and max_target_select == 1:
-		for target_id_variant: Variant in target_ids:
-			# 单目标动作；基础 AI 只能从权威候选中选一名角色。
-			var target_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-			target_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[int(target_id_variant)], "confirmed":true}
-			result.append(target_action.to_dict())
-	elif max_select == 0 and max_target_select > 1:
-		# 纯多目标请求；为固定双角色交换和“任意名角色”生成稳定不重复组合，提交后仍由ChoiceRequest复核数量与候选。
-		for selection_count: int in range(maxi(min_target_select, 0), mini(max_target_select, target_ids.size()) + 1):
-			# 当前数量的目标组合；结果受统一AI组合上限保护，避免10人任意目标产生指数级动作。
-			var target_combinations: Array = []
-			_collect_target_id_combinations(target_ids, selection_count, 0, [], target_combinations)
-			for target_combination_variant: Variant in target_combinations:
-				# 当前稳定目标组合；候选顺序沿用权威座次，不自行排序或重复目标。
-				var target_combination: Array[int] = _int_array(target_combination_variant as Array)
-				var target_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-				target_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":target_combination, "confirmed":true}
-				result.append(target_action.to_dict())
-	elif choice_type == "card_target" and max_select == 1 and not target_combinations_by_card_id.is_empty():
-		# 逐材料完整目标组合；例如【传冲】的梅花材料转化【借刀杀人】时必须同时提交有序双目标。
-		for candidate_variant: Variant in candidates:
-			# 当前材料候选；只读取稳定UID以生成后续仍会被权威端复核的AI动作。
-			var candidate: Dictionary = candidate_variant as Dictionary
-			# 当前材料UID；字符串和整数键都兼容网络序列化前后的字典形态。
-			var candidate_uid: int = int(candidate.get("uid", -1))
-			# 当前材料允许的完整目标组合；不存在映射时不得回退到任意目标。
-			var candidate_target_combinations: Array = target_combinations_by_card_id.get(str(candidate_uid), target_combinations_by_card_id.get(candidate_uid, [])) as Array
-			for target_combination_variant: Variant in candidate_target_combinations:
-				# 当前有序目标组合；复制为整数数组以保持【借刀杀人】等第一、第二目标语义。
-				var target_combination: Array[int] = _int_array(target_combination_variant as Array)
-				if target_combination.size() < min_target_select or target_combination.size() > max_target_select:
-					continue
-				var combined_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-				combined_action.payload = {"request_id":request_id, "selected_card_uids":[candidate_uid], "selected_target_ids":target_combination.duplicate(), "confirmed":true}
-				result.append(combined_action.to_dict())
-		return result
-	elif choice_type == "card_target" and max_select > 1 and not target_combinations_by_card_combination.is_empty():
-		# 多材料完整组合；每组材料只生成其专属合法目标，避免AI从目标并集中选到不匹配的远距离角色。
-		var first_combination_size: int = maxi(min_select, 1)
-		var last_combination_size: int = mini(max_select, candidates.size())
-		for selection_count: int in range(first_combination_size, last_combination_size + 1):
-			# 当前材料组合列表；候选顺序稳定，具体组合数量仍受统一枚举上限保护。
-			var material_combinations: Array = []
-			_collect_card_uid_combinations(candidates, selection_count, 0, [], material_combinations)
-			for selected_uids_variant: Variant in material_combinations:
-				# 当前完整材料UID数组；无序组合只用于查找目标映射，提交顺序仍保留玩家点击结果。
-				var selected_uids: Array[int] = _int_array(selected_uids_variant as Array)
-				if not _is_allowed_card_combination(choice_context, selected_uids):
-					continue
-				# 当前材料组合专属目标；缺失映射时不得回退到请求目标并集。
-				var target_combinations: Array = target_combinations_by_card_combination.get(_make_card_combination_key(selected_uids), []) as Array
-				for target_combination_variant: Variant in target_combinations:
-					# 当前有序目标数组；山倾为单目标，协议仍保留数组形态以支持后续多目标技能。
-					var target_combination: Array[int] = _int_array(target_combination_variant as Array)
-					if target_combination.size() < min_target_select or target_combination.size() > max_target_select:
-						continue
-					var combined_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-					combined_action.payload = {"request_id":request_id, "selected_card_uids":selected_uids.duplicate(), "selected_target_ids":target_combination.duplicate(), "confirmed":true}
-					result.append(combined_action.to_dict())
-		return result
-	elif max_select == 1 and max_target_select == 1:
-		# 可选牌到目标映射；技能可用该字段表达选择一张牌后目标集合动态变化的组合规则。
-		var targets_by_card_id: Dictionary = (choice_request.get("context", {}) as Dictionary).get("target_ids_by_card_id", {}) as Dictionary
-		if min_select == 0:
-			for target_id_variant: Variant in target_ids:
-				# 零牌费用组合动作；自身横置的【天坠】等技能仍可只选择目标并确认。
-				var target_only_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-				target_only_action.payload = {"request_id":request_id, "selected_card_uids":[], "selected_target_ids":[int(target_id_variant)], "confirmed":true}
-				result.append(target_only_action.to_dict())
-		for candidate_variant: Variant in candidates:
-			# 当前卡牌 UID；组合动作会为每个合法目标生成一项，最终仍由 ChoiceRequest 复核牌到目标映射。
-			var candidate: Dictionary = candidate_variant as Dictionary
-			# 当前牌允许的目标；未提供映射时沿用请求的全部目标候选。
-			var candidate_uid: int = int(candidate.get("uid", -1))
-			var candidate_target_ids: Array = targets_by_card_id.get(str(candidate_uid), targets_by_card_id.get(candidate_uid, target_ids)) as Array
-			for target_id_variant: Variant in target_ids:
-				if not candidate_target_ids.has(int(target_id_variant)):
-					continue
-				var combined_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-				combined_action.payload = {"request_id":request_id, "selected_card_uids":[candidate_uid], "selected_target_ids":[int(target_id_variant)], "confirmed":true}
-				result.append(combined_action.to_dict())
-	elif max_select == 1:
-		for candidate_variant: Variant in candidates:
-			# 当前候选牌；每张牌对应一个可校验的单选动作。
-			var candidate: Dictionary = candidate_variant as Dictionary
-			var select_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-			select_action.payload = {"request_id":request_id, "selected_card_uids":[int(candidate.get("uid", -1))], "selected_target_ids":[], "confirmed":true}
-			# 候选要求主动选择响应转化技能时，AI动作也必须显式携带技能ID，不能静默把材料当作响应牌。
-			var required_response_skill_id: String = str(candidate.get("required_response_skill_id", ""))
-			if not required_response_skill_id.is_empty():
-				select_action.payload["response_skill_id"] = required_response_skill_id
-			result.append(select_action.to_dict())
-	elif min_select > 0 and candidates.size() >= min_select:
-		# 强制多选牌组；枚举固定数量组合，使 AI 能依据卡牌价值选择最低费用或最高收益组合。
-		var card_combinations: Array = []
-		_collect_card_uid_combinations(candidates, min_select, 0, [], card_combinations)
-		for selected_uids: Array in card_combinations:
-			if not _is_allowed_card_combination(choice_request.get("context", {}) as Dictionary, _int_array(selected_uids)):
-				continue
-			var required_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-			required_action.payload = {"request_id":request_id, "selected_card_uids":selected_uids.duplicate(), "selected_target_ids":_first_target_ids(target_ids, min_target_select), "confirmed":true}
-			result.append(required_action.to_dict())
-	elif min_select == 0 and max_select > 1:
-		# 可选多选请求；寒冰剑等效果需要比较选择1张或2张，水淹七军可声明只生成完整整组动作。
-		var context: Dictionary = choice_request.get("context", {}) as Dictionary
-		# 是否只允许 AI 考虑完整上限组；不改变玩家提交的权威数量范围，只裁剪基础 AI 枚举。
-		var full_selection_only: bool = bool(context.get("ai_full_selection_only", false))
-		# 最小确认数量；可选多选至少选择1张才构成确认。
-		var first_count: int = mini(max_select, candidates.size()) if full_selection_only else 1
-		# 最大确认数量；不能超过当前候选数量。
-		var last_count: int = mini(max_select, candidates.size())
-		for selection_count: int in range(first_count, last_count + 1):
-			# 已生成确认动作数；取消动作不计入组合上限。
-			var generated_confirmation_count: int = maxi(result.size() - 1, 0)
-			# 当前数量仍可生成的组合数；达到总上限后停止后续数量枚举。
-			var remaining_capacity: int = max_ai_choice_combinations - generated_confirmation_count
-			if remaining_capacity <= 0:
-				break
-			# 当前数量的候选组合；总组合数仍受全局上限控制。
-			var optional_combinations: Array = []
-			_collect_card_uid_combinations(candidates, selection_count, 0, [], optional_combinations, remaining_capacity)
-			for selected_uids: Array in optional_combinations:
-				# 请求声明的权威合法组合表；可选多选同样必须遵守，否则AI会拿到提交时必然被拒的动作。
-				# 未声明该表的请求保持全部数量合法组合可用（寒冰剑等既有可选多选行为不变）。
-				if not _is_allowed_card_combination(choice_request.get("context", {}) as Dictionary, _int_array(selected_uids)):
-					continue
-				var optional_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-				optional_action.payload = {"request_id":request_id, "selected_card_uids":selected_uids.duplicate(), "selected_target_ids":_first_target_ids(target_ids, min_target_select), "confirmed":true}
-				result.append(optional_action.to_dict())
-	return result
-
-
-## 递归枚举固定数量的候选牌 UID 组合；达到检查器配置上限后立即停止，避免大手牌请求组合爆炸。
-func _collect_card_uid_combinations(candidates: Array, required_count: int, start_index: int, current_uids: Array[int], result: Array, requested_limit: int = -1) -> void:
-	# 本次递归实际组合上限；负值使用控制器全局配置，显式值用于多个数量共享同一总预算。
-	var combination_limit: int = max_ai_choice_combinations if requested_limit < 0 else mini(max_ai_choice_combinations, requested_limit)
-	if result.size() >= combination_limit:
-		return
-	if current_uids.size() == required_count:
-		result.append(current_uids.duplicate())
-		return
-	# 剩余所需数量；候选不足时循环上限自动阻止无效分支。
-	var remaining_needed: int = required_count - current_uids.size()
-	# 最后可选起始位置；保证包含当前位置在内仍有足够候选完成组合。
-	var last_start_index: int = candidates.size() - remaining_needed
-	for candidate_index: int in range(start_index, last_start_index + 1):
-		# 当前候选 UID；只保存稳定实体标识，不向组合生成器传递牌面对象。
-		var candidate_uid: int = int((candidates[candidate_index] as Dictionary).get("uid", -1))
-		current_uids.append(candidate_uid)
-		_collect_card_uid_combinations(candidates, required_count, candidate_index + 1, current_uids, result, combination_limit)
-		current_uids.pop_back()
-		if result.size() >= combination_limit:
-			return
-
-
-## 按候选顺序枚举固定数量的不重复目标组合；纯多目标选择与AI回退共用同一组合上限。
-func _collect_target_id_combinations(target_ids: Array, required_count: int, start_index: int, current_target_ids: Array[int], result: Array, requested_limit: int = -1) -> void:
-	# 当前组合上限；默认使用检查器配置，调用方可进一步缩小但不能扩大。
-	var combination_limit: int = max_ai_choice_combinations if requested_limit < 0 else mini(max_ai_choice_combinations, requested_limit)
-	if result.size() >= combination_limit:
-		return
-	if current_target_ids.size() == required_count:
-		result.append(current_target_ids.duplicate())
-		return
-	# 尚需目标数；剩余候选不足时提前结束当前分支。
-	var remaining_required: int = required_count - current_target_ids.size()
-	for target_index: int in range(start_index, target_ids.size()):
-		if target_ids.size() - target_index < remaining_required:
-			break
-		current_target_ids.append(int(target_ids[target_index]))
-		_collect_target_id_combinations(target_ids, required_count, target_index + 1, current_target_ids, result, combination_limit)
-		current_target_ids.pop_back()
-		if result.size() >= combination_limit:
-			return
-
-
-## 返回候选数组前指定数量的 UID；只用于生成仍需权威校验的基础 AI 动作。
-func _first_candidate_uids(candidates: Array, count: int) -> Array[int]:
-	# UID 结果；数量不会超过候选总数。
-	var result: Array[int] = []
-	for index: int in range(mini(maxi(count, 0), candidates.size())):
-		result.append(int((candidates[index] as Dictionary).get("uid", -1)))
-	return result
-
-
-## 返回目标候选数组前指定数量的玩家 ID；只用于生成仍需权威校验的基础 AI 回退动作。
-func _first_target_ids(target_ids: Array, count: int) -> Array[int]:
-	# 目标结果；数量不会超过候选总数，并保持请求声明的稳定顺序。
-	var result: Array[int] = []
-	for index: int in range(mini(maxi(count, 0), target_ids.size())):
-		result.append(int(target_ids[index]))
-	return result
+	return CHOICE_ACTION_BUILDER.new(choice_request, max_ai_choice_combinations).build(get_skill_instance, YINLANG_AI_CANDIDATE_LIMIT)
 
 
 ## 校验并接受统一选择动作；同步 AI 返回给调用栈，人类和网络提交则恢复牌与目标对应的规则上下文。
@@ -4175,7 +3849,7 @@ func _submit_card_choice(action: PlayerAction) -> bool:
 	if selected_uids.size() > max_select:
 		return _reject("选择的牌数超过上限。")
 	# 请求声明的合法牌组；用于“选择两张牌名字数相同”等跨候选组合约束，客户端不能只凭数量绕过。
-	if confirmed and not _is_allowed_card_combination(_pending_card_choice.get("context", {}) as Dictionary, selected_uids):
+	if confirmed and not CHOICE_COMBINATIONS.allows_cards(_pending_card_choice.get("context", {}) as Dictionary, selected_uids):
 		return _reject("所选卡牌组合不符合当前技能要求。")
 	# 响应转化技能必须由本次提交明确选择；普通实体响应牌不能伪造或继承技能ID。
 	var selected_response_skill_id: String = str(action.payload.get("response_skill_id", ""))
@@ -4210,7 +3884,7 @@ func _submit_card_choice(action: PlayerAction) -> bool:
 		return _reject("选择的目标数不足。")
 	if selected_target_ids.size() > max_target_select:
 		return _reject("选择的目标数超过上限。")
-	if confirmed and not _is_allowed_target_combination(_pending_card_choice.get("context", {}) as Dictionary, selected_target_ids, selected_uids):
+	if confirmed and not CHOICE_COMBINATIONS.allows_targets(_pending_card_choice.get("context", {}) as Dictionary, selected_target_ids, selected_uids):
 		return _reject("所选目标组合不符合当前技能要求。")
 	# 已完成请求上下文；运行时确认接收后再清空窗口，避免失败响应把仍可重试的权威请求提前丢失。
 	var completed_choice: Dictionary = _pending_card_choice.duplicate(true)
@@ -4320,75 +3994,6 @@ func _continue_completed_choice(_sequence: RuleStepSequence, completed_choice: D
 	_resolved_response_skill_id = selected_response_skill_id
 	if bool(completed_choice.get("deferred", false)) or (completed_choice.get("context", {}) as Dictionary).has("rule_sequence_id"):
 		_continue_card_choice(completed_choice.get("context", {}) as Dictionary, runtime_response.card_ids, runtime_response.target_ids, runtime_response.confirmed, runtime_response.control_id)
-
-
-## 校验请求上下文声明的固定合法牌组；未声明valid_card_combinations时保持全部数量合法组合可用。
-func _is_allowed_card_combination(context: Dictionary, selected_uids: Array[int]) -> bool:
-	if not context.has("valid_card_combinations"):
-		return true
-	# 提交牌组排序副本；牌组合法性不依赖玩家点击顺序，但仍禁止上层已经拦截的重复UID。
-	var normalized_selected_uids: Array[int] = selected_uids.duplicate()
-	normalized_selected_uids.sort()
-	for combination_variant: Variant in context.get("valid_card_combinations", []) as Array:
-		# 当前权威合法组合；转换整数并排序后与提交集合精确比较。
-		var normalized_combination: Array[int] = _int_array(combination_variant as Array)
-		normalized_combination.sort()
-		if normalized_combination == normalized_selected_uids:
-			return true
-	return false
-
-
-## 将多材料UID集合规范化为稳定组合键；排序只用于上下文查找，不改变提交数组的点击顺序。
-func _make_card_combination_key(card_uids: Array[int]) -> String:
-	# 排序后的UID副本；避免玩家先后点击顺序影响同一材料组合的映射命中。
-	var normalized_uids: Array[int] = card_uids.duplicate()
-	normalized_uids.sort()
-	# 字符串键；网络序列化字典后仍保持稳定、可读且无对象引用。
-	var key_parts: Array[String] = []
-	for card_uid: int in normalized_uids:
-		key_parts.append(str(card_uid))
-	return ",".join(key_parts)
-
-
-## 校验请求上下文声明的有序目标组合；材料专属组合优先于通用组合，未声明时保持全部数量合法组合可用。
-func _is_allowed_target_combination(context: Dictionary, selected_target_ids: Array[int], selected_card_uids: Array[int] = []) -> bool:
-	# 材料UID到完整目标组合的映射；用于同一请求内不同材料生成不同虚拟牌目标规则的技能。
-	var target_combinations_by_card_id: Dictionary = context.get("target_combinations_by_card_id", {}) as Dictionary
-	if not target_combinations_by_card_id.is_empty():
-		# 当前组合请求只允许一张材料；缺失或多张材料都不能通过材料专属目标校验。
-		if selected_card_uids.size() != 1:
-			return false
-		# 当前材料UID；字符串和整数键共同兼容本地与网络字典。
-		var material_uid: int = selected_card_uids[0]
-		# 当前材料允许的完整目标组合；缺失映射时不回退为任意目标。
-		var target_combinations: Array = target_combinations_by_card_id.get(str(material_uid), target_combinations_by_card_id.get(material_uid, [])) as Array
-		for combination_variant: Variant in target_combinations:
-			# 当前有序目标组合；顺序必须与玩家提交严格一致。
-			var combination: Array[int] = _int_array(combination_variant as Array)
-			if combination == selected_target_ids:
-				return true
-		return false
-	# 多材料UID集合到完整目标组合的映射；山倾等复合请求必须同时匹配材料集合和目标数组。
-	var target_combinations_by_card_combination: Dictionary = context.get("target_combinations_by_card_combination", {}) as Dictionary
-	if not target_combinations_by_card_combination.is_empty():
-		if selected_card_uids.is_empty():
-			return false
-		# 当前材料组合对应的有序目标数组；缺失键时不得回退到通用目标候选。
-		var target_combinations: Array = target_combinations_by_card_combination.get(_make_card_combination_key(selected_card_uids), []) as Array
-		for combination_variant: Variant in target_combinations:
-			# 当前完整目标组合；顺序保留以兼容未来多目标复合技能。
-			var combination: Array[int] = _int_array(combination_variant as Array)
-			if combination == selected_target_ids:
-				return true
-		return false
-	if not context.has("valid_target_combinations"):
-		return true
-	for combination_variant: Variant in context.get("valid_target_combinations", []) as Array:
-		# 当前目标组合；保留原顺序以支持借刀杀人的“持刀者、被杀者”位置语义。
-		var combination: Array[int] = _int_array(combination_variant as Array)
-		if combination == selected_target_ids:
-			return true
-	return false
 
 
 ## 把统一选择结果打包成装备第二段钩子需要的 ChoiceResponse；只做数据搬运，不判定任何规则。
@@ -6013,7 +5618,11 @@ func _register_simultaneous_negation_choice(responder_id: int, round_context: Di
 ## 等待统一 AI 响应延迟后提交本轮决定；所有 AI 计时器并行启动，先到达的合法无懈立即获胜。
 func _run_simultaneous_negation_ai_after_delay(request_id: int, responder_id: int, round_id: int) -> void:
 	# 并行无懈计时器同样服从对局暂停；暂停不会改变恢复后的先到先结算语义。
-	await get_tree().create_timer(_get_effective_ai_response_delay_seconds(), false).timeout
+	_schedule_ai_response(_resolve_simultaneous_negation_ai.bind(request_id, responder_id, round_id))
+
+
+## 计时只表示允许尝试提交；先核对原请求及控制权，过期任务不能接管新窗口。
+func _resolve_simultaneous_negation_ai(request_id: int, responder_id: int, round_id: int) -> void:
 	if state == null or state.game_over or round_id != _negation_round_sequence or not _pending_negation_choices.has(request_id):
 		return
 	if is_gameplay_paused():
@@ -6489,7 +6098,6 @@ func equip_from_processing(player_id: int, card: CardInstance) -> RefCounted:
 	var resolution: RefCounted = preload("res://scripts/core/equipment_resolution_service.gd").new(self)
 	resolution.begin(player_id, card.uid if card != null else -1, str(GameDatabase.get_card(card.definition_id).get("slot", "")) if card != null else "")
 	return resolution
-
 
 
 ## 将处理区中的延时锦囊放入目标判定区。
@@ -7845,11 +7453,10 @@ func get_players_in_attack_range(source_id: int, excluded_player_ids: Array[int]
 
 ## 将指定存活角色加入额外完整回合队列；技能侧应通过 `who.addPhase()` 调用本端口。
 func add_phase(player_id: int, reason: String = "", allow_out_of_game: bool = false) -> bool:
-	# 获得额外回合的角色；失效、阵亡或离场角色不能进入后续行动队列。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or (player.out_of_game and not allow_out_of_game) or state.game_over:
+	if not _turn_order.enqueue(state, player_id, allow_out_of_game):
 		return false
-	_extra_turn_queue.append(player_id)
+	# 此处只发布已受理的登记；真正执行前仍需复核角色是否在场。
+	var player: PlayerState = state.get_player(player_id)
 	add_log("%s获得了一个额外的回合。" % format_player_state_log_name(player))
 	return true
 
@@ -9082,7 +8689,6 @@ func request_hand_card_pile_position(player_id: int, title: String, prompt: Stri
 	}
 
 
-
 ## 将角色普通手牌数调整至指定值；不足时摸牌，超出时由该角色选择并弃置差额。
 func adjust_hand_size(player_id: int, target_count: int, completion_context: Dictionary = {}) -> bool:
 	if state == null or state.game_over:
@@ -9120,7 +8726,6 @@ func give_revealed_card(player_id: int, card: CardInstance) -> CardMoveResolutio
 ## 展示牌真实进入手牌后记录日志；前置取消不移除候选或宣布获得。
 func _log_revealed_gain(result: Dictionary) -> void:
 	add_log("%s从展示牌中获得了%s。" % [format_player_log_name(int(result.target_player_id)), format_card_log_name((_find_card_location_by_uid(int(result.card_uid)) as Dictionary).get("card"))])
-
 
 
 ## 将未被选择的展示牌移入弃牌堆。
@@ -12183,26 +11788,29 @@ func _schedule_phase_transition(player_id: int, expected_phase: String, callback
 	# 当前对局 ID；重新开局会更换该值，使旧计时任务即使恢复也不能进入新局阶段。
 	var expected_match_id: String = state.match_id
 	# 登记时即时复核上下文；迟到恢复若已不属于当前角色或阶段，不能先取消现有正确任务再留下一个必然失效的回调。
-	var validity_guard: Callable = Callable(self, "_is_phase_transition_context_current").bind(expected_match_id, player_id, expected_phase)
+	var expected_turn: int = state.turn_number
+	# 同角色连续行动时也必须验证回合序号，防止已失效的上一回合计时器穿透。
+	var validity_guard: Callable = Callable(self, "_is_phase_transition_context_current").bind(expected_match_id, expected_turn, player_id, expected_phase)
 	if not bool(validity_guard.call()):
 		return
 	_emit_state()
 	# 校验后的阶段回调；节奏组件不持有规则状态，只在到期后把控制权交还给控制器。
-	var guarded_callback: Callable = Callable(self, "_execute_scheduled_phase_transition").bind(expected_match_id, player_id, expected_phase, callback)
+	var guarded_callback: Callable = Callable(self, "_execute_scheduled_phase_transition").bind(expected_match_id, expected_turn, player_id, expected_phase, callback)
 	if game_flow_transition_coordinator == null:
 		guarded_callback.call()
 		return
 	# 转换语义键；同一对局、回合、角色、阶段与目标方法的重复恢复被视为同一意图，不会重置已经开始的等待时间。
-	var transition_key: String = "%s:%d:%d:%s:%s" % [expected_match_id, state.turn_number, player_id, expected_phase, callback.get_method()]
+	var transition_key: String = "%s:%d:%d:%s:%s" % [expected_match_id, expected_turn, player_id, expected_phase, callback.get_method()]
 	game_flow_transition_coordinator.schedule_transition(transition_key, game_flow_interval_seconds, validity_guard, guarded_callback)
 
 
 ## 判断阶段转换上下文在当前权威状态中是否仍成立；协调器在登记与计时到期时复用同一纯查询守卫。
 ## 公开选择会把 `state.current_phase` 临时改写为 `choice`，因此“阶段名不等于期望阶段”并不必然代表推进失效：
 ## 只要这次改写来自一个恢复阶段正是期望阶段的待处理选择，本次推进的上下文就依然成立（见 `_is_phase_transition_hijacked_by_choice`）。
-func _is_phase_transition_context_current(expected_match_id: String, player_id: int, expected_phase: String) -> bool:
+func _is_phase_transition_context_current(expected_match_id: String, expected_turn: int, player_id: int, expected_phase: String) -> bool:
 	return state != null \
 		and not state.game_over \
+		and state.turn_number == expected_turn \
 		and state.match_id == expected_match_id \
 		and state.current_player_id == player_id \
 		and (state.current_phase == expected_phase or _is_phase_transition_hijacked_by_choice(player_id, expected_phase))
@@ -12224,15 +11832,13 @@ func _is_phase_transition_hijacked_by_choice(player_id: int, expected_phase: Str
 
 
 ## 执行到期的阶段切换；任何终局、重开、角色变化或阶段变化都会让旧回调静默失效。
-func _execute_scheduled_phase_transition(expected_match_id: String, player_id: int, expected_phase: String, callback: Callable) -> void:
-	if state == null or state.game_over or state.match_id != expected_match_id:
+func _execute_scheduled_phase_transition(expected_match_id: String, expected_turn: int, player_id: int, expected_phase: String, callback: Callable) -> void:
+	if not _is_phase_transition_context_current(expected_match_id, expected_turn, player_id, expected_phase):
 		return
 	# 阶段名被询问临时占用时既不能执行（执行结果会被回答时的阶段恢复覆盖而丢失，形成永久停顿），
 	# 也不能丢弃（丢弃后没有任何任务会再次推动该阶段），只能重新登记同一条推进并继续等待。
 	if _is_phase_transition_hijacked_by_choice(player_id, expected_phase):
 		_schedule_phase_transition(player_id, expected_phase, callback)
-		return
-	if state.current_player_id != player_id or state.current_phase != expected_phase:
 		return
 	if callback.is_valid():
 		callback.call()
@@ -12310,9 +11916,9 @@ func _continue_turn_start_prelude(player_id: int, starts_new_round: bool, allow_
 		return
 	# 回合开始前上下文；两个环节共用同一份可序列化描述，恢复时由控制器按原角色重新组装。
 	var turn_start_context: Dictionary = {"stage":"round_start", "player_id":player_id, "starts_new_round":starts_new_round}
-	if allow_opportunity and opportunity_system != null and opportunity_system.try_trigger_before_turn_start(turn_start_context, _current_turn_is_extra):
+	if allow_opportunity and opportunity_system != null and opportunity_system.try_trigger_before_turn_start(turn_start_context, _turn_order.is_extra):
 		return
-	if allow_ahha and ahha_moment_system != null and ahha_moment_system.try_trigger_before_turn_start(turn_start_context, _current_turn_is_extra):
+	if allow_ahha and ahha_moment_system != null and ahha_moment_system.try_trigger_before_turn_start(turn_start_context, _turn_order.is_extra):
 		return
 	_begin_turn_after_opportunity(player_id, starts_new_round)
 
@@ -12384,7 +11990,7 @@ func _on_ahha_moment_started(performance_count: int, source: String) -> void:
 
 ## 判断指定角色的本次回合是否会开启新的一轮；额外回合不得开启新轮，也不得递增 round_number。
 func _will_start_new_round(player_id: int) -> bool:
-	if _current_turn_is_extra:
+	if _turn_order.is_extra:
 		return false
 	# 轮锚点取座次数组中第一名存活且未离场的角色（一号位死亡时顺延）。
 	for candidate_player: PlayerState in state.players:
@@ -12934,85 +12540,7 @@ func is_rule_sequence_pending(sequence_id: int) -> bool:
 
 ## 步骤式内容通过预登记续接持有父结算位置；具体技能只编写顺序步骤，不复制暂停与恢复分支。
 func run_rule_sequence(steps: Array[Callable], context: Dictionary = {}) -> int:
-	if state == null or state.game_over or steps.is_empty():
-		return -1
-	# 当前内容对象；只在本局持有Callable，不存入RuleContinuationQueue或快照。
-	var sequence: RuleStepSequence = RuleStepSequence.new(steps, context)
-	sequence.sequence_id = _next_rule_sequence_id
-	sequence.enclosing_judgment_request_ids.assign(_pending_judgment_request.keys())
-	sequence.enclosing_play_phase_id = int(_active_independent_play_phase.get("phase_id", -1))
-	sequence.enclosing_discard_phase_id = int(_active_extra_discard_phase.get("phase_id", -1))
-	# 额外摸牌阶段与上两项同构：外层序列必须等待之后插入的摸牌子阶段，子阶段自己的序列则不等自己。
-	sequence.enclosing_extra_draw_phase_id = int(_active_extra_draw_phase.get("phase_id", -1))
-	_next_rule_sequence_id += 1
-	_rule_sequences[sequence.sequence_id] = sequence
-	if not _active_rule_sequence_ids.is_empty():
-		# 当前执行的直接父内容；注册先于推进，避免同步完成或最后一步异步创建时丢失归属。
-		var parent_sequence: RuleStepSequence = _rule_sequences.get(_active_rule_sequence_ids.back()) as RuleStepSequence
-		if parent_sequence != null:
-			parent_sequence.pending_rule_sequence_ids.append(sequence.sequence_id)
-	if not _active_rule_timing_events.is_empty():
-		_active_rule_timing_events.back().pending_rule_sequence_ids.append(sequence.sequence_id)
-	_advance_rule_sequence(sequence.sequence_id)
-	return sequence.sequence_id
-
-
-## 推进一个序列至首个真实等待边界；每步之前登记父恢复点，子续接自然排在其上方。
-func _advance_rule_sequence(sequence_id: int) -> void:
-	_rule_sequence_execution_depth += 1
-	_active_rule_sequence_ids.append(sequence_id)
-	_run_rule_sequence_steps(sequence_id)
-	_active_rule_sequence_ids.erase(sequence_id)
-	_rule_sequence_execution_depth = maxi(_rule_sequence_execution_depth - 1, 0)
-
-
-## 执行步骤主体；外层深度包装确保同步选择、触发回调和内容续接只有一个消费者。
-func _run_rule_sequence_steps(sequence_id: int) -> void:
-	# 当前序列；终局、重开和局部取消都可能使身份失效。
-	var sequence: RuleStepSequence = _rule_sequences.get(sequence_id) as RuleStepSequence
-	if sequence == null:
-		return
-	# 本轮执行步数；采用统一管线预算，合法长序列跨帧而不自旋。
-	var executed_steps: int = 0
-	while state != null and not state.game_over and executed_steps < maxi(max_settlement_steps_per_pass, 1):
-		if not _is_rule_sequence_owner_valid(sequence):
-			sequence.finish()
-		if _native_events_pending(sequence.pending_native_event_ids) or _rule_sequences_pending(sequence.pending_rule_sequence_ids):
-			_defer_rule_continuation("rule_sequence", {"sequence_id":sequence_id, "step":sequence.step})
-			return
-		if sequence.finished:
-			_rule_sequences.erase(sequence_id)
-			return
-		# 父恢复记录；先登记再执行，嵌套伤害或技能产生的恢复点必须处于父记录上方。
-		var continuation_id: int = _defer_rule_continuation("rule_sequence", {"sequence_id":sequence_id, "step":sequence.step})
-		if continuation_id < 0:
-			_rule_sequences.erase(sequence_id)
-			return
-		sequence.skill_settlement_watermark = _next_skill_settlement_id
-		if not sequence.execute_next():
-			_record_settlement_fault("rule_sequence_invalid_step", {"sequence_id":sequence_id, "step":sequence.step})
-		executed_steps += 1
-		if state == null or state.game_over or not _rule_sequences.has(sequence_id):
-			_rule_continuations.remove(continuation_id)
-			_rule_sequences.erase(sequence_id)
-			return
-		if _native_events_pending(sequence.pending_native_event_ids) or _rule_sequences_pending(sequence.pending_rule_sequence_ids):
-			return
-		# 已无剩余内容时释放空游标；本步创建的子选择、触发和旧规则续接仍由各自所有权独立等待。
-		if sequence.finished:
-			_rule_continuations.remove(continuation_id)
-			_rule_sequences.erase(sequence_id)
-			return
-		if _has_nested_settlement_barrier() or _sequence_waits_for_child_judgment(sequence) or _sequence_waits_for_child_phase(sequence) or (game_flow_pacer != null and game_flow_pacer.has_pending_skill_interval()):
-			return
-		if _rule_event_waits_for_native_children(sequence.waiting_event) or (sequence.waiting_event != null and trigger_manager != null and trigger_manager.is_dispatch_deferred(sequence.waiting_event)):
-			return
-		if int(_rule_continuations.peek().get("continuation_id", -1)) != continuation_id or _find_sequence_child_settlement(sequence) >= 0:
-			return
-		_rule_continuations.remove(continuation_id)
-	# 预算结束只保留下一步骤，不提前完成父操作。
-	if _rule_sequences.has(sequence_id):
-		_defer_rule_continuation("rule_sequence", {"sequence_id":sequence_id, "step":sequence.step})
+	return _sequence_runtime.start(steps, context)
 
 
 ## 校验技能内容仍属于原武将实例；普通规则无skill_id时不附加技能有效性限制。
@@ -13033,32 +12561,6 @@ func _find_sequence_child_settlement(sequence: RuleStepSequence) -> int:
 		if int(_deferred_skill_settlements[settlement_index].get("settlement_id", -1)) >= sequence.skill_settlement_watermark:
 			return settlement_index
 	return -1
-
-
-## 当前栈顶为已完成自身触发窗口的序列时，先完成该子内容再恢复外层触发队列。
-func _try_resume_ready_rule_sequence() -> bool:
-	if not _rule_continuations.has_pending() or not _queued_equipment_triggers.is_empty():
-		return false
-	# 最内层恢复记录；只接管步骤式内容，不改变旧规则续接之间的次序。
-	var continuation: Dictionary = _rule_continuations.peek()
-	if str(continuation.get("continuation_type", "")) != "rule_sequence":
-		return false
-	# 待恢复内容；旧局失效记录由正常出栈路径清除。
-	var sequence: RuleStepSequence = _rule_sequences.get(int((continuation.get("context", {}) as Dictionary).get("sequence_id", -1))) as RuleStepSequence
-	if sequence != null:
-		if _native_events_pending(sequence.pending_native_event_ids) or _rule_sequences_pending(sequence.pending_rule_sequence_ids):
-			return false
-		if _sequence_waits_for_child_judgment(sequence) or _sequence_waits_for_child_phase(sequence):
-			return false
-		if _rule_event_waits_for_native_children(sequence.waiting_event) or (sequence.waiting_event != null and trigger_manager != null and trigger_manager.is_dispatch_deferred(sequence.waiting_event)):
-			return false
-		# 子技能后续优先于本序列下一步骤；每次只执行一项，再由管线检查新选择。
-		var child_settlement_index: int = _find_sequence_child_settlement(sequence)
-		if child_settlement_index >= 0:
-			_resume_deferred_skill_settlements(child_settlement_index)
-			return true
-	_resume_next_rule_continuation()
-	return true
 
 
 ## 返回当前结算是否存在必须优先完成的选择或装备触发；父响应读取结果前必须等待该屏障清空。
@@ -13091,7 +12593,7 @@ func _resume_next_rule_continuation() -> void:
 	_active_rule_continuation_chain_steps = maxi(int(scheduler_metadata.get("chain_step_count", 1)), 1)
 	match continuation_type:
 		"rule_sequence":
-			_advance_rule_sequence(int(context.get("sequence_id", -1)))
+			_sequence_runtime.advance(int(context.get("sequence_id", -1)))
 		"slash_flow":
 			_continue_slash_flow_after_barrier(context)
 		"current_player_death":
@@ -13135,10 +12637,10 @@ func _resume_settlement_pipeline() -> void:
 	_run_settlement_pipeline_pass()
 	# 规则子序列可能刚释放了content或材料事件令牌；同一外层出口将推进权交回原事件树。
 	# EventScheduler自行检查暂停所有权与执行预算，不能靠某个响应分支额外drain才能继续父牌。
-	if _rule_sequence_execution_depth == 0 and event_scheduler != null:
+	if _sequence_runtime.executing.is_empty() and event_scheduler != null:
 		event_scheduler.drain()
 	# 父卡牌与规则内容完全排空后才重建常驻出牌窗口；所有响应路由共用这个完成出口。
-	if _rule_sequence_execution_depth == 0 and not _has_current_play_phase_content() and not has_pending_card_choice():
+	if _sequence_runtime.executing.is_empty() and not _has_current_play_phase_content() and not has_pending_card_choice():
 		resume_play_phase_choice()
 	_settlement_pipeline_running = false
 	# 活跃性保证：本轮入口已经作废旧的唯一延后唤醒，而本次同步排空可能因为独立子阶段、待选请求或待判定
@@ -13148,7 +12650,7 @@ func _resume_settlement_pipeline() -> void:
 	if _has_unresolved_settlement_work():
 		_schedule_settlement_pipeline_resume()
 	# 回合边界可能在本次管线入口之前被暂缓；只在最外层排空后重试，避免把中间阶段写成play_phase。
-	if _rule_sequence_execution_depth == 0 and _pending_conquest_boundary_player_id >= 0 and _conquest_temporary_exit_requested:
+	if _sequence_runtime.executing.is_empty() and _pending_conquest_boundary_player_id >= 0 and _conquest_temporary_exit_requested:
 		var boundary_player_id: int = _pending_conquest_boundary_player_id
 		if _try_capture_conquest_temporary_exit(boundary_player_id):
 			_pending_conquest_boundary_player_id = -1
@@ -13177,7 +12679,7 @@ func _has_unresolved_settlement_work() -> bool:
 
 ## 执行一次有步数预算的结算排空；本函数只由防重入包装器调用，内部可按规则边界提前返回。
 func _run_settlement_pipeline_pass() -> void:
-	if state == null or state.game_over or _rule_sequence_execution_depth > 0:
+	if state == null or state.game_over or not _sequence_runtime.executing.is_empty():
 		return
 	if has_pending_card_choice():
 		return
@@ -13189,7 +12691,7 @@ func _run_settlement_pipeline_pass() -> void:
 	while state != null and not state.game_over and not has_pending_card_choice() and (game_flow_pacer == null or not game_flow_pacer.has_pending_skill_interval()) and settlement_step_count < max_settlement_steps_per_pass:
 		settlement_step_count += 1
 		# 子序列已经完成自身时机时先恢复它，再回到触发该序列的外层时机剩余处理器。
-		if _try_resume_ready_rule_sequence():
+		if _sequence_runtime.try_resume():
 			continue
 		# 栈顶父内容等待独立阶段时，只让该阶段自己的输入或子序列驱动；不能排空外层时机。
 		if _top_sequence_waits_for_child_phase():
@@ -13247,7 +12749,7 @@ func _run_settlement_pipeline_pass() -> void:
 			var next_rule_continuation: Dictionary = _rule_continuations.peek()
 			# 触发续列刚在本轮完成时，仍须经过同一个子技能检查入口；不能直接弹出父序列跳过“然后”。
 			if str(next_rule_continuation.get("continuation_type", "")) == "rule_sequence":
-				if _try_resume_ready_rule_sequence():
+				if _sequence_runtime.try_resume():
 					continue
 				return
 			# 开局续接同样等待技能后续，避免首回合越过游戏开始时的延后效果。
@@ -13952,11 +13454,10 @@ func _execute_card_use(actor_id: int, card: CardInstance, target_ids: Array[int]
 	var use_event: GameEvent = card_use_event_service.create_use_event(event_scheduler, parent_event_id, event_context, content_steps)
 	if use_event == null:
 		return
-	if not _active_rule_sequence_ids.is_empty():
-		# 直接创建此牌的步骤；外层步骤通过原续接栈等待这一层内容。
-		var sequence: RuleStepSequence = _rule_sequences.get(_active_rule_sequence_ids.back()) as RuleStepSequence
-		if sequence != null:
-			sequence.pending_native_event_ids.append(use_event.event_id)
+	# 发起用牌的直接父步骤；跨帧只等待本次创建的事件身份。
+	var parent_sequence: RuleStepSequence = _sequence_runtime.current()
+	if parent_sequence != null:
+		parent_sequence.pending_native_event_ids.append(use_event.event_id)
 	if not _active_rule_timing_events.is_empty():
 		_active_rule_timing_events.back().pending_native_event_ids.append(use_event.event_id)
 	use_event.card["virtual_id"] = use_event.event_id
@@ -14854,7 +14355,7 @@ func _continue_after_phase_after(player_id: int) -> void:
 	# 当前正常下家；交换座位后直接读取新数组顺序，因此机缘换位会立即改变下一回合角色。
 	var normal_next_player: PlayerState = state.get_next_alive_player(player_id)
 	# 普通轮末边界；额外回合不会重复触发轮末机缘保底。
-	var is_round_boundary: bool = not _current_turn_is_extra and round_anchor_player != null and normal_next_player != null and normal_next_player.player_id == round_anchor_player.player_id
+	var is_round_boundary: bool = not _turn_order.is_extra and round_anchor_player != null and normal_next_player != null and normal_next_player.player_id == round_anchor_player.player_id
 	if is_round_boundary:
 		# 轮末边界统一交给步骤序列：roundEnd 时机 → “直到本轮结束”恢复 → 轮末机缘。
 		# 该分支原有的嵌套结算屏障延后语义保持不变，只是延后恢复后从 roundEnd 步骤重新进入。
@@ -14938,63 +14439,24 @@ func continue_after_round_end_ahha_moment(finished_player_id: int) -> void:
 
 ## 在回合结束后优先执行额外回合，并在全部额外回合完成后恢复原本的正常下家。
 func _start_queued_or_normal_turn(finished_player_id: int) -> void:
-	# 当前正常轮转的下家；只有从普通回合第一次进入额外回合链时才压入恢复栈。
-	var normal_next_player: PlayerState = state.get_next_alive_player(finished_player_id)
-	while not _extra_turn_queue.is_empty():
-		# 队首额外回合角色；等待期间死亡或离场时直接跳过，不影响后续队列与正常下家。
-		var extra_player_id: int = _extra_turn_queue.pop_front()
-		var extra_player: PlayerState = state.get_player(extra_player_id)
-		if extra_player == null or not extra_player.alive or extra_player.out_of_game:
-			continue
-		if not _current_turn_is_extra:
-			_extra_turn_resume_player_ids.append(normal_next_player.player_id if normal_next_player != null else -1)
-		_current_turn_is_extra = true
-		_start_turn(extra_player_id)
+	# 先提交队列状态，再进入可能同步触发下一回合的流程。
+	var transition: Dictionary = _turn_order.advance(state, finished_player_id)
+	if transition.is_empty():
 		return
-	if _current_turn_is_extra:
-		# 额外回合链的恢复角色；栈为空时防御性回退到当前角色的正常下家。
-		var resume_player_id: int = _extra_turn_resume_player_ids.pop_back() if not _extra_turn_resume_player_ids.is_empty() else -1
-		_current_turn_is_extra = not _extra_turn_resume_player_ids.is_empty()
-		# 回合开始前机缘排队的额外回合链结束：恢复原定角色的回合，不重复轮递增与回合开始前机缘判定。
-		if not _current_turn_is_extra and not _pending_turn_start_context.is_empty():
-			# 待开始回合上下文副本；先清空字段，续接若立即触发新流程不会与旧上下文混淆。
-			var pending_context: Dictionary = _pending_turn_start_context.duplicate()
-			_pending_turn_start_context.clear()
-			var pending_player_id: int = int(pending_context.get("player_id", -1))
-			var pending_player: PlayerState = state.get_player(pending_player_id) if pending_player_id >= 0 else null
-			if pending_player != null and pending_player.alive and not pending_player.out_of_game:
-				# 机缘排队期间的额外回合链已经结束；机缘不再重复判定，但仍需给阿哈时刻一次判定机会。
-				_continue_turn_start_prelude(pending_player_id, bool(pending_context.get("starts_new_round", false)), false, true)
-				return
-		var resume_player: PlayerState = state.get_player(resume_player_id) if resume_player_id >= 0 else null
-		if resume_player == null or not resume_player.alive or resume_player.out_of_game:
-			resume_player = state.get_next_alive_player(resume_player_id if resume_player_id >= 0 else finished_player_id)
-		if resume_player != null:
-			_start_turn(resume_player.player_id)
-		return
-	if normal_next_player != null:
-		_start_turn(normal_next_player.player_id)
+	if transition.has("starts_new_round"):
+		_continue_turn_start_prelude(int(transition.player_id), bool(transition.starts_new_round), false, true)
+	else:
+		_start_turn(int(transition.player_id))
 
 
-## 回合开始前机缘结束后立即执行机缘期间获得的额外回合；返回true表示流程已交给额外回合链，
-## 该链最外层结束时按同一待开始角色继续建立回合事实，而不是恢复某名已结束角色的正常下家。
+## 机缘前奏只在有效额外回合真正接管时暂停；无可用名额时由调用方直接建立原回合。
 func _resume_pending_turn_after_extra_turns(pending_player_id: int, starts_new_round: bool) -> bool:
-	# 待恢复的待开始回合上下文；只有仍处于额外回合链中才会被读取，恢复后立即清空。
-	_pending_turn_start_context = {"player_id":pending_player_id, "starts_new_round":starts_new_round}
-	while not _extra_turn_queue.is_empty():
-		# 队首额外回合角色；等待期间死亡或离场时直接跳过，不影响后续队列。
-		var extra_player_id: int = _extra_turn_queue.pop_front()
-		var extra_player: PlayerState = state.get_player(extra_player_id)
-		if extra_player == null or not extra_player.alive or extra_player.out_of_game:
-			continue
-		if not _current_turn_is_extra:
-			_extra_turn_resume_player_ids.append(pending_player_id)
-		_current_turn_is_extra = true
-		_start_turn(extra_player_id)
-		return true
-	# 队列中没有可执行的额外回合；待开始回合由调用方直接建立。
-	_pending_turn_start_context.clear()
-	return false
+	# -1 表示无需等待，不为失效名额留下恢复点。
+	var extra_id: int = _turn_order.interrupt_prelude(state, pending_player_id, starts_new_round)
+	if extra_id < 0:
+		return false
+	_start_turn(extra_id)
+	return true
 
 
 ## 在机缘全体选择与逆时针效果全部完成后恢复原有权威流程；组件不保存Callable或调用控制器私有游标。
@@ -15892,6 +15354,19 @@ func _build_conquest_save_data(resume_kind: String, acting_player_id: int) -> Di
 	var discard_pile_data: Array = []
 	for discard_card: CardInstance in state.discard_pile:
 		discard_pile_data.append(discard_card.to_dict())
+	# 阶段信息与额外回合返回点属于同一空闲快照，读取旧档时仍沿用原键。
+	var turn_flow: Dictionary = {
+		"extra_play_phase_counts": _extra_play_phase_counts.duplicate(true),
+		"extra_play_phase_returns_to_finish": _extra_play_phase_returns_to_finish.duplicate(true),
+		"extra_play_phase_return_points": _extra_play_phase_return_points.duplicate(true),
+		"active_extra_play_phase_context": _active_extra_play_phase_context.duplicate(true),
+		"main_phase_play_conversions": _main_phase_play_conversions.duplicate(true),
+		"active_converted_play_phase_context": _active_converted_play_phase_context.duplicate(true),
+		"started_phase_lifecycles": _started_phase_lifecycles.duplicate(true),
+		"cards_used_this_turn_by_player": _cards_used_this_turn_by_player.duplicate(true),
+		"play_phase_scope_sequence": _play_phase_scope_sequence,
+	}
+	_turn_order.capture_into(turn_flow)
 	return {
 		"save_version": ConquestSaveStore.SAVE_FORMAT_VERSION,
 		"saved_at_unix": int(Time.get_unix_time_from_system()),
@@ -15908,20 +15383,7 @@ func _build_conquest_save_data(resume_kind: String, acting_player_id: int) -> Di
 		"resume_kind": resume_kind,
 		"next_turn_player_id": acting_player_id,
 		"phase_index": state.phase_index,
-		"turn_flow": {
-			"current_turn_is_extra": _current_turn_is_extra,
-			"extra_turn_queue": _extra_turn_queue.duplicate(),
-			"extra_turn_resume_player_ids": _extra_turn_resume_player_ids.duplicate(),
-			"extra_play_phase_counts": _extra_play_phase_counts.duplicate(true),
-			"extra_play_phase_returns_to_finish": _extra_play_phase_returns_to_finish.duplicate(true),
-			"extra_play_phase_return_points": _extra_play_phase_return_points.duplicate(true),
-			"active_extra_play_phase_context": _active_extra_play_phase_context.duplicate(true),
-			"main_phase_play_conversions": _main_phase_play_conversions.duplicate(true),
-			"active_converted_play_phase_context": _active_converted_play_phase_context.duplicate(true),
-			"started_phase_lifecycles": _started_phase_lifecycles.duplicate(true),
-			"cards_used_this_turn_by_player": _cards_used_this_turn_by_player.duplicate(true),
-			"play_phase_scope_sequence": _play_phase_scope_sequence,
-		},
+		"turn_flow": turn_flow,
 		"players": players_data,
 		"draw_pile": draw_pile_data,
 		"discard_pile": discard_pile_data,
@@ -16233,13 +15695,7 @@ func _reinstall_saved_runtime_skills(player: PlayerState) -> void:
 ## 从存档回填全部回合与阶段游标；额外回合链与额外出牌阶段的进度借此跨会话保留。
 ## 玩家ID键的字典统一经过整数键转换，防御外部工具以字符串键改写存档。
 func _restore_conquest_turn_flow_state(turn_flow: Dictionary) -> void:
-	_current_turn_is_extra = bool(turn_flow.get("current_turn_is_extra", false))
-	_extra_turn_queue.clear()
-	for player_id_variant: Variant in turn_flow.get("extra_turn_queue", []) as Array:
-		_extra_turn_queue.append(int(player_id_variant))
-	_extra_turn_resume_player_ids.clear()
-	for player_id_variant: Variant in turn_flow.get("extra_turn_resume_player_ids", []) as Array:
-		_extra_turn_resume_player_ids.append(int(player_id_variant))
+	_turn_order.restore(turn_flow)
 	_extra_play_phase_counts = _to_int_keyed_dictionary(turn_flow.get("extra_play_phase_counts", {}) as Dictionary)
 	_extra_play_phase_returns_to_finish = _to_int_keyed_dictionary(turn_flow.get("extra_play_phase_returns_to_finish", {}) as Dictionary)
 	_extra_play_phase_return_points = _to_int_keyed_dictionary(turn_flow.get("extra_play_phase_return_points", {}) as Dictionary)
@@ -16288,57 +15744,54 @@ func _check_game_over() -> void:
 	# 已确认清层的敌人死亡先完成父牌再换将；中间没有存活敌人是合法边界，不是红方终局。
 	if winner == "red_team" and str(state.match_mode) == IdentityRules.MODE_CONQUEST and _rule_continuations.has_type("conquest_enemy_replacement"):
 		return
-	state.winner = winner
-	state.end_reason = "identity_result"
-	state.game_over = true
-	state.current_phase = "game_over"
-	_ai_drive_token += 1
-	_ai_choice_submit_failures.clear()
-	_pending_card_choice.clear()
-	_pending_negation_choices.clear()
-	_deferred_skill_settlements.clear()
-	_rule_continuations.reset()
-	_get_developer_effects().reset()
-	_rule_sequences.clear()
-	_clear_pending_judgment_request()
-	state.public_card_choice_display.clear()
-	state.simultaneous_response_display.clear()
-	for player: PlayerState in state.players:
-		player.identity_revealed = true
-	_record_runtime_event("GameEndEvent", "game_end", {"reason":state.end_reason}, {"winner":winner})
-	event_scheduler.abort_all("game_over:%s" % state.end_reason)
-	add_log("对局结束，获胜方：%s。" % _winner_text(winner))
-	_emit_state()
-	match_finished.emit(winner)
-	# 终局后掉线玩家不再能重连恢复座位；预约失效使后续携旧令牌的连接收到明确拒绝而非挂起等待。
-	_invalidate_lan_seat_reservations()
+	_commit_game_over(winner, "identity_result", "对局结束，获胜方：%s。" % _winner_text(winner), true)
 
 
-## 在牌堆与弃牌堆均为空时以平局结束；终局原因与身份胜负阵营分开保存。
+## 双牌堆耗尽沿用独立的平局原因和身份可见性。
 func _end_match_as_draw(reason: String) -> void:
+	_commit_game_over("draw", reason, "摸牌堆与弃牌堆均为空，对局以平局结束。", false)
+
+
+## 所有终局先关闭可重入入口，再清理规则、选择和事件树，最后广播唯一终局快照。
+func _commit_game_over(winner: String, reason: String, message: String, reveal_identities: bool) -> void:
 	if state == null or state.game_over:
 		return
-	state.winner = "draw"
+	state.winner = winner
 	state.end_reason = reason
 	state.game_over = true
 	state.current_phase = "game_over"
 	_ai_drive_token += 1
 	_ai_choice_submit_failures.clear()
+	_invalidate_scheduled_settlement_resume()
+	if game_flow_transition_coordinator != null:
+		game_flow_transition_coordinator.cancel_pending("game_over")
+	if trigger_manager != null:
+		trigger_manager.abort_dispatches("game_over")
 	_pending_card_choice.clear()
 	_pending_negation_choices.clear()
 	_deferred_skill_settlements.clear()
+	_queued_equipment_triggers.clear()
 	_rule_continuations.reset()
 	_get_developer_effects().reset()
 	_rule_sequences.clear()
 	_clear_pending_judgment_request()
+	_turn_order.reset()
+	_started_phase_lifecycles.clear()
+	_active_independent_play_phase.clear()
+	_active_extra_draw_phase.clear()
+	_active_extra_discard_phase.clear()
 	state.public_card_choice_display.clear()
 	state.simultaneous_response_display.clear()
-	_record_runtime_event("GameEndEvent", "game_end", {"reason":reason}, {"winner":"draw"})
+	if reveal_identities:
+		for player: PlayerState in state.players:
+			player.identity_revealed = true
+	_record_runtime_event("GameEndEvent", "game_end", {"reason":reason}, {"winner":winner})
 	event_scheduler.abort_all("game_over:%s" % reason)
-	add_log("摸牌堆与弃牌堆均为空，对局以平局结束。")
+	_card_use_contexts.clear()
+	add_log(message)
 	_emit_state()
-	match_finished.emit("draw")
-	# 终局后掉线玩家不再能重连恢复座位；预约失效使后续携旧令牌的连接收到明确拒绝而非挂起等待。
+	match_finished.emit(winner)
+	# 终局后不再允许用旧令牌重新取得座位。
 	_invalidate_lan_seat_reservations()
 
 
@@ -16795,16 +16248,36 @@ func _schedule_ai_action() -> void:
 	# 本次异步任务令牌；与全局令牌不一致时回调直接失效。
 	var token: int = _ai_drive_token
 	_scheduled_ai_drive_token = token
-	_run_ai_after_delay(token)
+	_schedule_ai_response(_resolve_ai_play.bind(token, _play_choice_request_id), true)
+
+
+## 出牌、普通选择和并行响应共享暂停语义。使用节点方法连接，场景释放后 Godot 自动断开信号。
+func _schedule_ai_response(callback: Callable, require_visible_frame: bool = false) -> void:
+	# 普通出牌至少保留一个可观察的窗口；负值表示响应只需遵守既有延迟。
+	var opened_frame: int = Engine.get_process_frames() if require_visible_frame else -1
+	get_tree().create_timer(_get_effective_ai_response_delay_seconds(), false).timeout.connect(_on_ai_response_due.bind(callback, opened_frame), CONNECT_ONE_SHOT)
+
+
+## 长帧或极短延迟可能使计时器当帧到期。只在这种情况下让出一帧，避免新窗口在发布帧内被自动消费。
+func _on_ai_response_due(callback: Callable, opened_frame: int) -> void:
+	if not is_inside_tree() or not callback.is_valid():
+		return
+	if opened_frame == Engine.get_process_frames():
+		# 同帧可能先后创建多个请求。独立的一次性计时器避免不同绑定参数被信号视为重复连接。
+		get_tree().create_timer(0.0, false).timeout.connect(callback, CONNECT_ONE_SHOT)
+	else:
+		callback.call()
 
 
 ## 等待展示延迟后请求 AI 动作，并再次进入统一 submit_action 入口。
-func _run_ai_after_delay(token: int) -> void:
-	# 普通 AI 行动计时器只在对局运行时累计；日志暂停期间不会到期或提交动作。
-	await get_tree().create_timer(_get_effective_ai_response_delay_seconds(), false).timeout
+func _resolve_ai_play(token: int, request_id: int) -> void:
 	if _scheduled_ai_drive_token == token:
 		_scheduled_ai_drive_token = -1
 	if is_gameplay_paused() or token != _ai_drive_token or state == null or state.game_over or state.current_phase != "play":
+		return
+	# 额外阶段、技能询问或响应可能替换同一行动者的窗口。旧计时器不代替新请求作决定。
+	if request_id != _play_choice_request_id or not _has_active_play_choice() or has_pending_play_interaction():
+		_ensure_ai_progress_after_resolution()
 		return
 	# 当前 AI 玩家 ID；阶段等待期间可能已发生变化，因此在延迟后读取。
 	var player_id: int = state.current_player_id
@@ -18828,12 +18301,8 @@ func _sequence_waits_for_child_phase(sequence: RuleStepSequence) -> bool:
 
 ## 只检查最内层父内容；子阶段中新建的规则序列已记录外层阶段身份，仍能正常推进。
 func _top_sequence_waits_for_child_phase() -> bool:
-	# 栈顶记录；旧类型续接继续由自己的正式完成入口处理。
-	var continuation: Dictionary = _rule_continuations.peek()
-	if str(continuation.get("continuation_type", "")) != "rule_sequence":
-		return false
-	# 当前步骤内容；失效序列由普通出栈路径回收，不形成永久屏障。
-	var sequence: RuleStepSequence = _rule_sequences.get(int((continuation.get("context", {}) as Dictionary).get("sequence_id", -1))) as RuleStepSequence
+	# 仅读取栈顶身份，不复制完整续接上下文与诊断访问表。
+	var sequence: RuleStepSequence = _rule_sequences.get(_rule_continuations.top_sequence_id()) as RuleStepSequence
 	return sequence != null and _sequence_waits_for_child_phase(sequence)
 
 

@@ -3,6 +3,12 @@ extends RefCounted
 ## 战斗外壳样式适配器：复用菜单的主题、按钮状态与边距契约，以更紧凑的圆角组织局内信息层级。
 ## 实体牌、体力、品质色和限定技三态仍由原组件拥有；本类只供面板、表单和操作区使用。
 
+## 避免深色牌桌的亮色身份按钮悬停时接近白底；阈值与战斗表现的亮度约束一致。
+const MAX_HOVER_LUMINANCE: float = 0.8
+
+## 悬停色调整幅度，深底提亮，语义亮底反向压暗，保持按钮状态有区别。
+const HOVER_CHANGE: float = 0.12
+
 ## 通用表面工厂；共享细描边和按钮对比度计算，避免两套实现逐渐偏离。
 const SURFACE_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 ## 未传色的哨兵；与共享工厂一致，透明色仍可显式传入。
@@ -80,7 +86,11 @@ static func apply_interaction_button(button: Button, background_color: Color = U
 	SURFACE_STYLE.apply_interaction_button(button, background, border, false)
 	button.begin_bulk_theme_override()
 	button.add_theme_stylebox_override("normal", make_decade_button(background, border, emphasized))
-	button.add_theme_stylebox_override("hover", make_decade_button(background.lightened(0.12), border.lightened(0.12), true))
+	# 明亮的语义底色不能继续向白色靠近，描边仍沿用亮色反馈。
+	var hover_background: Color = background.lightened(HOVER_CHANGE)
+	if hover_background.get_luminance() >= MAX_HOVER_LUMINANCE:
+		hover_background = background.darkened(HOVER_CHANGE)
+	button.add_theme_stylebox_override("hover", make_decade_button(hover_background, border.lightened(HOVER_CHANGE), true))
 	button.add_theme_stylebox_override("pressed", make_decade_button(background.darkened(0.10), border, true))
 	button.add_theme_stylebox_override("hover_pressed", make_decade_button(background.darkened(0.04), border.lightened(0.12), true))
 	button.add_theme_stylebox_override("disabled", make_decade_button(get_color("disabled_button"), get_color("disabled_button_border")))

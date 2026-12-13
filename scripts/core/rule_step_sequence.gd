@@ -6,6 +6,9 @@ extends RefCounted
 ## 控制器分配的单调身份；默认-1表示未登记，内容步骤不得修改。
 var sequence_id: int = -1
 
+## 直接父序列身份，-1 表示由控制器或独立时机启动。只用于追踪，恢复以父级的子身份列表为准。
+var parent_sequence_id: int = -1
+
 ## 步骤共享的可序列化数据；默认空，不能存入节点或实体引用。
 var context: Dictionary = {}
 
@@ -106,3 +109,17 @@ func insert_steps(steps: Array[Callable]) -> void:
 ## 结束未执行步骤；当前子选择与收尾仍由统一管线负责。
 func finish() -> void:
 	finished = true
+
+
+## 诊断只公开游标和依赖身份，省略手牌、私有上下文及 Callable；返回数组与活动记录隔离。
+func describe_wait() -> Dictionary:
+	return {
+		"sequence_id":sequence_id,
+		"parent_sequence_id":parent_sequence_id,
+		"next_step":step,
+		"step_count":_steps.size(),
+		"finished":finished,
+		"timing":waiting_event.name if waiting_event != null else "",
+		"native_children":pending_native_event_ids.duplicate(),
+		"sequence_children":pending_rule_sequence_ids.duplicate(),
+	}

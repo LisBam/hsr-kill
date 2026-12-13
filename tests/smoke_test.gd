@@ -712,9 +712,9 @@ func _run() -> void:
 	player_card_view.configure_snapshot(equipped_player_snapshot, equipped_character_definition, false, equipped_faction_definition)
 	# 黑白太空主题中的势力徽记；主题不得把武将原势力色强制改成中性灰。
 	var configured_faction_color: Color = Color.from_string(str(equipped_faction_definition.get("color", "526b70")), Color("526b70"))
-	# 运行时势力徽记样式；背景应继续由原势力色压暗生成，而不是使用主题中性占位色。
+	# 势力徽记先按角色配色压暗 28%，饰面再压暗 22%。同时验证边框的两次提亮，避免退回主题占位色。
 	var configured_faction_style: StyleBoxFlat = (player_card_view.get_node("FactionBadge") as Label).get_theme_stylebox("normal") as StyleBoxFlat
-	if not configured_faction_style.bg_color.is_equal_approx(configured_faction_color.darkened(0.28)):
+	if not configured_faction_style.bg_color.is_equal_approx(configured_faction_color.darkened(0.28).darkened(0.22)) or not configured_faction_style.border_color.is_equal_approx(configured_faction_color.lightened(0.36).lightened(0.12)):
 		printerr("SMOKE_FAIL space_style_faction_color=%s/%s" % [configured_faction_style.bg_color, configured_faction_color])
 		get_tree().quit(1)
 		return

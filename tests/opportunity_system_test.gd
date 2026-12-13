@@ -1098,10 +1098,7 @@ func _test_before_turn_start_trigger_and_immediate_extra_turns() -> bool:
 	_controller.state.current_phase = "finish"
 	_controller.state.round_number = 1
 	_controller.state.turn_number = 7
-	_controller._current_turn_is_extra = false
-	_controller._extra_turn_queue.clear()
-	_controller._extra_turn_resume_player_ids.clear()
-	_controller._pending_turn_start_context.clear()
+	_controller._turn_order.reset()
 	# 必定触发的概率状态；轮号与控制器递增后的期望值一致，因此组件不会重新初始化本轮概率。
 	_controller.opportunity_system._tracked_round_number = _controller.state.round_number + 1
 	_controller.opportunity_system._triggered_this_round = false
@@ -1133,16 +1130,13 @@ func _test_before_turn_start_trigger_and_immediate_extra_turns() -> bool:
 		await get_tree().process_frame
 	if not _controller.state.opportunity_state.is_empty():
 		return _fail("before_turn_start_not_finished")
-	if not _controller._current_turn_is_extra or _controller.state.current_player_id != pending_player_id:
-		return _fail("extra_turns_not_immediate current=%d extra=%s" % [_controller.state.current_player_id, str(_controller._current_turn_is_extra)])
+	if not _controller._turn_order.is_extra or _controller.state.current_player_id != pending_player_id:
+		return _fail("extra_turns_not_immediate current=%d extra=%s" % [_controller.state.current_player_id, str(_controller._turn_order.is_extra)])
 	# 三个额外回合中第一个已经开始执行，队列只剩两个；待开始角色的回合上下文仍在等待恢复。
-	if _controller._extra_turn_queue.size() != 2 or _controller._pending_turn_start_context.is_empty():
-		return _fail("extra_turns_queue=%d pending=%s" % [_controller._extra_turn_queue.size(), str(_controller._pending_turn_start_context)])
+	if _controller._turn_order.queued.size() != 2 or _controller._turn_order.prelude.is_empty():
+		return _fail("extra_turns_queue=%d pending=%s" % [_controller._turn_order.queued.size(), str(_controller._turn_order.prelude)])
 	# 清理；清空额外回合链并恢复稳定状态，避免收尾阶段继续推进完整额外回合流程。
-	_controller._extra_turn_queue.clear()
-	_controller._extra_turn_resume_player_ids.clear()
-	_controller._pending_turn_start_context.clear()
-	_controller._current_turn_is_extra = false
+	_controller._turn_order.reset()
 	for reset_player_id: int in [1, 2, 3]:
 		_controller.state.get_player(reset_player_id).hand_limit_bonus = 0
 	return true

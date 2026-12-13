@@ -155,10 +155,10 @@ func _test_lunhui_wait() -> void:
 	_controller.change_player_mark_count(0, "huozhong", 12)
 	_controller.trigger_manager.subscribe("disableJudgeAfter", self, _pause_window)
 	_controller.emit_rule_timing("phaseAfter", 1, 1, 1)
-	_check(_controller.has_pending_card_choice() and _controller.state.get_player(0).character_id == "baie" and _controller._extra_turn_queue.is_empty(), "lunhui transformed before zone After")
+	_check(_controller.has_pending_card_choice() and _controller.state.get_player(0).character_id == "baie" and _controller._turn_order.queued.is_empty(), "lunhui transformed before zone After")
 	_submit_choice()
 	await _settle_single()
-	_check(_controller.state.get_player(0).character_id == "kaesilanna" and _controller.state.get_player(0).hp == _controller.state.get_player(0).max_hp and _controller._extra_turn_queue.has(0), "lunhui lost post-transform continuation")
+	_check(_controller.state.get_player(0).character_id == "kaesilanna" and _controller.state.get_player(0).hp == _controller.state.get_player(0).max_hp and _controller._turn_order.queued.has(0), "lunhui lost post-transform continuation")
 	_check_clean("lunhui zone wait")
 
 

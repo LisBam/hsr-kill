@@ -210,6 +210,9 @@ func _wait_for_stable_ai_play_choice() -> bool:
 			return false
 		if _match_controller.game_flow_pacer != null and _match_controller.game_flow_pacer.has_any_pending():
 			return false
+		# 预留的结算唤醒也会自动补发 AI 任务。只有完全空闲时才能单独注入计时器丢失故障。
+		if _match_controller._settlement_resume_scheduled or _match_controller._settlement_pipeline_running or _match_controller._has_unresolved_settlement_work():
+			return false
 		return _match_controller._has_active_play_choice(), SETUP_TIMEOUT_MILLISECONDS)
 
 

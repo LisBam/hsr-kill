@@ -325,13 +325,10 @@ func is_menu_open() -> bool:
 ## 设置局内菜单面板显隐；统一复用按钮切换后的焦点规则，避免平台层直接访问内部节点。
 func set_menu_open(open: bool) -> void:
 	_menu_panel.visible = open
-	if open:
-		if _authority_controls_visible:
-			_restart_button.grab_focus()
-		else:
-			_main_menu_button.grab_focus()
-	else:
-		_menu_button.grab_focus()
+	# 后台菜单可能被模态暂停焦点；仅可见且仍可聚焦的按钮可以接收键盘输入。
+	var target: Button = (_restart_button if _authority_controls_visible else _main_menu_button) if open else _menu_button
+	if target.is_visible_in_tree() and target.focus_mode != Control.FOCUS_NONE:
+		target.grab_focus()
 
 
 ## 控制自动身份标记开关是否显示；斗地主全明置时隐藏，避免无效设置干扰。

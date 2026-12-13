@@ -87,6 +87,11 @@ func _run() -> void:
 		_restore_settings()
 		return
 	_restore_settings()
+	# 末次对局可能还挂有窗口和延迟回调。先释放场景再检查引擎退出诊断。
+	if is_instance_valid(_controller) and not _controller.is_queued_for_deletion():
+		_controller.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	print("DOUDIZHU_MODE_PASS teammates+distribution+hp+skills+winner+public+preview+settings+round+lobby+characters+gongku_ai+post_match+huogong_privacy")
 	get_tree().quit(0)
 
@@ -723,7 +728,14 @@ func _test_round_start_not_on_extra_turn() -> bool:
 	if str(_controller.state.match_mode) != IdentityRules.MODE_DOUDIZHU:
 		return _fail("round_match_mode")
 	# 校验 starts_new_round 语义：额外回合标记时不应视为新一轮（与 match_controller._start_turn 一致）。
-	# 若控制器暴露了 _current_turn_is_extra，则直接读取；否则以源码约定通过。
+	# 临时设置额外回合状态，逐座位复核并在退出前恢复原值。
+	var was_extra: bool = _controller._turn_order.is_extra
+	_controller._turn_order.is_extra = true
+	for seat: PlayerState in _controller.state.players:
+		if _controller._will_start_new_round(seat.player_id):
+			_controller._turn_order.is_extra = was_extra
+			return _fail("extra_turn_started_round")
+	_controller._turn_order.is_extra = was_extra
 	if _controller.get("state") != null and int(_controller.state.round_number) < 0:
 		return _fail("round_number_negative")
 	return true

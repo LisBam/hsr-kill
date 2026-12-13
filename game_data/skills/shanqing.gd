@@ -1,5 +1,8 @@
 extends SkillDefinition
 
+## 统一材料键与有序目标协议；只传递数据，不依赖当前对局、场景或角色。
+const CHOICE_COMBINATIONS = preload("res://scripts/data/choice_combinations.gd")
+
 ## 【山倾】技能源码。持有者每回合可将两张自有牌组成按材料花色与颜色聚合的【杀】，并按材料花色集合获得四项独立效果。
 
 ## 山倾生成的虚拟牌定义 ID；固定使用普通【杀】，伤害属性为 normal。
@@ -281,24 +284,13 @@ func _build_material_selection_data(candidates: Array[Dictionary]) -> Dictionary
 				target_combinations.append([target_id])
 				if not target_ids.has(target_id):
 					target_ids.append(target_id)
-			target_combinations_by_card_combination[_make_material_combination_key(material_uids)] = target_combinations
+			target_combinations_by_card_combination[CHOICE_COMBINATIONS.material_key(material_uids)] = target_combinations
 	return {
 		"target_ids":target_ids,
 		"valid_card_combinations":valid_card_combinations,
 		"target_combinations_by_card_combination":target_combinations_by_card_combination,
 	}
 
-
-## 将两张材料UID规范化为稳定组合键；排序只影响选择协议查找，不改变材料实体顺序记录。
-func _make_material_combination_key(material_uids: Array[int]) -> String:
-	# 排序后的UID副本；不改写玩家点击顺序或最终移动历史。
-	var normalized_uids: Array[int] = material_uids.duplicate()
-	normalized_uids.sort()
-	# 字符串键；网络序列化字典后仍能用同一格式读取。
-	var key_parts: Array[String] = []
-	for material_uid: int in normalized_uids:
-		key_parts.append(str(material_uid))
-	return ",".join(key_parts)
 
 
 ## 全局回合号变化时恢复一次发动额度；同一回合内的额外出牌阶段继续共享已使用状态。

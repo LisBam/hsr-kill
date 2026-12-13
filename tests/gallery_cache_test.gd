@@ -84,5 +84,18 @@ func _ready() -> void:
 	await _wait_frames()
 	assert(not is_instance_valid(first_view), "内容重载后应释放旧图鉴牌面")
 	assert(is_instance_valid((gallery.get("_entries") as Array)[0].get("view")), "内容重载后应加载新图鉴牌面")
+	# 页面隐藏后停止请求新插画，只等待原后台任务被领取，不能带着挂起的引擎任务退出。
+	main.hide()
+	for cleanup_frame: int in range(120):
+		if ArtworkLoader.poll_pending() == 0:
+			break
+		await get_tree().process_frame
+	if ArtworkLoader.poll_pending() != 0:
+		printerr("FAIL 未能回收插画加载任务")
+		get_tree().quit(1)
+		return
+	main.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	print("GALLERY_CACHE_PASS")
 	get_tree().quit()

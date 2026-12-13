@@ -144,7 +144,7 @@ func _run() -> void:
 			# 读取真实按钮绘制状态；禁用态同样不得回退浅色共享材质。
 			var style: StyleBoxFlat = button.get_theme_stylebox(state_name) as StyleBoxFlat
 			if style != null and style.bg_color.a > 0.0:
-				_check(style.bg_color.get_luminance() < 0.8, "选将按钮仍有白底：%s/%s" % [button.name, state_name])
+				_check(style.bg_color.get_luminance() < 0.8, "选将按钮仍有白底 %s/%s 文案=%s 底色=%s" % [button.get_path(), state_name, button.text, style.bg_color])
 	await _capture("01b_custom_character_selection")
 	character_selection.close()
 	# 取消、重选并拖动；选中位移不能与鼠标同时争抢原牌位置。

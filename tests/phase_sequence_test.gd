@@ -29,6 +29,10 @@ func _create_controller() -> MatchController:
 
 ## 所有失败聚合为非零退出；没有看门狗替测试推进状态。
 func _run() -> void:
+	_test_turn_chain()
+	_test_stale_transition()
+	_test_last_step_trigger()
+	_test_game_over_during_choice()
 	_test_lifecycle_cancellation()
 	_test_draw_windows()
 	_test_finish_windows()
@@ -109,3 +113,87 @@ func _test_phase_change() -> void:
 	_submit_choice()
 	_check(_controller.state.current_phase == "play" and (_controller as PhaseController).play_body_count == 1, "phaseChange did not open one body: %s/%d" % [_controller.state.current_phase, (_controller as PhaseController).play_body_count])
 	_check_clean("phaseChange")
+
+
+## 原定 0 号机缘前奏被打断，1 号额外回合中插入一次独立阶段并追加回合，随后经过存档往返。
+func _test_turn_chain() -> void:
+	_reset_controller()
+	# 机缘前奏已计入本轮；额外回合即使属于锚点也不能再开轮。
+	var turn_order := _controller._turn_order
+	_check(_controller.add_phase(1) and _controller.add_phase(2), "extra turn registration")
+	_check(turn_order.interrupt_prelude(_controller.state, 0, true) == 1 and turn_order.is_extra, "prelude did not yield")
+	_controller.state.current_player_id = 1
+	_controller.state.current_phase = "play"
+	_check(not _controller._will_start_new_round(0), "extra turn counted as round")
+	_check(_controller.request_extra_play_phase(2, 1, "test", {}), "independent play rejected")
+	_check(_controller.state.current_player_id == 2 and _controller._has_active_play_choice(), "independent play not active")
+	_check(_controller.add_phase(1), "chained registration")
+	_controller._complete_active_independent_play_phase()
+	_check(_controller.state.current_player_id == 1 and turn_order.is_extra, "nested phase lost turn owner")
+	# 模拟存档的 JSON 往返，覆盖数字类型变化和深拷贝隔离。
+	var snapshot: Dictionary = {}
+	turn_order.capture_into(snapshot)
+	turn_order.reset()
+	turn_order.restore(JSON.parse_string(JSON.stringify(snapshot)) as Dictionary)
+	_check(turn_order.queued == [2, 1] and turn_order.resume_seats == [0], "save lost insertion order")
+	_check(turn_order.advance(_controller.state, 1) == {"player_id":2}, "extra turn FIFO")
+	_check(turn_order.advance(_controller.state, 2) == {"player_id":1}, "chain overwritten")
+	_check(turn_order.advance(_controller.state, 1) == {"player_id":0, "starts_new_round":true}, "prelude not restored")
+	_check(not turn_order.is_extra and turn_order.prelude.is_empty() and turn_order.resume_seats.is_empty(), "return consumed twice")
+	_check(turn_order.advance(_controller.state, 0) == {"player_id":1}, "ordinary turn not restored")
+	_check(_controller.add_phase(2) and _controller.add_phase(0), "new chain rejected")
+	_controller.state.players[2].out_of_game = true
+	_check(turn_order.advance(_controller.state, 0) == {"player_id":0}, "invalid queued seat not skipped")
+	_controller.state.players[1].alive = false
+	_controller.state.players[2].out_of_game = false
+	_check(turn_order.advance(_controller.state, 0) == {"player_id":2}, "dead resume seat not skipped")
+
+
+## 同一角色连续进入同名阶段也必须隔离旧计时器。
+func _test_stale_transition() -> void:
+	_reset_controller()
+	# 第一回合登记，下一回合即使玩家和阶段不变也必须拒绝。
+	var turn: int = _controller.state.turn_number
+	# 合法回调只执行一次，旧回合回调不得接管。
+	var calls: Array[int] = [0]
+	_controller.state.turn_number += 1
+	for captured_turn: int in [turn, turn + 1]:
+		_controller._execute_scheduled_phase_transition(_controller.state.match_id, captured_turn, 0, "test", func() -> void: calls[0] += 1)
+	_check(calls[0] == 1, "stale timer crossed turn boundary")
+
+
+## 父内容最后一步发布可暂停的时机，外层技能只能在该窗口的剩余触发器结束后继续。
+func _test_last_step_trigger() -> void:
+	_reset_controller()
+	# 顺序必须覆盖恢复后的内层处理器、外层后继和最终资源回收。
+	var order: Array[String] = []
+	_controller.trigger_manager.subscribe("inner", self, _pause_window, 10)
+	_controller.trigger_manager.subscribe("inner", self, func(_event: RuleEvent) -> void: order.append("inner"))
+	# 父级游标只前进一次，不重复发布窗口。
+	var parent_id: int = _controller.run_rule_sequence([
+		func(_parent: RuleStepSequence) -> void:
+			order.append("parent")
+			_controller.run_rule_sequence([func(child: RuleStepSequence) -> void: _controller.emit_sequence_timing(child, "inner")]),
+		func(_parent: RuleStepSequence) -> void: order.append("tail"),
+	])
+	_check(_controller.is_rule_sequence_pending(parent_id) and order == ["parent"], "parent crossed pending trigger")
+	# 栈顶应为最后一步的子序列；订阅回调完成前，游标走完仍不代表已经提交。
+	var child_id: int = _controller._rule_continuations.top_sequence_id()
+	_check(child_id != parent_id and _controller.is_rule_sequence_pending(child_id), "last step dropped child")
+	_submit_choice()
+	_check(order == ["parent", "inner", "tail"], "wrong trigger resume order " + str(order))
+	_check_clean("last step trigger")
+
+
+## 对局在技能询问中结束，之后不应保留可唤醒的选择、触发器、装备或回合任务。
+func _test_game_over_during_choice() -> void:
+	_reset_controller()
+	_controller.trigger_manager.subscribe("closing", self, _pause_window)
+	_controller.add_phase(1)
+	_controller.run_rule_sequence([func(sequence: RuleStepSequence) -> void: _controller.emit_sequence_timing(sequence, "closing")])
+	_check(_controller.has_pending_card_choice() and _controller.trigger_manager.has_deferred_dispatches(), "closing fixture")
+	_controller._end_match_as_draw("deck_empty_draw")
+	_check(_controller.state.game_over and not _controller.has_pending_card_choice(), "choice survived game over")
+	_check(_controller._turn_order.queued.is_empty() and not _controller._settlement_resume_scheduled, "turn survived game over")
+	_check(_controller.event_scheduler.get_live_event_count() == 0 and not _controller.event_scheduler.pause_registry.has_active(), "runtime survived game over")
+	_check_clean("game over")

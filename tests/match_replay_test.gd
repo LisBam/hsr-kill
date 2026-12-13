@@ -366,6 +366,8 @@ func _run_table_replay_flow() -> void:
 		_fail(null, "table_replay_exit")
 		return
 	main_instance.queue_free()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	_cleanup_test_files()
 	print("MATCH_REPLAY_PASS 命名保存、重命名顶置、播放意图、驱动器派发与牌桌整局重演全部通过")
 	get_tree().quit(0)

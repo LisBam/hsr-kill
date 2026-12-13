@@ -124,7 +124,8 @@ func neutralize(reason: String = "neutralized") -> void:
 	status = Status.NEUTRALIZED
 	body_finished = true
 	termination_reason = reason
-	next_event_ids.clear()
+	# 中立化可以在本次回调内撤销。交由调度器在下次推进前按最终状态回收普通子树，
+	# 此处提前清空会使反转成功后的子事件丢失唯一执行入口。
 
 
 ## 解除尚未最终入栈的中立化状态；主要供无懈可击的偶数次翻转恢复原效果。
@@ -207,6 +208,7 @@ func to_dict() -> Dictionary:
 	return {
 		"event_id": event_id,
 		"parent_id": parent_id,
+		"parent_queue": parent_queue,
 		"name": name,
 		"event_type": event_type,
 		"step": step,

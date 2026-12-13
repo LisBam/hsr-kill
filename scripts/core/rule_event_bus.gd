@@ -12,8 +12,8 @@ var max_nested_dispatch_depth: int = 32
 ## 以事件名为键的处理器数组；每项含 owner、priority 与 callback。
 var _handlers: Dictionary = {}
 
-## 事件化触发器排序组件；旧 subscribe/dispatch 保持兼容，复杂技能可通过 subscribe_ordered 注册。
-var _ordered_triggers: TriggerManager = TriggerManager.new()
+## 同优先级使用登记顺序，避免依赖不稳定排序。序号从 1 开始，注销后也不复用。
+var _next_registration_id: int = 1
 
 ## 当前普通总线同步派发深度；最外层为1，全部回调返回后恢复为0。
 var _dispatch_depth: int = 0
@@ -33,7 +33,8 @@ func subscribe(event_name: String, owner: Object, callback: Callable, priority: 
 	if not _handlers.has(event_name):
 		_handlers[event_name] = []
 	# 新处理器记录；只保存弱生命周期所有者与可调用函数。
-	var entry: Dictionary = {"owner": owner, "callback": callback, "priority": priority}
+	var entry: Dictionary = {"owner": owner, "callback": callback, "priority": priority, "id": _next_registration_id, "active": true}
+	_next_registration_id += 1
 	(_handlers[event_name] as Array).append(entry)
 	(_handlers[event_name] as Array).sort_custom(_sort_by_priority)
 
@@ -47,16 +48,11 @@ func unsubscribe_owner(owner: Object) -> void:
 		var handlers: Array = _handlers[event_name] as Array
 		for index: int in range(handlers.size() - 1, -1, -1):
 			if handlers[index].get("owner") == owner:
+				handlers[index]["active"] = false
 				handlers.remove_at(index)
-	_ordered_triggers.unsubscribe_owner(owner)
 
 
-## 注册带角色座次、firstDo/lastDo 和动态条件的高级触发器；普通规则继续使用 subscribe。
-func subscribe_ordered(event_name: String, owner: Object, callback: Callable, priority: int = 0, owner_player_id: int = -1, role: String = "global", first_do: bool = false, last_do: bool = false, condition: Callable = Callable()) -> int:
-	return _ordered_triggers.subscribe(event_name, owner, callback, priority, owner_player_id, role, first_do, last_do, condition)
-
-
-## 按当前优先级同步派发事件；已释放的所有者会被自动跳过。
+## 同步广播仅服务于即时规则观察；有序技能由 RuleTimingService 的唯一 TriggerManager 管理。
 func dispatch(event: RuleEvent) -> RuleEvent:
 	if event == null:
 		return null
@@ -75,26 +71,24 @@ func dispatch(event: RuleEvent) -> RuleEvent:
 	_dispatch_depth += 1
 	_active_dispatch_events.append(event)
 	for entry_variant: Variant in handlers:
+		# 同步观察者仍应收到取消事实；停止后续技能派发由 RuleTimingService 负责。
 		# 当前处理器记录；包含所有者、优先级与回调。
 		var entry: Dictionary = entry_variant as Dictionary
 		# 当前处理器所有者；无效实例不会执行回调。
 		var owner: Object = entry.get("owner") as Object
 		# 当前处理器回调；必须保持可调用状态。
 		var callback: Callable = entry.get("callback", Callable()) as Callable
-		if is_instance_valid(owner) and callback.is_valid():
+		if bool(entry.active) and is_instance_valid(owner) and callback.is_valid():
 			callback.call(event)
 	_active_dispatch_events.erase(event)
 	_dispatch_depth = maxi(_dispatch_depth - 1, 0)
 	return event
 
 
-## 按座次与特殊分组派发高级触发器；旧全局优先级回调由调用方显式先执行以保持迁移期顺序可见。
-func dispatch_ordered(event: RuleEvent, start_player_id: int, seat_order: Array[int]) -> RuleEvent:
-	return _ordered_triggers.dispatch(event, start_player_id, seat_order)
-
-
 ## 处理器排序函数；优先级高的规则先获得修改或取消事件的机会。
 func _sort_by_priority(left: Dictionary, right: Dictionary) -> bool:
+	if left.priority == right.priority:
+		return int(left.id) < int(right.id)
 	return int(left.get("priority", 0)) > int(right.get("priority", 0))
 
 

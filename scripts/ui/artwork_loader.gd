@@ -25,11 +25,8 @@ static var _background_paths: Dictionary = {}
 static var _prepared_textures: Dictionary = {}
 
 
-## 非阻塞准备图鉴插画；返回 true 后正式组件可沿用同步接口直接取得已缓存纹理。
-## 空路径、缺失资源和错误类型沿用 null 降级；只有确认完成的后台任务才允许调用 threaded_get。
-static func prepare_from_definition(definition: Dictionary) -> bool:
-	# 需要准备的插画路径；机缘等无插画条目无需启动后台任务。
-	var artwork_path: String = str(definition.get(CHARACTER_ART_FIELD, "")).strip_edges()
+## 只领取已完成的后台请求，不启动新请求。返回剩余数量，供页面关闭和测试清理时判断是否已空闲。
+static func poll_pending() -> int:
 	# 后台路径快照；领取完成任务时会修改字典，遍历快照避免迭代失效。
 	for pending_path: String in _background_paths.keys():
 		# 当前任务状态；轮询不会等待解码线程，完成后领取释放引擎任务引用。
@@ -40,6 +37,15 @@ static func prepare_from_definition(definition: Dictionary) -> bool:
 		var resource: Resource = ResourceLoader.load_threaded_get(pending_path) if status == ResourceLoader.THREAD_LOAD_LOADED else null
 		_background_paths.erase(pending_path)
 		_cache_prepared(pending_path, resource as Texture2D)
+	return _background_paths.size()
+
+
+## 非阻塞准备图鉴插画；返回 true 后正式组件可沿用同步接口直接取得已缓存纹理。
+## 空路径、缺失资源和错误类型沿用 null 降级；只有确认完成的后台任务才允许调用 threaded_get。
+static func prepare_from_definition(definition: Dictionary) -> bool:
+	# 需要准备的插画路径；机缘等无插画条目无需启动后台任务。
+	var artwork_path: String = str(definition.get(CHARACTER_ART_FIELD, "")).strip_edges()
+	poll_pending()
 	# 无头环境不让正式场景的梯度纹理装配与后台纹理创建同时进行；仍以轮询等待，不阻塞主线程。
 	var headless: bool = DisplayServer.get_name() == "headless"
 	if headless and not _background_paths.is_empty():

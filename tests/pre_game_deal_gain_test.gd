@@ -318,7 +318,7 @@ func _describe_choice_trace() -> String:
 		str(_choice_kind_history),
 		str(deferred_summary),
 		str(continuation_types),
-		_controller._rule_sequence_execution_depth,
+		_controller._sequence_runtime.executing.size(),
 		str(_controller._active_independent_play_phase.get("phase_id", -1)),
 		_controller.state.current_player_id,
 		str(_controller.state.current_phase),

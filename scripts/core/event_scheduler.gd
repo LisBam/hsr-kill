@@ -61,7 +61,7 @@ var _finalized_event_snapshot_id_ring_cursor: int = 0
 ## 当前事件栈；数组末尾是正在执行的事件，父事件必须留在栈中等待子事件。
 var _event_stack: Array[int] = []
 
-## 当前根事件 ID；每局只能有一个根事件，重置时清空。
+## 当前活动根事件 ID；同时只能有一个根，归档前清空，避免后续动作挂到已结束的独立根。
 var root_event_id: int = -1
 
 ## 当前等待中的选择请求索引；请求完成或中断后立即移除，防止旧响应重复恢复。
@@ -103,12 +103,7 @@ var _stop_requested: bool = false
 ## 当前事件历史序号；每一条开始、步骤、完成记录都使用单调序号。
 var _history_sequence: int = 0
 
-## 根事件生命周期暂停 token；大于0时保持长生命周期 phaseLoop 根事件，直到对局结束或显式 release_root。
-## 兼容说明：长期根事件现由 GameEvent.held_open 表达且不会阻塞子事件，该字段只保留旧快照与调试读取边界。
-var _root_lifecycle_token: int = -1
-
-
-## 创建事件并关联parent_id；活动父事件接收next/after队列，归档父事件仅保留语义关系，返回对象供调用方补充上下文。
+## 可执行子事件必须有活动父事件。只记录历史关联请使用 record_event，不能把归档摘要当成调度入口。
 func create_event(event_name: String, event_type: String = "rule", steps: Array[Callable] = [], event_context: Dictionary = {}, parent_id: int = -1, queue: String = "next") -> GameEvent:
 	# 新建事件对象；构造时不执行内容，只有 start 或 drain 才会推进。
 	var event: GameEvent = GameEvent.new(event_name, steps, event_context)
@@ -121,11 +116,10 @@ func create_event(event_name: String, event_type: String = "rule", steps: Array[
 	if parent_id >= 0:
 		# 父事件对象；未知父事件表示调用顺序错误，事件不会静默脱离事件树。
 		var parent: GameEvent = _events.get(parent_id) as GameEvent
-		if parent == null:
-			# 已归档父事件仍可作为外部选择或迁移记录的语义父级；它不再拥有待执行队列，子事件由调用方独立完成。
-			if not _has_finalized_event_snapshot(parent_id):
-				event.abort("missing_parent")
-				_finalize_event(event, false)
+		if parent == null or parent == event:
+			# 归档只提供追踪数据，不能持有等待选择或执行步骤。
+			event.abort("missing_parent")
+			_finalize_event(event, false)
 		else:
 			# 父事件普通主体取消后拒绝追加新工作；after仍可登记，完整中断则拒绝所有子工作。
 			if parent.status == GameEvent.Status.ABORTED or (parent.body_finished and queue != "after" and parent.status != GameEvent.Status.FINISHED):
@@ -149,14 +143,8 @@ func create_child(parent_id: int, event_name: String, event_type: String = "rule
 
 ## 设置根事件并立即运行；根事件不能挂在其他事件下，重复 start 会返回 false。
 func start(event_id: int) -> bool:
-	if root_event_id >= 0 or not _events.has(event_id):
+	if not push_root(event_id):
 		return false
-	var event: GameEvent = _events[event_id] as GameEvent
-	if event.parent_id >= 0:
-		return false
-	root_event_id = event_id
-	_event_stack.append(event_id)
-	_stop_requested = false
 	drain()
 	return true
 
@@ -165,22 +153,30 @@ func start(event_id: int) -> bool:
 func push_root(event_id: int) -> bool:
 	if root_event_id >= 0 or not _events.has(event_id):
 		return false
+	if (_events[event_id] as GameEvent).parent_id >= 0:
+		return false
 	root_event_id = event_id
 	_event_stack.append(event_id)
+	_stop_requested = false
 	return true
 
 
-## 启动一个长期根事件并用独立生命周期 token 保持栈；子事件响应不会让空内容根事件提前完成。
+## 子事件响应不会让空内容根事件提前完成。
 ## 当前实现使用 held_open 保持栈；保持开放只阻止根事件自动完成，不会像暂停 token 一样阻塞其子事件。
 func begin_root(event_id: int, hold_open: bool = true) -> bool:
 	if not push_root(event_id):
 		return false
 	var event: GameEvent = _events[event_id] as GameEvent
+	if event.body_finished:
+		drain()
+		return true
 	event.status = GameEvent.Status.RUNNING
 	event.held_open = hold_open
 	_record_history("start", event)
 	event_started.emit(event.to_dict())
-	if hold_open:
+	if event.finalized:
+		return true
+	if hold_open and not event.body_finished:
 		# 长期根事件当前没有待执行内容；等待状态仍允许 create_child 后由 drain 压入新的真实子树。
 		event.status = GameEvent.Status.WAITING_CHILDREN
 	else:
@@ -194,7 +190,7 @@ func release_root(reason: String = "root_complete") -> bool:
 		return false
 	# 当前根事件；只有尚未终止且确实保持开放的根事件可以释放。
 	var root_event: GameEvent = _events.get(root_event_id) as GameEvent
-	if root_event == null or root_event.finalized or not root_event.held_open:
+	if root_event == null or root_event.finalized or root_event.body_finished or not root_event.held_open:
 		return false
 	root_event.held_open = false
 	root_event.status = GameEvent.Status.RUNNING
@@ -243,7 +239,7 @@ func drain() -> void:
 				event.status = GameEvent.Status.PAUSED
 			break
 		# 长期根事件没有待执行子事件时保持在栈底等待；该状态不是暂停，因此后续新建子事件仍可正常排空。
-		if event.held_open and not event.body_finished and event.next_event_ids.is_empty() and event.after_event_ids.is_empty() and event.step >= event.content_steps.size():
+		if event.held_open and not event.body_finished and event.next_event_ids.is_empty() and event.step >= event.content_steps.size():
 			event.status = GameEvent.Status.WAITING_CHILDREN
 			break
 		_process_event(event)
@@ -267,6 +263,8 @@ func _process_event(event: GameEvent) -> void:
 		event.status = GameEvent.Status.RUNNING
 		_record_history("start", event)
 		event_started.emit(event.to_dict())
+		if event.finalized or event.body_finished:
+			return
 	if pause_registry.has_active_for_stack(_event_stack):
 		if not event.body_finished:
 			event.status = GameEvent.Status.PAUSED
@@ -292,6 +290,8 @@ func _process_event(event: GameEvent) -> void:
 			var content: Callable = event.content_steps[executed_step]
 			if content.is_valid():
 				content.call(event, self)
+			if event.finalized:
+				return
 			if event.status == GameEvent.Status.CREATED:
 				event.status = GameEvent.Status.RUNNING
 			if not event.body_finished:
@@ -373,7 +373,7 @@ func _has_immediately_executable_work() -> bool:
 	if pause_registry.has_active_for_stack(_event_stack):
 		return _runnable_child_during_pause(event) >= 0
 	# 长期根没有子事件、after或剩余内容时处于稳定空闲，不需要持续空转。
-	return not (event.held_open and not event.body_finished and event.next_event_ids.is_empty() and event.after_event_ids.is_empty() and event.step >= event.content_steps.size())
+	return not (event.held_open and not event.body_finished and event.next_event_ids.is_empty() and event.step >= event.content_steps.size())
 
 
 ## 只放行不受选择、全局暂停或祖先子树暂停阻塞的首个next；不释放任何父令牌。
@@ -438,6 +438,8 @@ func _finalize_event(event: GameEvent, propagate_result: bool = true) -> void:
 	var final_event_snapshot: Dictionary = final_record.get("event", {}) as Dictionary
 	_cache_finalized_event_snapshot(event.event_id, final_event_snapshot)
 	_event_stack.erase(event.event_id)
+	if root_event_id == event.event_id:
+		root_event_id = -1
 	if event.parent_id >= 0:
 		# 父事件对象；子事件结果通过标准字段复制，避免暴露子对象引用。
 		var parent: GameEvent = _events.get(event.parent_id) as GameEvent
@@ -487,16 +489,27 @@ func _reconcile_terminated_stack() -> void:
 func _abort_event_subtree(event: GameEvent, reason: String) -> void:
 	if event == null or event.finalized:
 		return
-	event.abort(reason)
-	_abort_owned_choices(event, reason)
-	pause_registry.resolve_owner(event.event_id, reason)
-	# 子事件快照；先收回所有后代再回收父事件，保证无悬空选择与Callable引用。
-	var child_ids: Array = (_children_by_parent.get(event.event_id, []) as Array).duplicate()
-	# 后代事件ID；递归收回其自有请求后才释放父节点。
-	for child_id: int in child_ids:
-		_abort_event_subtree(_events.get(child_id) as GameEvent, reason)
-	_record_history("abort", event)
-	_finalize_event(event, false)
+	# 正数为进入，负数为离开。ID 从 1 起分配，因此可用同一栈实现后序归档，避免深层链耗尽脚本调用栈。
+	var pending: Array[int] = [event.event_id]
+	while not pending.is_empty():
+		# 信号监听者可能清理其他分支；每次从权威活动表重新取得对象。
+		var marker: int = pending.pop_back()
+		# 已终结的任务幂等跳过，不能重复发布结果。
+		var current: GameEvent = _events.get(absi(marker)) as GameEvent
+		if current == null or current.finalized:
+			continue
+		if marker < 0:
+			_record_history("abort", current)
+			_finalize_event(current, false)
+			continue
+		current.abort(reason)
+		_abort_owned_choices(current, reason)
+		pause_registry.resolve_owner(marker, reason)
+		pending.append(-marker)
+		# 逆序压栈使同层仍按原登记顺序回收，父级完成信号最后发出。
+		var children: Array = _children_by_parent.get(marker, []) as Array
+		for index: int in range(children.size() - 1, -1, -1):
+			pending.append(int(children[index]))
 
 
 ## 取消指定所有者的未决请求；迟到提交由请求索引缺失自然拒绝，不产生虚假的确认结果。
@@ -539,13 +552,17 @@ func resume(token_id: int, resolution: String = "completed") -> bool:
 
 ## 登记一个 ChoiceRequest 并暂停所属事件；请求信号发出后由外部提交 ChoiceResponse。
 func request_choice(request: ChoiceRequest) -> ChoiceRequest:
-	if request == null or request.event_id < 0 or not _events.has(request.event_id):
+	if request == null or request.status != ChoiceRequest.Status.PENDING or request.event_id < 0 or not _events.has(request.event_id):
+		return null
+	if not _branch_accepts_choice(_events[request.event_id] as GameEvent):
 		return null
 	if request.request_id < 0:
 		request.request_id = _next_request_id
 		_next_request_id += 1
 	else:
-		_next_request_id = maxi(_next_request_id, request.request_id + 1)
+		if request.request_id < _next_request_id:
+			return null
+		_next_request_id = request.request_id + 1
 	if _choice_requests.has(request.request_id):
 		return null
 	# 所属事件；请求只能在未终止事件上创建，防止结束后的迟到 UI 请求。
@@ -557,6 +574,8 @@ func request_choice(request: ChoiceRequest) -> ChoiceRequest:
 		event.status = GameEvent.Status.RUNNING
 		_record_history("start", event)
 		event_started.emit(event.to_dict())
+	if not _branch_accepts_choice(event):
+		return null
 	request.pause_token_id = pause("choice", "choice_request:%d" % request.request_id, request.event_id)
 	event.status = GameEvent.Status.PAUSED
 	_choice_requests[request.request_id] = request
@@ -565,72 +584,69 @@ func request_choice(request: ChoiceRequest) -> ChoiceRequest:
 	return request
 
 
-## 提交一个选择响应；请求、事件、玩家和候选必须全部匹配后才恢复事件。
-## defer_drain 用于规则控制器先应用选择结果再继续父事件，默认 false 保持独立运行时调用的即时恢复语义。
+## 选择提交与超时共用一次性提交路径；延后排空供控制器先提交内容层响应。
 func submit_choice(response: ChoiceResponse, defer_drain: bool = false) -> bool:
-	if response == null or not _choice_requests.has(response.request_id):
-		return false
-	# 当前请求；只允许仍处于 PENDING 的对象接受响应。
-	var request: ChoiceRequest = _choice_requests[response.request_id] as ChoiceRequest
-	var validation_error: String = request.validate_response(response)
-	if not validation_error.is_empty():
-		return false
-	var event: GameEvent = _events.get(request.event_id) as GameEvent
-	if event == null or event.finalized or event.is_terminal():
-		return false
-	request.resolve(response)
-	event.result = {"choice_request": request.to_dict(), "choice_response": response.to_dict()}
-	# 外部兼容选择事件没有进入调度栈，响应后立即终止；栈内选择事件必须恢复后续内容步骤。
-	var scheduled_event: bool = _event_stack.has(event.event_id)
-	if not scheduled_event:
-		if response.confirmed:
-			event.finish("choice_resolved")
-		else:
-			event.cancel("choice_cancelled")
-	_choice_requests.erase(request.request_id)
-	if defer_drain:
-		# 延迟排空只解决本次选择 token；调用方完成权威效果恢复后必须显式调用 drain 或解决父事件 token。
-		pause_registry.resolve(request.pause_token_id, "choice_resolved")
-	else:
-		resume(request.pause_token_id, "choice_resolved")
-	if not scheduled_event and not event.finalized:
-		_finalize_event(event)
-	choice_resolved.emit(request.to_dict(), response.to_dict())
-	return true
+	return response != null and _commit_choice(response.request_id, response, false, defer_drain)
 
 
-## 将超时托管结果写入标准请求；source=timeout 的响应与普通 AI 具有完全相同格式。
+## 超时只改变响应来源和请求终态，候选、事件归属及结果传播与玩家提交一致。
 func timeout_choice(request_id: int, response: ChoiceResponse) -> bool:
-	if not _choice_requests.has(request_id) or response == null:
-		return false
-	# 当前请求；先按普通候选校验，避免托管绕过权威规则。
-	var request: ChoiceRequest = _choice_requests[request_id] as ChoiceRequest
-	var validation_error: String = request.validate_response(response)
-	if not validation_error.is_empty():
-		return false
-	# 超时所属活动事件；在修改请求和响应之前校验终态，避免托管复活已取消内容。
-	var event: GameEvent = _events.get(request.event_id) as GameEvent
+	return _commit_choice(request_id, response, true, false)
+
+
+## 在取消与下一次 drain 之间也拒绝已失效分支；取消保留的 after 分支仍可正常询问。
+func _branch_accepts_choice(event: GameEvent) -> bool:
 	if event == null or event.finalized or event.is_terminal():
 		return false
-	response.source = "timeout"
-	request.timeout(response)
-	event.result = {"choice_request": request.to_dict(), "choice_response": response.to_dict()}
-	var scheduled_event: bool = _event_stack.has(event.event_id)
-	if not scheduled_event:
-		if response.confirmed:
-			event.finish("choice_timeout_resolved")
-		else:
-			event.cancel("choice_timeout_cancelled")
+	while event.parent_id >= 0:
+		# 向上逐边校验；空父级表示分支已脱离活动树，不能再提交结果。
+		var parent: GameEvent = _events.get(event.parent_id) as GameEvent
+		if parent == null or parent.status == GameEvent.Status.ABORTED:
+			return false
+		if event.parent_queue != "after" and parent.status in [GameEvent.Status.CANCELLED, GameEvent.Status.NEUTRALIZED]:
+			return false
+		event = parent
+	return true
+
+
+## 先消费请求并释放自己的令牌，再允许回调推进；未入栈选择仍须遵守父事件顺序和 after 收尾。
+func _commit_choice(request_id: int, response: ChoiceResponse, timed_out: bool, defer_drain: bool) -> bool:
+	# 只从权威索引取待答请求，重复包或旧局请求没有条目。
+	var request: ChoiceRequest = _choice_requests.get(request_id) as ChoiceRequest
+	if request == null or response == null or not request.validate_response(response).is_empty():
+		return false
+	# 请求绑定的唯一事件；祖先取消时不写入任何客户端结果。
+	var event: GameEvent = _events.get(request.event_id) as GameEvent
+	if not _branch_accepts_choice(event):
+		return false
+	if timed_out:
+		response.source = "timeout"
+		request.timeout(response)
+	else:
+		request.resolve(response)
 	_choice_requests.erase(request_id)
-	resume(request.pause_token_id, "choice_timeout")
-	if not scheduled_event and not event.finalized:
-		_finalize_event(event)
+	event.result = {"choice_request": request.to_dict(), "choice_response": response.to_dict()}
+	# 空内容的外部选择在入栈前可直接提交；有步骤或子树的选择仍由原队列推进。
+	var external: bool = not _event_stack.has(event.event_id) and event.content_steps.is_empty() and not _children_by_parent.has(event.event_id)
+	# 超时前缀沿用历史原因，便于回放与诊断区分提交来源。
+	var prefix: String = "choice_timeout" if timed_out else "choice"
+	pause_registry.resolve(request.pause_token_id, "choice_timeout" if timed_out else "choice_resolved")
+	if not pause_registry.has_active_for_event(event.event_id):
+		if external:
+			if response.confirmed:
+				event.finish(prefix + "_resolved")
+			else:
+				event.cancel(prefix + "_cancelled")
+			_finalize_event(event)
+		else:
+			event.status = GameEvent.Status.RUNNING
+	if not defer_drain:
+		drain()
 	choice_resolved.emit(request.to_dict(), response.to_dict())
 	return true
 
 
-## 中断一条无法继续提交的选择请求；只释放该请求持有的暂停令牌，不影响其他事件或并行响应。
-## 本入口用于权威控制器检测到请求与事件状态已经不可恢复时的最终保护，正常取消仍必须提交标准ChoiceResponse。
+## 主动中止不可满足的请求，终止所属子树并让其他分支继续。
 func abort_choice(request_id: int, reason: String = "choice_unresolvable") -> bool:
 	if not _choice_requests.has(request_id):
 		return false
@@ -718,17 +734,6 @@ func _find_finalized_event_snapshot_in_history(event_id: int) -> Dictionary:
 			return history_event_snapshot
 	return {}
 
-
-## 判断已结束事件是否仍可查询；近期事件常量时间命中，超出窗口的低频父级校验回退到完整历史。
-func _has_finalized_event_snapshot(event_id: int) -> bool:
-	if _finalized_event_snapshots.has(event_id):
-		return true
-	# 冷历史查询结果；确认存在后提升回热索引，连续挂接同一旧父事件时只扫描一次完整历史。
-	var recovered_snapshot: Dictionary = _find_finalized_event_snapshot_in_history(event_id)
-	if recovered_snapshot.is_empty():
-		return false
-	_cache_finalized_event_snapshot(event_id, recovered_snapshot)
-	return true
 
 
 ## 返回当前事件 ID；无运行中事件时为 -1，规则服务不得自行修改该值。
@@ -876,7 +881,6 @@ func reset() -> void:
 	_choice_requests.clear()
 	_event_history.clear()
 	root_event_id = -1
-	_root_lifecycle_token = -1
 	_stop_requested = false
 	_history_sequence = 0
 	_last_fault.clear()
@@ -895,3 +899,17 @@ func _record_history(kind: String, event: GameEvent, extra: Dictionary = {}) -> 
 		record.merge(extra, true)
 	_event_history.append(record)
 	return record
+
+
+## 权威窗口是否仍可提交；活动检查不复制其他请求，更不能凭展示快照判断分支有效性。
+func has_pending_choice(request_id: int, event_id: int) -> bool:
+	# 唯一请求及事件须同时匹配，暂停中的失效分支也不得继续接收选择。
+	var request: ChoiceRequest = _choice_requests.get(request_id) as ChoiceRequest
+	return request != null and request.event_id == event_id and _branch_accepts_choice(_events.get(event_id) as GameEvent)
+
+
+## 仅导出匹配的请求副本，供 AI 复核发起时的动作列表。
+func get_choice_snapshot(request_id: int, event_id: int) -> Dictionary:
+	if not has_pending_choice(request_id, event_id):
+		return {}
+	return (_choice_requests[request_id] as ChoiceRequest).to_dict()
