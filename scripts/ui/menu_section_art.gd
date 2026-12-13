@@ -72,8 +72,8 @@ static func field(edit: LineEdit, search: bool) -> void:
 		edit.right_icon = preload("res://assets/ui/menu/edit.svg")
 
 ## 只对图鉴插画反向补偿卡框的纵向比例。保持覆盖式裁切，避免拉伸人物和影响牌面点击区。
-static func fit_portrait(view: Node, height_ratio: float) -> void:
+## 图鉴以完整展示为先，保留原牌框和命中区域，空余空间由两边均分。
+static func fit_portrait(view: Node) -> void:
 	# 插画使用项目已有 TextureRect，取实际可见范围作为裁切边界。
 	var artwork := view.get_node("Artwork") as TextureRect
-	artwork.size.y *= height_ratio
-	artwork.scale.y = 1.0 / height_ratio
+	artwork.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

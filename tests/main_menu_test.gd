@@ -499,6 +499,14 @@ func _run() -> void:
 	var all_cards_page_rect: Rect2 = all_cards_panel.get_global_rect()
 	# 所有武将正式牌面节点；数量必须等于当前数据库武将定义总数。
 	var all_character_views: Array[Node] = all_cards_grid_content.find_children("*", "PlayerTargetView", true, false)
+	for character_node: Node in all_character_views:
+		# 牌框与插画均应等比显示，窄图、宽图都不得被裁边。
+		var portrait := character_node.get_node("Artwork") as TextureRect
+		# 图鉴缩放父节点同时决定牌面与点击范围。
+		var card_root := character_node.get_parent() as Node2D
+		if not is_equal_approx(card_root.scale.x, card_root.scale.y) or portrait.scale != Vector2.ONE or portrait.stretch_mode != TextureRect.STRETCH_KEEP_ASPECT_CENTERED:
+			_fail("gallery_character_aspect")
+			return
 	# 图鉴武将实际稳定 ID 顺序；条目数组顺序必须与联机形象共用同一势力排序结果。
 	var all_character_ids: Array[String] = []
 	for all_character_entry_variant: Variant in all_cards_panel.get("_entries") as Array:

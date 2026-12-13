@@ -2,7 +2,8 @@ class_name AllCardsPanel
 extends Control
 
 ## 图鉴武将卡的高度系数，横向稍宽以适配七列浏览；插画本身保持原始比例。
-const CHARACTER_ASPECT := 0.88
+## 完整牌面使用原生宽高比，浏览密度仅由 character_card_scale 控制。
+const CHARACTER_MAX_COLUMNS := 7
 ## 内容面板与分类栏的局外样式工厂。
 ## 仅图鉴详情使用的版式及独立试听组件。
 const SHEET := preload("res://scripts/ui/gallery_character_sheet.gd")
@@ -88,7 +89,7 @@ const GENDER_NAMES: Dictionary = {
 const EXCLUSIVE_CARD_TAG_NAME: String = "专属"
 
 ## 武将牌在图鉴网格中的显示比例；默认0.72与联机形象选择一致，运行时只影响浏览密度。
-@export_range(0.5, 1.0, 0.01) var character_card_scale: float = 0.82
+@export_range(0.5, 1.0, 0.01) var character_card_scale: float = 0.72
 
 ## 游戏牌在图鉴网格中的显示比例；默认0.90兼顾牌名可读性与每行展示数量，运行时不改变正式牌面尺寸。
 @export_range(0.6, 1.2, 0.01) var game_card_scale: float = 0.90
@@ -464,7 +465,6 @@ func _build_character_entries() -> void:
 	var prototype: PlayerTargetView = PLAYER_TARGET_VIEW_SCENE.instantiate() as PlayerTargetView
 	# 当前武将缩放后尺寸；网格槽始终以此固定尺寸参与布局。
 	var scaled_size: Vector2 = prototype.card_size * character_card_scale
-	scaled_size.y *= CHARACTER_ASPECT
 	prototype.free()
 	for character_index: int in range(character_ids.size()):
 		# 当前武将稳定 ID；点击与资料查询只使用该值。
@@ -590,12 +590,10 @@ func _create_entry_view(entry: Dictionary) -> void:
 	# 当前牌面缩放根；组件悬停动画只改变自身局部缩放，不覆盖图鉴的基础显示比例。
 	var scale_root: Node2D = Node2D.new()
 	scale_root.scale = Vector2.ONE * float(entry["scale"])
-	if category == CATEGORY_CHARACTERS:
-		scale_root.scale.y *= CHARACTER_ASPECT
 	(entry["slot"] as Control).add_child(scale_root)
 	scale_root.add_child(view)
 	if category == CATEGORY_CHARACTERS:
-		SECTION.fit_portrait(view, CHARACTER_ASPECT)
+		SECTION.fit_portrait(view)
 	if category == CATEGORY_OPPORTUNITIES:
 		(view as OpportunityCardView).configure(entry["definition"], true)
 	entry["view"] = view
@@ -669,6 +667,8 @@ func _apply_filter_and_layout() -> void:
 	)
 	# 当前列数；以缩放后牌宽和导出间距动态计算，不硬编码桌面或移动端列数。
 	var column_count: int = maxi(int(floor((available_width + horizontal_gap) / (item_size.x + horizontal_gap))), 1)
+	if _current_category == CATEGORY_CHARACTERS:
+		column_count = mini(column_count, CHARACTER_MAX_COLUMNS)
 	# 当前实际使用列数；结果少于一行时按真实数量居中。
 	var used_column_count: int = mini(column_count, visible_entries.size())
 	# 当前网格实际宽度；用于在右侧内容区水平居中整组牌面。
