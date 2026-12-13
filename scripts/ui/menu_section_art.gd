@@ -30,7 +30,7 @@ static func section(frame: PanelContainer, side: PanelContainer, detail: PanelCo
 	ART.bold(title)
 	if not title.has_node("English"):
 		ART.ornament(title, ART.RULE, Rect2(97, 14, 118 if online else 85, 14))
-		ART.caption(title, "MULTIPLAYER SETTINGS" if online else "CARD DATABASE", Rect2(0, 32, 185, 18), 13, ART.GOLD).name = "English"
+		ART.caption(title, "MULTIPLAYER SETTINGS" if online else "CARD DATABASE", Rect2(0, 32, 215, 18), 12, ART.GOLD).name = "English"
 		if not online:
 			ART.caption(title, "", Rect2(0, 49, 185, 16), 11, Color("c2b59c")).name = "Category"
 
@@ -48,7 +48,7 @@ static func tab(button: Button, profile: bool = false) -> void:
 	labels.alignment = BoxContainer.ALIGNMENT_CENTER
 	labels.get_child(0).add_theme_color_override("font_color", Color("372714") if profile else ART.LIGHT)
 	labels.get_child(1).add_theme_color_override("font_color", Color("60492c") if profile else Color("e3d5ba"))
-	ART.bold(labels.get_child(0))
+	labels.get_child(0).add_theme_font_override("font", Typography.SEMIBOLD)
 	button.get_child(1).self_modulate.a = 0.0
 
 ## 搜索框使用暗底放大镜，昵称使用浅底编辑图标。文字区域避开图标与清除键。

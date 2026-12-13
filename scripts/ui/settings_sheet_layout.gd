@@ -102,7 +102,7 @@ func _create_column(columns: HBoxContainer, caption: String) -> VBoxContainer:
 	# 栏目标题；明确区分下一局规则与即时个人偏好。
 	var heading: Label = Label.new()
 	heading.text = caption
-	ART.bold(heading)
+	heading.add_theme_font_override("font", Typography.SEMIBOLD)
 	heading.add_theme_font_size_override("font_size", 22)
 	column.add_child(heading)
 	_headings.append(heading)

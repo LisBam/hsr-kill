@@ -207,7 +207,7 @@ func refresh_ui_style() -> void:
 		ART.bold(label)
 	for label: Label in [_operation_status_label, _list_hint_label]:
 		label.add_theme_color_override("font_color", ART.GOLD)
-	_detail_body_label.add_theme_color_override("font_color", Color("ede3cf"))
+	_detail_body_label.add_theme_color_override("font_color", Typography.LIGHT)
 	_detail_body_label.add_theme_color_override("font_shadow_color", Color("00000090"))
 	_modal_hint_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_modal_path_input.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))

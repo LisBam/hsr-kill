@@ -1,0 +1,14 @@
+[gd_resource type="FontVariation" format=3 uid="uid://cx2826pt68tni"]
+
+[ext_resource type="FontFile" uid="uid://cffb17bgmbrou" path="res://assets/fonts/Barlow-Medium.ttf" id="1"]
+[ext_resource type="FontFile" uid="uid://fhf64tn3dvr" path="res://assets/fonts/NotoSansSC.ttf" id="2"]
+
+[sub_resource type="FontVariation" id="Han"]
+base_font = ExtResource("2")
+variation_opentype = {
+2003265652: 500.0
+}
+
+[resource]
+fallbacks = Array[Font]([SubResource("Han")])
+base_font = ExtResource("1")

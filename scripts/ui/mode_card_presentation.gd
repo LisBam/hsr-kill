@@ -44,7 +44,7 @@ var _footer: StyleBoxFlat
 ## 注册绘制和主题监听；没有逐帧处理，不改变原按钮的点击区域。
 func _ready() -> void:
 	_button = get_parent() as Button
-	ART.bold(_button.get_child(0).get_child(0))
+	_button.get_child(0).get_child(0).add_theme_font_override("font", Typography.SEMIBOLD)
 	_button.draw.connect(_draw_card)
 	_button.resized.connect(_button.queue_redraw)
 	_button.toggled.connect(_on_toggled)
@@ -90,12 +90,12 @@ func _draw_card() -> void:
 	_button.draw_texture_rect(BASE, Rect2(0, seam, _button.size.x, footer_height), false)
 	_button.draw_texture_rect(EMBLEMS[index], Rect2(center - Vector2.ONE * fitted_emblem_size * 0.5, Vector2.ONE * fitted_emblem_size), false)
 	# 信息胶囊随短句宽度伸缩，右侧留出箭头空间。
-	var width := ThemeDB.fallback_font.get_string_size(TAGS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0
+	var width := Typography.MEDIUM.get_string_size(TAGS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x + 16.0
 	_button.draw_style_box(_footer, Rect2(24, seam + 70, width, 21))
-	_button.draw_string(ThemeDB.fallback_font, Vector2(32, seam + 85), TAGS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ART.LIGHT)
-	_button.draw_string(ThemeDB.fallback_font, Vector2(25, 34), "%02d  /" % (index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("856c49"))
-	_button.draw_string(ThemeDB.fallback_font, Vector2(55, 34), CAPTIONS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("473a2c"))
+	_button.draw_string(Typography.MEDIUM, Vector2(32, seam + 85), TAGS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, ART.LIGHT)
+	_button.draw_string(Typography.CAPTION, Vector2(25, 34), "%02d  /" % (index + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("856c49"))
+	_button.draw_string(Typography.CAPTION, Vector2(62, 34), CAPTIONS[index], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color("473a2c"))
 	if _button.button_pressed:
 		_button.draw_texture_rect(SELECTED, Rect2(Vector2.ZERO, _button.size).grow(BLEED), false)
-		if width < 155:
-			_button.draw_string(ThemeDB.fallback_font, Vector2(177, seam + 85), "SELECTED", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, gold)
+		if width < 137:
+			_button.draw_string(Typography.CAPTION, Vector2(164, seam + 85), "SELECTED", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, gold)

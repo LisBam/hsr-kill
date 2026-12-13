@@ -19,6 +19,7 @@ config/icon="res://icon.png"
 
 [autoload]
 
+Typography="*res://scripts/autoload/typography.gd"
 GameSettings="*res://scripts/autoload/game_settings.gd"
 GameDatabase="*res://scripts/autoload/game_database.gd"
 AudioService="*res://scripts/autoload/audio_service.gd"
@@ -39,6 +40,11 @@ project/assembly_name="HSR Kill"
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
+
+[gui]
+
+theme/custom="res://assets/fonts/Classic.tres"
+theme/custom_font="res://assets/fonts/Regular.tres"
 
 [input_devices]
 

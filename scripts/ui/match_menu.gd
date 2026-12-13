@@ -469,13 +469,13 @@ func refresh_ui_style() -> void:
 	# 明置候选标签；旧局内菜单场景可能未同步该行，缺失时不得妨碍其他设置刷新。
 	var wheel_duel_face_up_candidate_label: Label = _menu_panel.get_node_or_null("MenuVBox/WheelDuelFaceUpCandidateRow/WheelDuelFaceUpCandidateLabel") as Label
 	if wheel_duel_face_up_candidate_label != null:
-		wheel_duel_face_up_candidate_label.add_theme_font_override("font", ThemeDB.fallback_font)
+		wheel_duel_face_up_candidate_label.add_theme_font_override("font", Typography.MEDIUM)
 		wheel_duel_face_up_candidate_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 		wheel_duel_face_up_candidate_label.add_theme_color_override("font_shadow_color", BATTLE_STYLE.get_color("outer_background"))
 	# 暗置候选标签；单独容错可兼容增量缓存，同时正式场景始终覆盖字体与文字色。
 	var wheel_duel_face_down_candidate_label: Label = _menu_panel.get_node_or_null("MenuVBox/WheelDuelFaceDownCandidateRow/WheelDuelFaceDownCandidateLabel") as Label
 	if wheel_duel_face_down_candidate_label != null:
-		wheel_duel_face_down_candidate_label.add_theme_font_override("font", ThemeDB.fallback_font)
+		wheel_duel_face_down_candidate_label.add_theme_font_override("font", Typography.MEDIUM)
 		wheel_duel_face_down_candidate_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 		wheel_duel_face_down_candidate_label.add_theme_color_override("font_shadow_color", BATTLE_STYLE.get_color("outer_background"))
 	(_menu_panel.get_node("MenuVBox/PlayerCountRow/PlayerCountLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
@@ -495,7 +495,7 @@ func _apply_spin_box_style(spin_box: SpinBox) -> void:
 		return
 	var line_edit: LineEdit = spin_box.get_line_edit()
 	# 局内重开设置与主菜单共用全局回退字体，避免车轮战候选数量输入在主题刷新后使用不同的默认字形。
-	line_edit.add_theme_font_override("font", ThemeDB.fallback_font)
+	line_edit.add_theme_font_override("font", Typography.MEDIUM)
 	line_edit.add_theme_stylebox_override("normal", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("border"), false))
 	line_edit.add_theme_stylebox_override("focus", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), true))
 	line_edit.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))

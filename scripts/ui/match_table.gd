@@ -4013,17 +4013,17 @@ func _apply_top_info_primary_label_style() -> void:
 		return
 	if _top_info_primary_label_settings == null:
 		_top_info_primary_label_settings = LabelSettings.new()
-	_top_info_primary_label_settings.font = ThemeDB.fallback_font
+	_top_info_primary_label_settings.font = Typography.MEDIUM
 	_top_info_primary_label_settings.font_size = TOP_INFO_PRIMARY_FONT_SIZE
 	_top_info_primary_label_settings.font_color = BATTLE_STYLE.get_color("battle_table_text", BATTLE_STYLE.get_color("text_secondary"))
 	phase_label.label_settings = _top_info_primary_label_settings
 	if conquest_level_label != null:
 		conquest_level_label.label_settings = _top_info_primary_label_settings
 	if center_turn_label != null:
-		center_turn_label.add_theme_font_override("font", ThemeDB.fallback_font)
+		center_turn_label.add_theme_font_override("font", Typography.MEDIUM)
 		center_turn_label.add_theme_font_size_override("font_size", TOP_INFO_PRIMARY_FONT_SIZE)
 	if center_phase_label != null:
-		center_phase_label.add_theme_font_override("font", ThemeDB.fallback_font)
+		center_phase_label.add_theme_font_override("font", Typography.MEDIUM)
 		center_phase_label.add_theme_font_size_override("font_size", TOP_INFO_PRIMARY_FONT_SIZE)
 
 

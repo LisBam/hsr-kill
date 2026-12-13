@@ -866,7 +866,7 @@ func _apply_slider_style(slider: HSlider) -> void:
 func _apply_line_edit_style(line_edit: LineEdit) -> void:
 	if line_edit == null:
 		return
-	line_edit.add_theme_font_override("font", ThemeDB.fallback_font)
+	line_edit.add_theme_font_override("font", Typography.MEDIUM)
 	line_edit.add_theme_stylebox_override("normal", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("border"), false))
 	line_edit.add_theme_stylebox_override("focus", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("action_button"), BATTLE_STYLE.get_color("accent"), true))
 	line_edit.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
@@ -896,7 +896,7 @@ func _apply_tab_bar_style(tab_bar: TabBar) -> void:
 	tab_bar.add_theme_stylebox_override("tab_hovered", _make_flat_inner_panel(BATTLE_STYLE.get_color("action_button"), BATTLE_STYLE.get_color("accent"), 1, 5))
 	# 焦点样式置空：标签页由鼠标与左右方向键操作，额外的焦点框会与选中态描边重叠。
 	tab_bar.add_theme_stylebox_override("tab_focus", StyleBoxEmpty.new())
-	tab_bar.add_theme_font_override("font", ThemeDB.fallback_font)
+	tab_bar.add_theme_font_override("font", Typography.MEDIUM)
 	tab_bar.add_theme_color_override("font_selected_color", BATTLE_STYLE.get_color("text_primary"))
 	tab_bar.add_theme_color_override("font_unselected_color", BATTLE_STYLE.get_color("text_muted"))
 	tab_bar.add_theme_color_override("font_hovered_color", BATTLE_STYLE.get_color("text_primary"))

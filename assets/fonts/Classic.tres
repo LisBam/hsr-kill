@@ -1,0 +1,30 @@
+[gd_resource type="Theme" format=3]
+
+[ext_resource type="FontVariation" path="res://assets/fonts/Regular.tres" id="Regular"]
+[ext_resource type="FontVariation" path="res://assets/fonts/Medium.tres" id="Medium"]
+[ext_resource type="FontVariation" path="res://assets/fonts/SemiBold.tres" id="SemiBold"]
+[ext_resource type="FontVariation" path="res://assets/fonts/Bold.tres" id="Bold"]
+[ext_resource type="FontVariation" path="res://assets/fonts/Caption.tres" id="Caption"]
+
+[resource]
+default_font = ExtResource("Regular")
+Label/fonts/font = ExtResource("Medium")
+RichTextLabel/fonts/normal_font = ExtResource("Regular")
+RichTextLabel/fonts/bold_font = ExtResource("SemiBold")
+RichTextLabel/fonts/italics_font = ExtResource("Regular")
+RichTextLabel/fonts/bold_italics_font = ExtResource("SemiBold")
+RichTextLabel/fonts/mono_font = ExtResource("Regular")
+TabBar/fonts/font = ExtResource("SemiBold")
+TabContainer/fonts/font = ExtResource("SemiBold")
+Window/fonts/title_font = ExtResource("Bold")
+Button/fonts/font = ExtResource("Medium")
+OptionButton/fonts/font = ExtResource("Medium")
+MenuButton/fonts/font = ExtResource("Medium")
+LineEdit/fonts/font = ExtResource("Medium")
+SpinBox/fonts/font = ExtResource("Medium")
+CheckBox/fonts/font = ExtResource("Medium")
+CheckButton/fonts/font = ExtResource("Medium")
+ItemList/fonts/font = ExtResource("Medium")
+Tree/fonts/font = ExtResource("Medium")
+PopupMenu/fonts/font = ExtResource("Medium")
+TextEdit/fonts/font = ExtResource("Medium")

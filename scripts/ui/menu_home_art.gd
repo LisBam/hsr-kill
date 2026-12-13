@@ -14,7 +14,8 @@ static func install(menu: Control) -> void:
 	var divider: Control = menu.get_node("%TopNavigationDivider")
 	divider.get_parent().move_child(divider, 5)
 	# 署名徽签独立于副标题，保持可翻译性。
-	var badge := ART.caption(menu.get_node("%MainMenuBrandSubtitle"), "✦ 同人作品", Rect2(52, 0, 60, 15), 10, ART.GOLD)
+	var badge := ART.caption(menu.get_node("%MainMenuBrandSubtitle"), "　 同人作品", Rect2(52, 0, 60, 15), 10, ART.GOLD)
+	ART.ornament(badge, preload("res://assets/ui/menu/spark.svg"), Rect2(2, 1, 13, 13))
 	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	badge.add_theme_stylebox_override("normal", ART.flat(Color("463c31"), Color.TRANSPARENT, 9))
 	ART.bold(menu.get_node("%MainMenuTitle"))

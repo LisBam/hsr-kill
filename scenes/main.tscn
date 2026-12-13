@@ -191,6 +191,7 @@ theme_override_styles/panel = SubResource("StyleMetalPanel")
 
 [node name="TopInfoVBox" type="VBoxContainer" parent="TopInfoPanel" unique_id=251580000]
 layout_mode = 2
+theme_override_constants/separation = 2
 
 [node name="RoundInfoRow" type="HBoxContainer" parent="TopInfoPanel/TopInfoVBox" unique_id=1819112501]
 layout_mode = 2

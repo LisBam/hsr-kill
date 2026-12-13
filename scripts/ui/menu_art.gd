@@ -2,11 +2,11 @@ extends RefCounted
 ## 局外装饰工厂。SVG 在导入时栅格化；文字始终交给原生控件排版，装饰不接收输入。
 
 ## 纸面、标题及金线各自的文字色，固定于对应底材，避免切换战斗主题后失去反差。
-const INK := Color("25221e")
+const INK := Color("2b2927")
 ## 深色面板上的主标题使用暖白，避免与纯白图标混淆。
-const LIGHT := Color("fff6df")
+const LIGHT := Color("f2efe9")
 ## 次级信息与细线使用低饱和金色。
-const GOLD := Color("d9bf90")
+const GOLD := Color("e5c787")
 ## 列表底色与渐隐末端共用透明度，保留车厢背景的明暗变化。
 const GLASS := Color("28292e9e")
 ## 金线贴图的切片宽度，保留四角星纹的原始比例。
@@ -33,9 +33,9 @@ static var _bold: FontVariation
 ## 在原始字体基础上加粗；不更改字号与换行策略。
 static func bold(control: Control) -> void:
 	if _bold == null:
-		_bold = FontVariation.new()
-		_bold.base_font = ThemeDB.fallback_font
-		_bold.variation_embolden = 0.14
+		_bold = Typography.BOLD
+
+
 	control.add_theme_font_override("font", _bold)
 
 ## 返回无默认内边距的静态纹理样式；radius 大于零时只拉伸中间区。
@@ -132,6 +132,9 @@ static func caption(host: Control, value: String, rect: Rect2, pixels: int, colo
 	var label := Label.new()
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.text = value
+	if value.is_empty() or (value == value.to_upper() and value != value.to_lower()):
+		label.add_theme_font_override("font", Typography.CAPTION)
+		color = Typography.MUTED if color != Color("87602e") else Typography.GUIDE
 	label.add_theme_color_override("font_color", color)
 	label.add_theme_font_size_override("font_size", pixels)
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -171,7 +174,7 @@ static func skin(button: Button, art: Texture2D, color: Color, bottom: int = 0, 
 		button.add_theme_stylebox_override(state, box)
 	button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	tint(button, color)
-	bold(button)
+	button.add_theme_font_override("font", Typography.BOLD if art == PRIMARY else (Typography.SEMIBOLD if button.toggle_mode else Typography.MEDIUM))
 
 ## 金色主操作与白色次操作共用同一套样式，副标题仅装配一次。
 static func actions(primary: Button, secondary: Button, subtitle: String) -> void:
@@ -182,7 +185,7 @@ static func actions(primary: Button, secondary: Button, subtitle: String) -> voi
 		var label := caption(primary, subtitle, Rect2(0, 33, 228, 16), 11, Color("87602e"))
 		label.name = "ActionSubtitle"
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		bold(label)
+		label.add_theme_font_override("font", Typography.CAPTION)
 
 ## 保留原生滚动条的拖动热区，按底材亮度统一细轨和滑块。
 static func scrollbar(bar: VScrollBar, paper: bool) -> void:
