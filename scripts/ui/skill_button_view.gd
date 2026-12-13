@@ -145,7 +145,7 @@ func _on_information_mouse_entered() -> void:
 		title_suffix_parts.append("轮回%d" % _reincarnation_round_count)
 	if not skill_limit_description.is_empty():
 		title_suffix_parts.append(skill_limit_description)
-	var information_title: String = "【%s】" % _skill_display_name
+	var information_title: String = _skill_display_name
 	if not title_suffix_parts.is_empty():
 		information_title += "（%s）" % "；".join(title_suffix_parts)
 	var information: Dictionary = {

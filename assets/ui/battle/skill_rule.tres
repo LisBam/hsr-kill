@@ -1,0 +1,8 @@
+[gd_resource type="GradientTexture1D" format=3]
+
+[sub_resource type="Gradient" id="Fade"]
+colors = PackedColorArray(0.88, 0.75, 0.51, 0.57, 0.88, 0.75, 0.51, 0)
+
+[resource]
+gradient = SubResource("Fade")
+width = 256

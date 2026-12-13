@@ -2,6 +2,10 @@ class_name InformationBoxLayer
 extends Control
 
 ## 可取消的面板入场；只订阅显隐，不延迟关闭、提交或权威状态更新。
+const HEADING := preload("res://scripts/ui/skill_heading.gd")
+## 悬停面板四边统一内缩，避开星饰与角线，运行时刷新主题后生效。
+@export_range(10, 32, 1) var hover_padding: int = 18
+## 原有面板动效。
 const SURFACE_MOTION: Script = preload("res://scripts/ui/ui_surface_motion.gd")
 
 ## 局内外壳样式；只组织面板与按钮层次，不改变规则语义色和内容尺寸。
@@ -234,7 +238,7 @@ func show_hover_information(information: Dictionary, anchor_rect: Rect2, source_
 		var refresh_layout_generation: int = _hover_layout_generation
 		_hover_information = information_copy
 		_hover_anchor_rect = anchor_rect
-		_hover_title_label.text = str(_hover_information.get("title", "信息"))
+		(_hover_title_label.get_parent() as HEADING).display(str(_hover_information.get("title", "信息")), bool(_hover_information.get("reincarnation", false)), bool(_hover_information.get("reincarnation", false)))
 		_hover_subtitle_label.text = str(_hover_information.get("subtitle", ""))
 		_hover_subtitle_label.visible = not _hover_subtitle_label.text.is_empty()
 		_render_hover_description()
@@ -346,7 +350,7 @@ func is_hover_information_visible() -> bool:
 
 ## 返回目标旁信息框当前标题；供界面回归确认显示内容来自实际悬停目标。
 func get_hover_title_text() -> String:
-	return _hover_title_label.text if _hover_title_label != null else ""
+	return str(_hover_information.get("title", "")) if _hover_title_label != null else ""
 
 
 ## 返回目标旁信息框当前副标题；供界面回归验证武将势力、性别与体力上限完整显示。
@@ -472,7 +476,10 @@ func refresh_ui_style() -> void:
 	if not is_node_ready():
 		return
 	_character_shade.color = BATTLE_STYLE.get_color("shade", Color(0.0, 0.0, 0.0, 0.82))
-	_hover_panel.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("metal_panel"), BATTLE_STYLE.get_color("border"), 2, 6))
+	# 内边距计入容器的换行测量，避免正文侵入装饰边框。
+	var hover_style: StyleBoxFlat = BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("metal_panel"), BATTLE_STYLE.get_color("border"), 2, 6)
+	hover_style.set_content_margin_all(hover_padding)
+	_hover_panel.add_theme_stylebox_override("panel", hover_style)
 	_character_panel.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("selection_panel"), BATTLE_STYLE.get_color("border"), 2, 6))
 	if _notice_panel != null and is_instance_valid(_notice_panel):
 		_notice_panel.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("selection_panel"), BATTLE_STYLE.get_color("accent"), 2, 6))
@@ -504,7 +511,7 @@ func refresh_card_name_mode() -> void:
 		_pending_hover_information = _resolve_information_card_names(_pending_hover_information)
 	if not _hover_information.is_empty() and _hover_panel.visible:
 		_hover_information = _resolve_information_card_names(_hover_information)
-		_hover_title_label.text = str(_hover_information.get("title", "信息"))
+		(_hover_title_label.get_parent() as HEADING).display(str(_hover_information.get("title", "信息")), bool(_hover_information.get("reincarnation", false)), bool(_hover_information.get("reincarnation", false)))
 		_hover_subtitle_label.text = str(_hover_information.get("subtitle", ""))
 		_hover_subtitle_label.visible = not _hover_subtitle_label.text.is_empty()
 		_render_hover_description()
@@ -578,7 +585,7 @@ func _show_pending_hover_information() -> void:
 	_hover_source_id = source_id
 	_hover_information = information
 	_hover_anchor_rect = anchor_rect
-	_hover_title_label.text = str(_hover_information.get("title", "信息"))
+	(_hover_title_label.get_parent() as HEADING).display(str(_hover_information.get("title", "信息")), bool(_hover_information.get("reincarnation", false)), bool(_hover_information.get("reincarnation", false)))
 	_hover_subtitle_label.text = str(_hover_information.get("subtitle", ""))
 	_hover_subtitle_label.visible = not _hover_subtitle_label.text.is_empty()
 	_render_hover_description()
@@ -620,7 +627,7 @@ func _build_hover_panel() -> void:
 	_hover_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_title_label.add_theme_font_size_override("font_size", 17)
 	_hover_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	hover_content.add_child(_hover_title_label)
+	hover_content.add_child(HEADING.new(_hover_title_label))
 	_hover_subtitle_label = Label.new()
 	_hover_subtitle_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_subtitle_label.add_theme_font_size_override("font_size", 12)
@@ -891,11 +898,14 @@ func _render_hover_description() -> void:
 		_hover_description_container.add_child(section_container)
 		# 当前技能名称标签；完整名称保留武将定义原文并使用右键详情同款主题强调色。
 		var section_title_label: Label = Label.new()
-		section_title_label.name = "Title"
+		section_title_label.name = "SkillName"
 		section_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		section_title_label.text = str(section.get("title", ""))
 		section_title_label.add_theme_font_size_override("font_size", 17)
-		section_container.add_child(section_title_label)
+		# 技能标题只在右侧空白绘制装饰。
+		var section_heading := HEADING.new(section_title_label)
+		section_container.add_child(section_heading)
+		section_heading.display(section_title_label.text, bool(section.get("reincarnation", false)), true)
 		_hover_skill_name_labels.append(section_title_label)
 		# 当前技能描述标签；完整规则文本自然换行，颜色保持与右键详情说明一致。
 		var section_description_label: SkillDescriptionView = SkillDescriptionView.new()
@@ -1012,7 +1022,10 @@ func _render_character_skills() -> void:
 		skill_name_label.text = skill_information_title
 		skill_name_label.add_theme_font_size_override("font_size", 17)
 		skill_name_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_guide"))
-		skill_entry.add_child(skill_name_label)
+		# 详情沿用原有分隔线，轮回状态与悬停框共用标记。
+		var detail_heading := HEADING.new(skill_name_label)
+		skill_entry.add_child(detail_heading)
+		detail_heading.display(skill_information_title, bool(skill_entry_data.get("reincarnation", false)), false)
 		# 技能描述行；长文本允许自然换行，滚动框负责查看超出面板高度的全部内容。
 		var skill_description_label: SkillDescriptionView = SkillDescriptionView.new()
 		skill_description_label.use_battle_colors = true
@@ -1119,7 +1132,7 @@ func _refresh_skill_entry_styles() -> void:
 		var entry_node: Node = entry_variant as Node
 		if entry_node is VBoxContainer and entry_node.has_meta("information_box_skill_entry"):
 			# 当前技能名称标签；条目创建顺序保证索引0始终为名称。
-			var skill_name_label: Label = entry_node.get_child(0) as Label
+			var skill_name_label: Label = entry_node.get_child(0).get_child(0) as Label
 			# 当前技能说明标签；条目创建顺序保证索引1始终为说明。
 			var skill_description_label: SkillDescriptionView = entry_node.get_child(1) as SkillDescriptionView
 			skill_name_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_guide"))

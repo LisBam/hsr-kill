@@ -1,6 +1,9 @@
 class_name CharacterSelectionPanel
 extends Control
 
+## 标题、身份铭牌及选将按钮共享的局内美术。
+const SELECTION_ART := preload("res://scripts/ui/selection_art.gd")
+
 ## 可取消的面板入场；只订阅显隐，不延迟关闭、提交或权威状态更新。
 const SURFACE_MOTION: Script = preload("res://scripts/ui/ui_surface_motion.gd")
 
@@ -256,7 +259,9 @@ func _ready() -> void:
 		visible = false
 		return
 	BATTLE_STYLE.apply_interaction_button(_confirm_button)
+	SELECTION_ART.button(_confirm_button, true)
 	_confirm_button.pressed.connect(_confirm_selection)
+	_seat_buttons.draw.connect(SELECTION_ART.divider.bind(_seat_buttons, _selection_frame))
 	BATTLE_STYLE.apply_interaction_button(_all_characters_button)
 	_all_characters_button.pressed.connect(_toggle_all_characters)
 	# 候选区只允许垂直滚动；横向始终由自适应列数完整容纳，避免左右滑动寻找牌面。
@@ -307,12 +312,14 @@ func refresh_ui_style() -> void:
 	if selection_frame != null:
 		selection_frame.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("selection_panel"), BATTLE_STYLE.get_color("border"), 2, 6))
 	_title_label.add_theme_color_override("default_color", BATTLE_STYLE.get_color("text_primary"))
-	_title_label.add_theme_font_size_override("normal_font_size", 23)
+	_title_label.add_theme_font_size_override("normal_font_size", 24)
 	_title_label.add_theme_font_override("normal_font", Typography.SEMIBOLD)
 	_status_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
-	_leader_character_label.add_theme_color_override("font_color", Color("ffe6ac"))
+	if _leader_character_label.visible:
+		SELECTION_ART.badge(_leader_character_label, _public_badge_identity())
 	_leader_divider.color = Color(BATTLE_STYLE.get_color("border"), 0.72)
 	BATTLE_STYLE.apply_interaction_button(_confirm_button)
+	SELECTION_ART.button(_confirm_button, true)
 	BATTLE_STYLE.apply_interaction_button(_all_characters_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), _showing_all_characters)
 	_seat_selection_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_identity_selection_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
@@ -331,7 +338,7 @@ func refresh_ui_style() -> void:
 		# 当前换将按钮；主题切换只重绘颜色，不改变剩余张数、悬停显隐或候选内容。
 		var replacement_button: Button = replacement_button_variant as Button
 		if replacement_button != null:
-			BATTLE_STYLE.apply_interaction_button(replacement_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), true)
+			BATTLE_STYLE.apply_interaction_button(replacement_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), false)
 	if _leader_character_view != null and is_instance_valid(_leader_character_view):
 		_leader_character_view.refresh_ui_style()
 	for candidate_view_variant: Variant in _candidate_views.values():
@@ -478,8 +485,10 @@ func _render_header() -> void:
 	# 当前展示座次：自选临时座优先，其次预览/初始/本地座次快照字段。
 	var displayed_seat_number: int = _get_displayed_seat_number()
 	# 全部模式统一动作文案：可选时“请选择你的武将”，已确认等待时提示等待其他玩家。
-	var action_text: String = "请选择你的武将" if can_select else "请等待其他玩家选将"
+	var action_text: String = "请选择武将" if can_select else "请等待其他玩家选将"
 	_set_identity_title(displayed_identity, displayed_seat_number, action_text)
+	if _leader_character_label.visible and bool(_snapshot.get("retains_selected_character", false)):
+		SELECTION_ART.badge(_leader_character_label, _public_badge_identity())
 	_status_label.text = ""
 
 
@@ -503,18 +512,19 @@ func _get_displayed_seat_number() -> int:
 ## 身份只来自观察者自己的裁剪选将快照或本地自选临时值；座次来自 `_get_displayed_seat_number`。
 func _set_identity_title(identity: String, seat_number: int, action_text: String) -> void:
 	# 玩家可见身份名称；未知旧快照使用“未知”保持标题完整，不推断其他角色身份。
-	var identity_name: String = {"leader":"领袖", "loyalist":"忠臣", "rebel":"反贼", "renegade":"内奸", "landlord":"地主", "peasant":"农民", "blue":"蓝方", "red":"红方"}.get(identity, "未知")
+	var identity_name: String = SELECTION_ART.NAMES.get(identity, "未知")
 	# 玩家可见座次文案；有效座次显示“N号位”，未知时显示“未知”避免标题缺段。
 	var seat_text: String = "%d号位" % seat_number if seat_number >= 1 else "未知"
 	# 当前身份语义色；身份片段着色，座次与动作文案使用默认主文字色。
-	_rendered_identity_color = BATTLE_STYLE.get_color("identity_%s" % identity, BATTLE_STYLE.get_color("text_secondary"))
+	# 身份与座次作为一个完整的亮金短语，身份语义色仅用于左侧铭牌。
+	_rendered_identity_color = BATTLE_STYLE.get_color("identity_" + identity, Typography.MUTED)
 	_title_label.clear()
 	_title_label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
 	_title_label.append_text("你的身份为：")
 	_title_label.push_color(_rendered_identity_color)
-	_title_label.append_text(identity_name)
+	_title_label.append_text("%s · %s" % [identity_name, seat_text])
 	_title_label.pop()
-	_title_label.append_text("，你的座次为%s，%s" % [seat_text, action_text])
+	_title_label.append_text("，" + action_text)
 	_title_label.pop()
 
 
@@ -526,6 +536,18 @@ func get_title_plain_text() -> String:
 ## 返回当前标题身份片段的阵营色；只读接口不允许调用方修改主题或身份。
 func get_title_identity_color() -> Color:
 	return _rendered_identity_color
+
+
+## 只读取公开首位身份。本人保留已选武将时才允许使用本地身份预览，避免将其他人的牌误标为自己的身份。
+func _public_badge_identity() -> String:
+	# 胜者为王全员内奸，首位仅负责先选，快照的首位绑定字段为空。
+	if str(_snapshot.get("match_mode", "")) == "winner_takes_all":
+		return "renegade"
+	if bool(_snapshot.get("retains_selected_character", false)):
+		if not _selected_identity.is_empty():
+			return _selected_identity
+		return str(_snapshot.get("preview_identity", _snapshot.get("local_identity", "hidden")))
+	return str(_snapshot.get("leader_identity", _get_first_seat_identity_id()))
 
 
 ## 在选将框左侧渲染已经公开的领袖武将牌；领袖阶段尚未确认时保持该区域隐藏。
@@ -551,10 +573,10 @@ func _render_leader_character() -> void:
 	# 领袖只读牌面快照；不显示手牌数与对局装备，只表达已公开的武将选择。
 	var leader_snapshot: Dictionary = {
 		"player_id":int(_snapshot.get("leader_player_id", -1)),
-		"display_name":"领袖",
+		"display_name":SELECTION_ART.NAMES.get(_public_badge_identity(), "未知"),
 		"character_id":leader_character_id,
 		"character_revealed":true,
-		"identity":"leader",
+		"identity":_public_badge_identity(),
 		"hp":int(character_definition.get("max_hp", 4)),
 		"max_hp":int(character_definition.get("max_hp", 4)),
 		"alive":true,
@@ -570,6 +592,7 @@ func _render_leader_character() -> void:
 	_leader_character_view.position = (_leader_character_area.size - _leader_character_view.card_size * leader_character_scale) * 0.5
 	_leader_character_area.visible = true
 	_leader_character_label.visible = true
+	SELECTION_ART.badge(_leader_character_label, _public_badge_identity())
 	_leader_character_label.position = Vector2(28, 65)
 	_leader_character_label.size = Vector2(148, 46)
 	_leader_character_area.position = Vector2(28, 132)
@@ -643,7 +666,7 @@ func _render_candidates() -> void:
 			replacement_button.visible = false
 			replacement_button.z_index = 20
 			replacement_button.mouse_filter = Control.MOUSE_FILTER_STOP
-			BATTLE_STYLE.apply_interaction_button(replacement_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), true)
+			BATTLE_STYLE.apply_interaction_button(replacement_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), false)
 			replacement_button.pressed.connect(_request_candidate_replacement.bind(character_id))
 			replacement_button.mouse_entered.connect(_show_replacement_button.bind(character_id))
 			replacement_button.mouse_exited.connect(_queue_replacement_button_visibility_refresh.bind(character_id))
@@ -872,7 +895,7 @@ func _render_custom_assignment_controls() -> void:
 	for seat_number: int in range(1, player_count + 1):
 		# 当前座次按钮；使用元数据保存数字，不从中文文本反向解析。
 		var seat_button: Button = Button.new()
-		seat_button.custom_minimum_size = Vector2(58.0, 34.0)
+		seat_button.custom_minimum_size = Vector2(63.0, 34.0)
 		seat_button.text = "%d号位" % seat_number
 		# 座次是持续的单选状态，不依赖鼠标是否仍按住或停留在按钮上。
 		seat_button.toggle_mode = true
@@ -909,7 +932,7 @@ func _render_custom_assignment_controls() -> void:
 		if selection_mode not in ["identity", "doudizhu", "team2v2"] and (is_doudizhu_identity or is_team2v2_identity):
 			continue
 		var identity_button: Button = Button.new()
-		identity_button.custom_minimum_size = Vector2(112.0, 34.0)
+		identity_button.custom_minimum_size = Vector2(92.0, 34.0)
 		identity_button.text = str(identity_option.get("label", identity))
 		identity_button.disabled = not available_identities.has(identity)
 		identity_button.pressed.connect(_select_identity.bind(identity))
@@ -1351,6 +1374,7 @@ func _apply_assignment_button_style(button: Button, border_color: Color, selecte
 		button.add_theme_color_override("font_disabled_color", selected_font_color)
 	else:
 		button.add_theme_color_override("font_focus_color", BATTLE_STYLE.get_color("button_font"))
+	SELECTION_ART.button(button, false, selected)
 
 
 ## 清理动态座次与身份按钮；每次私有快照变化后按最新可用名额重建。
@@ -1415,6 +1439,13 @@ func _update_confirm_state() -> void:
 		_confirm_button.text = "请选择座次与身份"
 	else:
 		_confirm_button.text = "确认选择：%s" % GameDatabase.resolve_character_name(_selected_character_id)
+	# 长武将名按可用宽度调整字号，保留星形端饰和完整操作词。
+	var available := _confirm_button.size.x - 36.0
+	# 从模板的18像素开始测量，最小12像素以保持可读性。
+	var pixels := 18
+	while pixels > 12 and Typography.SEMIBOLD.get_string_size(_confirm_button.text, HORIZONTAL_ALIGNMENT_LEFT, -1, pixels).x > available:
+		pixels -= 1
+	_confirm_button.add_theme_font_size_override("font_size", pixels)
 
 
 ## 发出稳定武将 ID 选择请求；权威服务仍会再次校验阶段、玩家和候选列表。

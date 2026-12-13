@@ -177,7 +177,7 @@ static func build_skill_title(player_snapshot: Dictionary, skill_id: String, ski
 	# 当前技能显示名；调用方未给出时按稳定ID查库，数据库缺失则回退稳定ID本身。
 	var resolved_skill_name: String = skill_name if not skill_name.is_empty() else str(GameDatabase.get_skill(base_skill_id).get("name", base_skill_id))
 	# 默认技能标题；所有查看入口统一使用书名号样式。
-	var skill_title: String = "【%s】" % resolved_skill_name
+	var skill_title: String = resolved_skill_name
 	# 技能名后的补充说明片段；全部为空时不追加括号。
 	var title_suffix_parts: Array[String] = []
 	# 技能静态定义；只用于判断该技能是否为轮回技，不读取技能的运行时实例。

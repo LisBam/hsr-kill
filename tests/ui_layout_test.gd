@@ -331,7 +331,7 @@ func _run() -> void:
 		return
 	limited_skill_button.mouse_entered.emit()
 	await _wait_for_hover_information_delay()
-	if information_box == null or not information_box.is_hover_information_visible() or information_box.get_hover_title_text() != "【还阳】（还可发动3次；每回合可发动2次；每轮可发动1次）":
+	if information_box == null or not information_box.is_hover_information_visible() or information_box.get_hover_title_text() != "还阳（还可发动3次；每回合可发动2次；每轮可发动1次）":
 		_fail("limited_skill_hover_information:%s" % [information_box.get_hover_title_text() if information_box != null else "missing"])
 		return
 	limited_skill_button.mouse_exited.emit()
@@ -801,7 +801,7 @@ func _run() -> void:
 	for skill_label_variant: Variant in information_box.get_character_skill_list().find_children("*", "Label", true, false):
 		# 当前详情标签；只匹配完整受限技能标题，避免普通描述文本中的相同片段形成误判。
 		var skill_label: Label = skill_label_variant as Label
-		if skill_label != null and skill_label.text == "【还阳】（还可发动3次；每回合可发动2次；每轮可发动1次）":
+		if skill_label != null and skill_label.text == "还阳（还可发动3次；每回合可发动2次；每轮可发动1次）":
 			limited_skill_details_title_found = true
 			break
 	if information_box.get_character_skill_entry_count() != 2 or not limited_skill_details_title_found:
@@ -997,7 +997,7 @@ func _run() -> void:
 	}
 	character_selection_panel.bind_snapshot(selection_snapshot_without_leader)
 	await get_tree().process_frame
-	if character_selection_panel.get_title_plain_text() != "你的身份为：反贼，你的座次为3号位，请选择你的武将" or character_selection_panel.get_title_identity_color() != BattleUIStyle.get_color("identity_rebel"):
+	if character_selection_panel.get_title_plain_text() != "你的身份为：反贼 · 3号位，请选择武将" or character_selection_panel.get_title_identity_color() != BattleUIStyle.get_color("identity_rebel"):
 		_fail("selection_identity_title:%s/%s" % [character_selection_panel.get_title_plain_text(), character_selection_panel.get_title_identity_color()])
 		return
 	# 候选区域与领袖区域；无领袖时两者左边界应完全一致，分隔线保持隐藏。

@@ -141,7 +141,7 @@ func _run() -> void:
 	# 动态座次按钮；原生持续选中态必须与标题显示的座次一致，不能只依赖鼠标悬停。
 	var seat_buttons: Dictionary = character_selection.get("_seat_button_views") as Dictionary
 	_check((seat_buttons[2] as Button).button_pressed and not (seat_buttons[1] as Button).button_pressed, "当前座次没有持续高亮")
-	_check(not ((seat_buttons[2] as Button).get_theme_stylebox("pressed") as StyleBoxFlat).bg_color.is_equal_approx(((seat_buttons[1] as Button).get_theme_stylebox("normal") as StyleBoxFlat).bg_color), "已选座次底色与未选座次相同")
+	_check(((seat_buttons[2] as Button).get_theme_stylebox("pressed") as StyleBoxTexture).texture != ((seat_buttons[1] as Button).get_theme_stylebox("normal") as StyleBoxTexture).texture, "已选座次底纹与未选座次相同")
 	(seat_buttons[1] as Button).pressed.emit()
 	_check((seat_buttons[1] as Button).button_pressed and not (seat_buttons[2] as Button).button_pressed, "切换座次后高亮没有同步")
 	(seat_buttons[2] as Button).pressed.emit()
@@ -153,7 +153,23 @@ func _run() -> void:
 			var style: StyleBoxFlat = button.get_theme_stylebox(state_name) as StyleBoxFlat
 			if style != null and style.bg_color.a > 0.0:
 				_check(style.bg_color.get_luminance() < 0.8, "选将按钮仍有白底 %s/%s 文案=%s 底色=%s" % [button.get_path(), state_name, button.text, style.bg_color])
+	(seat_buttons[5] as Button).pressed.emit()
+	character_selection.call("_select_identity", "loyalist")
+	await _settle()
+	_check(character_selection.get_title_identity_color() == BattleUIStyle.get_color("identity_loyalist") and character_selection.get_title_plain_text() == "你的身份为：忠臣 · 5号位，请选择武将", "自选身份和座次没有同步")
 	await _capture("01b_custom_character_selection")
+	# 左栏代表公开武将，不能跟随右侧玩家的身份误变。
+	var badge := character_selection.get_node("%LeaderCharacterLabel") as Label
+	_check(badge.text == "领袖" and not badge.get_node("BadgeEdge").visible, "公开领袖应佩戴王冠")
+	character_selection.bind_snapshot({"phase":"others_selecting", "can_select":true, "local_candidates":["gepard", "march_7th"], "leader_character_id":"xiluwa", "match_mode":"doudizhu", "first_seat_identity":"landlord", "local_identity":"peasant", "local_seat_number":2})
+	await _settle()
+	_check(badge.text == "地主" and badge.get_node("BadgeEdge").visible and (badge.get_theme_stylebox("normal") as StyleBoxTexture).texture.resource_path.ends_with("/identity.svg"), "地主不得使用领袖王冠")
+	_check(character_selection.get_title_plain_text() == "你的身份为：农民 · 2号位，请选择武将", "身份与座次标题不匹配")
+	await _capture("01c_landlord")
+	character_selection.bind_snapshot({"phase":"others_selecting", "can_select":true, "local_candidates":["gepard", "march_7th"], "leader_character_id":"xiluwa", "match_mode":"winner_takes_all", "first_seat_identity":"", "local_identity":"renegade", "local_seat_number":2})
+	await _settle()
+	_check(badge.text == "内奸" and badge.get_node("BadgeEdge").visible, "胜者为王首位应为无冠内奸")
+	await _capture("01d_renegade")
 	character_selection.close()
 	# 取消、重选并拖动；选中位移不能与鼠标同时争抢原牌位置。
 	card.set_selected_state(false)
@@ -226,7 +242,7 @@ func _run() -> void:
 	_check(hover_description.use_battle_colors and Color(str(hover_description.get_rendered_segments()[0]["color"])).is_equal_approx(BATTLE_STYLE.get_color("text_secondary")), "普通悬停说明未使用战斗文字色")
 	information.hide_hover_information(123456)
 	# 结构化武将悬停资料；独立创建的技能说明同样应使用局内颜色。
-	information.show_hover_information({"title":"测试武将", "description_sections":[{"title":"测试技能", "description":"普通技能说明"}]}, target_rect, 123457)
+	information.show_hover_information({"title":"测试武将", "title_emphasis":true, "description_sections":[{"title":"星火", "description":"测试说明中的【杀】保留牌名标记。"}, {"title":"测试技能（轮回3）","reincarnation":true, "description":"普通技能说明"}]}, target_rect, 123457)
 	# 等待悬停延迟和布局完成，避免在技能标签创建之前检查。
 	var structured_hover_deadline_msec: int = Time.get_ticks_msec() + HOVER_SETTLE_TIMEOUT_MSEC
 	while Time.get_ticks_msec() < structured_hover_deadline_msec and int(information.get("_hover_source_id")) != 123457:
@@ -234,6 +250,8 @@ func _run() -> void:
 	# 当前武将悬停的技能说明视图；实际组件动态创建并维护该列表。
 	var hover_skills: Array = information.get("_hover_skill_description_labels") as Array
 	_check(not hover_skills.is_empty() and (hover_skills[0] as SkillDescriptionView).use_battle_colors, "武将悬停技能未使用战斗文字色")
+	await _settle()
+	await _capture("04b_skill_hover")
 	information.hide_hover_information(123457)
 	# 正式武将详情；检查普通技能正文和轮回技分段在战斗配色下均可读。
 	information.show_character_details(snapshot["players"][0], GameDatabase.get_character("gepard"))

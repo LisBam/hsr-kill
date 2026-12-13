@@ -59,11 +59,7 @@ static func bind(control: Control) -> void:
 			return
 		if control.name == &"LeaderCharacterLabel":
 			# 皇冠独立占用上部空间。
-			var banner := ART.texture(preload("res://assets/ui/battle/leader.svg"))
-			banner.content_margin_top = 10
-			control.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			control.add_theme_stylebox_override("normal", banner)
-			control.add_theme_font_override("font", Typography.BOLD)
+			# 身份专用底板由选将组件按公开快照绑定，通用装配器不得覆盖。
 			return
 		if control.name in [&"TitleLabel", &"Title", &"CardChoiceTitle", &"LogTitle", &"CharacterSelectionTitle"]:
 			control.add_theme_font_override("font", Typography.SEMIBOLD)
@@ -90,7 +86,7 @@ static func _draw_trim(host: Control) -> void:
 	# 仅在 CanvasItem 收到重绘请求时取局部矩形。
 	var box := Rect2(Vector2.ZERO, host.size)
 	if host is Button:
-		if host.size.x < 42 or host.size.y < 24 or host.text.is_empty():
+		if host.has_meta("selection_skin") or host.size.x < 42 or host.size.y < 24 or host.text.is_empty():
 			return
 		# 原生按钮保留底色和文字状态，贴图只补足镶边。
 		var chosen := host.get_theme_stylebox("normal") as StyleBoxFlat
@@ -107,6 +103,14 @@ static func _draw_trim(host: Control) -> void:
 			for side: int in [-1, 1]:
 				# 从标题向外延伸，长标题不覆盖文字。
 				var tip := host.size * 0.5 + Vector2(side * (extent * 0.5 + 14), 0)
+				if host is RichTextLabel:
+					# 空间不足时缩短两侧渐隐金线，不覆盖长标题。
+					var length := minf(room, 105.0)
+					var marker := Rect2(tip.x - length + 8 if side < 0 else tip.x - 8, tip.y - 8, length, 16)
+					if side > 0:
+						marker.size.x = -length
+					host.draw_texture_rect(preload("res://assets/ui/battle/title_tip.svg"), marker, false)
+					continue
 				host.draw_texture_rect(preload("res://assets/ui/menu/spark.svg"), Rect2(tip - Vector2.ONE * 7, Vector2.ONE * 14), false)
 				host.draw_line(tip + Vector2(9 * side, 0), tip + Vector2(minf(room, 90) * side, 0), Color("d4ba8277"))
 	elif host is Label:

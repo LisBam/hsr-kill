@@ -614,13 +614,13 @@ func _test_reincarnation_title_round_count() -> bool:
 	# 无局内次数限制的轮回技；标题只包含轮回数片段。
 	skill_button.configure(reincarnation_definition, false, "", {"round_count":3, "section_index":1})
 	skill_button._on_information_mouse_entered()
-	if _captured_skill_title != "【%s】（轮回3）" % reincarnation_name:
+	if _captured_skill_title != "%s（轮回3）" % reincarnation_name:
 		skill_button.queue_free()
 		return _fail("reincarnation_title=%s" % _captured_skill_title)
 	# 同时带次数限制的轮回技；已轮回次数必须排在“每回合可发动”之前。
 	skill_button.configure(reincarnation_definition, false, "每回合可发动2次", {"round_count":3, "section_index":1})
 	skill_button._on_information_mouse_entered()
-	if _captured_skill_title != "【%s】（轮回3；每回合可发动2次）" % reincarnation_name:
+	if _captured_skill_title != "%s（轮回3；每回合可发动2次）" % reincarnation_name:
 		skill_button.queue_free()
 		return _fail("reincarnation_title_order=%s" % _captured_skill_title)
 	# 普通技能定义；标题必须保持原有格式，不得凭空出现轮回次数片段。
@@ -629,7 +629,7 @@ func _test_reincarnation_title_round_count() -> bool:
 	var normal_name: String = str(normal_definition.get("name", ""))
 	skill_button.configure(normal_definition, false, "每回合可发动2次", {})
 	skill_button._on_information_mouse_entered()
-	if _captured_skill_title != "【%s】（每回合可发动2次）" % normal_name:
+	if _captured_skill_title != "%s（每回合可发动2次）" % normal_name:
 		skill_button.queue_free()
 		return _fail("normal_title=%s" % _captured_skill_title)
 	# 右键武将详情的技能标题；与悬停标题同构，必须使用相同的片段顺序。
@@ -641,7 +641,7 @@ func _test_reincarnation_title_round_count() -> bool:
 	information_box._render_character_skills()
 	# 轮回技详情标题；次数文案之前必须出现已轮回次数。
 	var detail_title: String = _get_rendered_skill_title(information_box, 0)
-	if detail_title != "【%s】（轮回3；每回合可发动2次）" % reincarnation_name:
+	if detail_title != "%s（轮回3；每回合可发动2次）" % reincarnation_name:
 		information_box.queue_free()
 		skill_button.queue_free()
 		return _fail("reincarnation_detail_title=%s" % detail_title)
@@ -651,7 +651,7 @@ func _test_reincarnation_title_round_count() -> bool:
 	information_box._render_character_skills()
 	# 普通技能详情标题实际文本；用于失败时输出完整偏差。
 	var normal_detail_title: String = _get_rendered_skill_title(information_box, 0)
-	if normal_detail_title != "【%s】（每回合可发动2次）" % normal_name:
+	if normal_detail_title != "%s（每回合可发动2次）" % normal_name:
 		information_box.queue_free()
 		skill_button.queue_free()
 		return _fail("normal_detail_title=%s" % normal_detail_title)
@@ -696,7 +696,11 @@ func _get_rendered_skill_title(information_box: InformationBoxLayer, index: int)
 	if index < 0 or index >= skill_entries.size():
 		return ""
 	# 技能条目的第一行固定是技能名标签；结构被改坏时返回空串，让断言直接输出偏差。
-	var skill_name_label: Label = (skill_entries[index] as Control).get_child(0) as Label
+	# 标题行拆分显示名称、轮回与限制，逐项读取实际可见文字。
+	var row := skill_entries[index].get_child(0) as HBoxContainer
+	var skill_name_label := row.get_child(0) as Label
+	if row.get_child(1).visible:
+		return skill_name_label.text + "（" + row.get_child(1).text + ("；" + row.get_child(2).text if row.get_child(2).visible else "") + "）"
 	return skill_name_label.text if skill_name_label != null else ""
 
 

@@ -433,7 +433,7 @@ func _test_opportunity_card_hover() -> bool:
 		card_view.queue_free()
 		return _fail("opportunity_description_font_restore=%d" % ordinary_description_label.get_theme_font_size("font_size"))
 	input_button.mouse_entered.emit()
-	if skill_information.is_empty() or str(skill_information[0].get("title", "")) != "【机巧】" or not str(skill_information[0].get("description", "")).contains(str(GameDatabase.get_skill("jiqiao").get("description", ""))):
+	if skill_information.is_empty() or str(skill_information[0].get("title", "")) != "机巧" or not str(skill_information[0].get("description", "")).contains(str(GameDatabase.get_skill("jiqiao").get("description", ""))):
 		get_tree().paused = false
 		card_view.queue_free()
 		return _fail("opportunity_skill_hover=%s" % [skill_information])

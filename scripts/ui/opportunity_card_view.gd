@@ -132,7 +132,7 @@ func configure(card_definition: Dictionary, interactive: bool = true) -> void:
 	_skill_information = {}
 	if not skill_definition.is_empty():
 		_skill_information = {
-			"title":"【%s】" % str(skill_definition.get("name", skill_id)),
+			"title":str(skill_definition.get("name", skill_id)),
 			"subtitle":"机缘可获得技能",
 			"description":GameDatabase.resolve_card_names_in_text(str(skill_definition.get("description", "技能元数据尚未登记。"))),
 			"reincarnation":bool(skill_definition.get("reincarnation", false)),

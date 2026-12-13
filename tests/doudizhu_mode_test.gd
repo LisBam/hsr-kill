@@ -493,7 +493,7 @@ func _selection_title_matches_local_assignment(selection_panel: CharacterSelecti
 	var local_identity_name: String = {"landlord":"地主", "peasant":"农民"}.get(local_player.identity, local_player.identity)
 	# 选将标题纯文本；不读取富文本颜色标签，避免主题变化影响内容断言。
 	var title_text: String = selection_panel.get_title_plain_text()
-	return title_text.contains("你的身份为：%s" % local_identity_name) and title_text.contains("你的座次为%d号位" % local_seat_number)
+	return title_text.contains("你的身份为：%s · %d号位" % [local_identity_name, local_seat_number])
 
 
 ## 返回选将面板座次缓存与权威座次不一致的诊断文本；一致或无需展示时返回空字符串。

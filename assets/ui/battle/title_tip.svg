@@ -1,0 +1,3 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="105" height="16" viewBox="0 0 105 16">
+<defs><linearGradient id="t"><stop stop-color="#d7b77c" stop-opacity="0"/><stop offset="1" stop-color="#d7b77c"/></linearGradient></defs><path fill="url(#t)" d="M0 7.5H82L85 5L88 8L85 11L82 8.5H0Z"/><path fill="#d6b985" fill-rule="evenodd" d="M97 1Q98 7 104 8Q98 9 97 15Q96 9 90 8Q96 7 97 1M97 5L94 8L97 11L100 8Z"/>
+</svg>
