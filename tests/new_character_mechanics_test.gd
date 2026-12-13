@@ -2993,7 +2993,7 @@ func _test_moze_marks_and_out_of_game_skills() -> bool:
 		return _fail("vertical_markers count=%s horizontal=%s" % [vertical_markers.get_child_count() if vertical_markers != null else -1, vertical_markers.horizontal if vertical_markers != null else true])
 	var first_badge: PlayerMarkerBadge = vertical_markers.get_child(0) as PlayerMarkerBadge
 	var second_badge: PlayerMarkerBadge = vertical_markers.get_child(1) as PlayerMarkerBadge
-	if first_badge.position.y >= second_badge.position.y or not is_equal_approx(first_badge.badge_diameter, 20.0) or first_badge.icon_font_size != 12 or first_badge.count_font_size != 10 or first_badge.count_outline_size != 3 or first_badge.get_node_or_null("CountCircle") != null or not is_equal_approx(vertical_markers.marker_gap, 1.0) or (first_badge.get_node("Icon") as Label).text != "猎" or (second_badge.get_node("Count") as Label).text != "2":
+	if first_badge.position.y >= second_badge.position.y or not is_equal_approx(first_badge.badge_diameter, 20.0) or first_badge.icon_font_size != 12 or first_badge.count_font_size != 10 or first_badge.count_outline_size != 1 or not (first_badge.get_node("Icon") as Label).get_rect().get_center().is_equal_approx(first_badge.get_badge_size() * 0.5) or first_badge.get_node_or_null("CountCircle") != null or not is_equal_approx(vertical_markers.marker_gap, 1.0) or (first_badge.get_node("Icon") as Label).text != "猎" or (second_badge.get_node("Count") as Label).text != "2":
 		marked_player_view.queue_free()
 		return _fail("vertical_marker_layout first=%s second=%s" % [first_badge.position, second_badge.position])
 	# 标记悬停详细信息；武将牌必须把子组件请求转发到统一信息出口。

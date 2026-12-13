@@ -111,6 +111,16 @@ func _run() -> void:
 			var zone := _cards[0].get_node("PublicZone") as JudgmentZoneView
 			zone.configure(["言", "美", "闪"])
 			zone.show()
+			# 实际标记节点与判定区同屏对照，核对单字和数量。
+			var badge := PlayerMarkerBadge.new()
+			_cards[0].add_child(badge)
+			badge.position = Vector2(34, 38)
+			badge.configure({"icon":"猎", "count":1})
+			# 多字角标按内容宽度居中。另保留原有棕底白字样式作为对照。
+			var status := preload("res://scenes/components/character_corner_text_badge.tscn").instantiate() as Control
+			_cards[0].add_child(status)
+			status.position = Vector2(28, 12)
+			status.set_display_text("生息 1")
 			await RenderingServer.frame_post_draw
 			for index in range(3):
 				# 背景绕中心旋转，文字使用独立的水平标签。

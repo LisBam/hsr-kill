@@ -20,7 +20,9 @@ signal information_dismissed
 @export_range(8, 13, 1) var count_font_size: int = 10
 
 ## 右下角数量文字描边宽度；默认3像素保证数字直接叠在图标上时仍可辨认，运行时通常无需动态修改。
-@export_range(1, 6, 1) var count_outline_size: int = 3
+@export_range(1, 6, 1) var count_outline_size: int = 1
+## 数量沿右下角外移两像素，避免压住中心字，保持原命中区域。
+const COUNT_OFFSET := 2.0
 
 ## 当前标记公开数据；包含稳定ID、单字图标、名称、说明、数量和来源角色ID。
 var _mark_data: Dictionary = {}
@@ -57,7 +59,6 @@ func _ready() -> void:
 	add_child(_count_label)
 	mouse_entered.connect(_on_mouse_entered)
 	mouse_exited.connect(_on_mouse_exited)
-	_layout_children()
 	refresh_ui_style()
 	_refresh_content()
 
@@ -79,11 +80,11 @@ func refresh_ui_style() -> void:
 		return
 	# 主圆样式；使用深色牌面背景、主题强调边框和完整圆角。
 	var circle_style: StyleBoxFlat = StyleBoxFlat.new()
-	circle_style.bg_color = BattleUIStyle.get_color("player_background")
-	circle_style.border_width_left = 2
-	circle_style.border_width_top = 2
-	circle_style.border_width_right = 2
-	circle_style.border_width_bottom = 2
+	circle_style.bg_color = Color("17191ff5")
+	circle_style.border_width_left = 1
+	circle_style.border_width_top = 1
+	circle_style.border_width_right = 1
+	circle_style.border_width_bottom = 1
 	circle_style.border_color = BattleUIStyle.get_color("accent")
 	circle_style.corner_radius_top_left = int(badge_diameter * 0.5)
 	circle_style.corner_radius_top_right = int(badge_diameter * 0.5)
@@ -92,14 +93,17 @@ func refresh_ui_style() -> void:
 	circle_style.shadow_color = Color(0.0, 0.0, 0.0, 0.58)
 	circle_style.shadow_size = 4
 	_circle_panel.add_theme_stylebox_override("panel", circle_style)
+	_icon_label.add_theme_font_override("font", Typography.SEMIBOLD)
+	_count_label.add_theme_font_override("font", Typography.SEMIBOLD)
 	_icon_label.add_theme_font_size_override("font_size", icon_font_size)
-	_icon_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
+	_icon_label.add_theme_color_override("font_color", Typography.LIGHT)
 	_icon_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_icon_label.add_theme_constant_override("outline_size", 3)
+	_icon_label.add_theme_constant_override("outline_size", 0)
 	_count_label.add_theme_font_size_override("font_size", count_font_size)
-	_count_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
+	_count_label.add_theme_color_override("font_color", Typography.GOLD)
 	_count_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_count_label.add_theme_constant_override("outline_size", count_outline_size)
+	_layout_children()
 
 
 ## 根据可配置直径排列主圆、单字与右下角描边数量；尺寸变化后由外层重新调用即可。
@@ -112,7 +116,7 @@ func _layout_children() -> void:
 	_circle_panel.size = Vector2(badge_diameter, badge_diameter)
 	_icon_label.position = Vector2.ZERO
 	_icon_label.size = Vector2(badge_diameter, badge_diameter)
-	_count_label.position = Vector2.ZERO
+	_count_label.position = Vector2(COUNT_OFFSET, COUNT_OFFSET * 2.0)
 	_count_label.size = Vector2(badge_diameter, badge_diameter)
 	_count_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 
@@ -130,6 +134,9 @@ func _refresh_content() -> void:
 	var icon_text: String = str(_mark_data.get("icon", "?"))
 	_icon_label.text = icon_text.substr(0, 1) if not icon_text.is_empty() else "?"
 	_count_label.text = str(count)
+	# 字体与文本生效后再按实际尺寸对齐，避免默认行高挤偏图标。
+	_layout_children()
+	_icon_label.position = (_circle_panel.size - _icon_label.size) * 0.5
 
 
 ## 鼠标进入时构建标记详细信息；说明文本完全来自公开快照，不查询技能实例或隐藏状态。
