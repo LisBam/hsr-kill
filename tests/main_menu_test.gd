@@ -797,6 +797,20 @@ func _run() -> void:
 	# 主菜单创建局的状态实例；成功重开必须替换整个权威状态，而非只刷新旧局表现。
 	var initial_automatic_match_state: GameState = match_controller.state
 	await _click_control(match_menu_button)
+	# 使用真实菜单选项检查当前战斗的播放器，避免只验证偏好值。
+	var battle_music := main_instance.get_node("%MatchMusicOption") as OptionButton
+	if battle_music.item_count > 1 and not battle_music.disabled:
+		# 保存原偏好，切换后恢复。
+		var original_music := str(GameSettings.bgm_tracks.get(AudioCatalog.BGM_SCENE_BATTLE, ""))
+		# 选择相邻曲目，避免重复选择同一条。
+		var alternate := (battle_music.selected + 1) % battle_music.item_count
+		battle_music.item_selected.emit(alternate)
+		# 当前播放流应当来自新选择，不能重建对局。
+		var active_music := AudioService._bgm_player._active_player
+		if active_music == null or active_music.stream.resource_path != battle_music.get_item_metadata(alternate) or match_controller.state != initial_automatic_match_state:
+			_fail("battle_music_switch")
+			return
+		GameSettings.set_bgm_track(AudioCatalog.BGM_SCENE_BATTLE, original_music)
 	await _click_control(match_restart_button)
 	# 成功重开稳定帧索引；等待新权威状态、选将快照与局内菜单关闭状态完成同步。
 	for _successful_restart_frame_index: int in range(SETTLE_FRAME_COUNT):

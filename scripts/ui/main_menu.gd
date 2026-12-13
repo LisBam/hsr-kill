@@ -1,6 +1,9 @@
 class_name MainMenu
 extends Control
 
+## 局内外共用曲目列表和偏好写入，弹出菜单外观仍由各自界面管理。
+const MUSIC_OPTION := preload("res://scripts/ui/music_option.gd")
+
 ## 风格选择相关注释保留作历史接口说明。经典主题固定生效，场景不再创建风格选择器。
 
 ## 静态菜单装饰独立于流程控制，换肤时同步刷新。
@@ -463,8 +466,8 @@ func _ready() -> void:
 	_game_speed_slider.step = GameSettings.GAME_SPEED_INTERVAL_STEP_SECONDS
 	_game_speed_slider.value = GameSettings.game_speed_interval_seconds
 	_game_speed_slider.value_changed.connect(_on_game_speed_changed)
-	%MenuMusicOption.item_selected.connect(_select_music.bind(%MenuMusicOption, AudioCatalog.BGM_SCENE_MENU))
-	%BattleMusicOption.item_selected.connect(_select_music.bind(%BattleMusicOption, AudioCatalog.BGM_SCENE_BATTLE))
+	%MenuMusicOption.item_selected.connect(MUSIC_OPTION.select_track.bind(%MenuMusicOption, AudioCatalog.BGM_SCENE_MENU))
+	%BattleMusicOption.item_selected.connect(MUSIC_OPTION.select_track.bind(%BattleMusicOption, AudioCatalog.BGM_SCENE_BATTLE))
 	_bgm_volume_slider.min_value = GameSettings.MIN_AUDIO_VOLUME
 	_bgm_volume_slider.max_value = GameSettings.MAX_AUDIO_VOLUME
 	_bgm_volume_slider.step = GameSettings.AUDIO_VOLUME_STEP
@@ -2232,28 +2235,10 @@ func _refresh_audio_volume_labels() -> void:
 	_sfx_volume_label.text = "音效音量：%d%%" % int(round(GameSettings.sfx_volume * 100.0))
 
 
-## 每次打开设置重新读取曲库，只列出文件名，空目录保留禁用提示。
+
 func _refresh_music(option: OptionButton, scene_id: String) -> void:
-	# 只枚举资源，不预加载整套音乐。
-	var catalog := AudioCatalog.new()
-	# 完整路径作为选项元数据，不依赖列表序号。
-	var pool := catalog.resolve_bgm_pool(scene_id)
-	option.clear()
-	option.disabled = pool.is_empty()
-	if pool.is_empty():
-		option.add_item("暂无音乐")
-	else:
-		for path: String in pool:
-			option.add_item(catalog.get_bgm_display_name(path))
-			option.set_item_metadata(option.item_count - 1, path)
-		option.select(pool.find(AudioCatalog.selected_bgm(pool, str(GameSettings.bgm_tracks.get(scene_id, "")))))
+	MUSIC_OPTION.refresh(option, scene_id)
 	_apply_option_popup_style(option)
-
-
-## 选择只影响当前设置项对应的场景。
-func _select_music(index: int, option: OptionButton, scene_id: String) -> void:
-	if not option.disabled:
-		GameSettings.set_bgm_track(scene_id, str(option.get_item_metadata(index)))
 
 
 ## 将背景音乐音量滑条值写入全局设置；音频服务订阅该设置信号后立即刷新BGM总线。

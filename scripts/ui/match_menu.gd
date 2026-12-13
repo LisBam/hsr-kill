@@ -1,6 +1,9 @@
 class_name MatchMenu
 extends Control
 
+## 局内外共用曲目列表和偏好写入，弹出菜单外观仍由各自界面管理。
+const MUSIC_OPTION := preload("res://scripts/ui/music_option.gd")
+
 ## 风格选择相关注释保留作历史接口说明。经典主题固定生效，场景不再创建风格选择器。
 
 ## 可取消的面板入场；只订阅显隐，不延迟关闭、提交或权威状态更新。
@@ -204,6 +207,7 @@ func _ready() -> void:
 	_game_speed_slider.value = GameSettings.game_speed_interval_seconds
 	_game_speed_slider.value_changed.connect(_on_game_speed_changed)
 	GameSettings.game_speed_changed.connect(_refresh_game_speed_text)
+	%MatchMusicOption.item_selected.connect(MUSIC_OPTION.select_track.bind(%MatchMusicOption, AudioCatalog.BGM_SCENE_BATTLE))
 	_populate_card_name_options()
 	_card_name_option.item_selected.connect(_on_card_name_selected)
 	GameSettings.card_name_mode_changed.connect(_refresh_card_name_selection)
@@ -322,6 +326,7 @@ func is_menu_open() -> bool:
 ## 设置局内菜单面板显隐；统一复用按钮切换后的焦点规则，避免平台层直接访问内部节点。
 func set_menu_open(open: bool) -> void:
 	if open:
+		MUSIC_OPTION.refresh(%MatchMusicOption, AudioCatalog.BGM_SCENE_BATTLE)
 		# 在常规窗口下避让聊天按钮；小屏优先容纳全部可见选项。
 		_menu_panel.offset_top = minf(106.0, maxf(0.0, size.y - _menu_panel.get_combined_minimum_size().y - 8.0))
 		_menu_panel.offset_bottom = -8.0
@@ -487,6 +492,8 @@ func refresh_ui_style() -> void:
 		wheel_duel_face_down_candidate_label.add_theme_color_override("font_shadow_color", BATTLE_STYLE.get_color("outer_background"))
 	(_menu_panel.get_node("MenuVBox/PlayerCountRow/PlayerCountLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_apply_option_button_style(_card_name_option)
+	_apply_option_button_style(%MatchMusicOption)
+	_menu_panel.get_node("MenuVBox/MusicRow/MusicLabel").add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_apply_option_button_style(_mulligan_limit_option)
 	_apply_option_button_style(_character_replacement_count_option)
 	_apply_option_button_style(_character_candidate_count_option)

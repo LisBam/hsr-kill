@@ -311,6 +311,24 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 30)
 layout_mode = 2
 
+[node name="MusicRow" type="HBoxContainer" parent="MatchMenu/MenuPanel/MenuVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="MusicLabel" type="Label" parent="MatchMenu/MenuPanel/MenuVBox/MusicRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "战斗音乐"
+vertical_alignment = 1
+
+[node name="MatchMusicOption" type="OptionButton" parent="MatchMenu/MenuPanel/MenuVBox/MusicRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(132, 30)
+layout_mode = 2
+fit_to_longest_item = false
+clip_text = true
+text_overrun_behavior = 3
+
 [node name="AutoIdentityMarkingCheckBox" type="CheckBox" parent="MatchMenu/MenuPanel/MenuVBox" unique_id=691615404]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 26)
