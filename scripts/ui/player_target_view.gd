@@ -9,6 +9,8 @@ const CARD_STYLE: Script = preload("res://scripts/ui/character_card_style.gd")
 const HEALTH_PIP_FINISH: Script = preload("res://scripts/ui/character_health_pip.gd")
 ## 徽章下方净文字区的最小高度，短名共用相同长度的名条。
 const NAME_MIN_HEIGHT := 68.0
+## 离场合成区域留边，单位为逻辑像素，避免切掉角标和阴影。
+const DEPARTURE_MARGIN := 5.0
 ## 长名上下各留四个逻辑像素，避免字形紧贴尾饰。
 const NAME_PADDING := 4.0
 ## 牌背副标字号，使用紧凑的英文署名。
@@ -139,6 +141,8 @@ const CORNER_VIEW_SOURCE_FIELDS: Dictionary = {
 
 ## 移出游戏时的武将牌调制色；默认保留18%不透明度表达角色暂时不存在，仅影响表现且运行时无需动态修改。
 @export var out_of_game_modulate: Color = Color(1.0, 1.0, 1.0, 0.18)
+## 仅离场期间合成整牌，常态避免额外的屏幕拷贝。
+var _grouped_out_of_game := false
 
 ## 翻面时牌背覆盖层的不透明度；默认0.5表示牌背以50%透明度叠加在武将插画之上，插画仍然可见。
 ## 取值范围0.0至1.0：调小更接近原插画、调大更接近纯牌背；运行时通常无需动态修改。
@@ -781,7 +785,9 @@ func _refresh_visual_state() -> void:
 	# 武将牌整体亮度；只有正在手动选目标且当前角色非法时变暗，普通浏览、公开全体目标和已选目标保持原亮度。
 	# 武将牌整体透明度；移出游戏优先于目标选择暗置，避免临时不存在的角色仍被误认为可指定目标。
 	var is_out_of_game: bool = bool(_player_snapshot.get("out_of_game", false))
-	modulate = out_of_game_modulate if is_out_of_game else (invalid_target_modulate if is_target_selection_active and not is_legal_target and not is_target_selected else Color.WHITE)
+	_set_departure_group(is_out_of_game)
+	self_modulate = out_of_game_modulate if is_out_of_game else Color.WHITE
+	modulate = invalid_target_modulate if not is_out_of_game and is_target_selection_active and not is_legal_target and not is_target_selected else Color.WHITE
 	# 角色卡背景；当前行动者略微提亮，帮助玩家定位回合归属。
 	var background_color: Color = BattleUIStyle.get_color("player_background") if not is_current_actor else BattleUIStyle.get_color("player_current_background")
 	if is_current_operator:
@@ -1709,3 +1715,23 @@ func _make_player_style(background_color: Color, border_color: Color, border_wid
 	style.content_margin_bottom = 4.0
 	CARD_STYLE.refine(style, &"body")
 	return style
+
+
+## 离场时先合成不透明的各层，再对整张牌应用透明度，避免被遮住的描边透出。
+## 仅调整渲染服务器的排序，不移动输入节点或改变场景中的层级配置。
+func _set_departure_group(enabled: bool) -> void:
+	if enabled == _grouped_out_of_game:
+		return
+	_grouped_out_of_game = enabled
+	# 根节点本身没有绘图命令，必须按子项边界自动生成合成矩形。
+	RenderingServer.canvas_item_set_canvas_group_mode(
+		get_canvas_item(),
+		RenderingServer.CANVAS_GROUP_MODE_TRANSPARENT if enabled else RenderingServer.CANVAS_GROUP_MODE_DISABLED,
+		DEPARTURE_MARGIN, true, DEPARTURE_MARGIN
+	)
+	# 合成组只收集同一 Z 层，使用原层级和兄弟顺序确定组内绘制次序。
+	var stride := get_child_count()
+	for child in get_children():
+		if child is CanvasItem:
+			RenderingServer.canvas_item_set_z_index(child.get_canvas_item(), 0 if enabled else child.z_index)
+			RenderingServer.canvas_item_set_draw_index(child.get_canvas_item(), child.get_index() + (child.z_index * stride if enabled else 0))

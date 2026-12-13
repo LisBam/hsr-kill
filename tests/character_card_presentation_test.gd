@@ -101,7 +101,8 @@ func _run() -> void:
 			_check(card.get_node("HealthFrame/HealthPips").get_child(0).get_instance_id() == first_pip_id, "selection rebuilt health pips")
 		_check((_cards[4].get_node("HealthFrame/HealthPips").get_child(0) as Label).text == "6\n/\n8", "numeric health changed")
 		_check((_cards[5].get_node("牌背") as Panel).visible, "face-down overlay lost")
-		_check(is_equal_approx(_cards[7].modulate.a, _cards[7].out_of_game_modulate.a), "out-of-game transparency changed")
+		_check(is_equal_approx(_cards[7].self_modulate.a, _cards[7].out_of_game_modulate.a), "out-of-game transparency changed")
+		_check(_cards[7].modulate == Color.WHITE and _cards[7]._grouped_out_of_game, "out-of-game opacity must apply only to the composite")
 		if DisplayServer.get_name() != "headless":
 			await RenderingServer.frame_post_draw
 			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.godot/character_card_review"))

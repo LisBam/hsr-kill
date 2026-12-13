@@ -2357,14 +2357,19 @@ func _test_out_of_game_pile_arrangement_and_ui() -> bool:
 	# 离场公开快照；字段与正式网络快照保持一致。
 	var removed_snapshot: Dictionary = {"player_id":1, "display_name":"离场测试", "character_id":"misha", "identity":"rebel", "hp":3, "max_hp":3, "shield":0, "alive":true, "out_of_game":true, "chained":false, "face_down":false, "hand_count":0, "equipment":{}, "judgment_area":[], "wooden_ox_storage_count":0}
 	removed_player_view.configure_snapshot(removed_snapshot, GameDatabase.get_character("misha"))
-	if removed_player_view.is_interactable or not is_equal_approx(removed_player_view.modulate.a, removed_player_view.out_of_game_modulate.a):
+	if removed_player_view.is_interactable or not is_equal_approx(removed_player_view.self_modulate.a, removed_player_view.out_of_game_modulate.a):
 		removed_player_view.queue_free()
-		return _fail("out_of_game_view interactable=%s alpha=%s" % [removed_player_view.is_interactable, removed_player_view.modulate.a])
+		return _fail("out_of_game_view interactable=%s alpha=%s" % [removed_player_view.is_interactable, removed_player_view.self_modulate.a])
 	# 离场武将牌状态文字；离场仍是存活角色，不能把透明表现误画为真实阵亡。
 	var removed_death_label: Label = removed_player_view.get_node("StateOverlay/DeathLabel") as Label
 	if removed_death_label == null or removed_death_label.visible:
 		removed_player_view.queue_free()
 		return _fail("out_of_game_death_label visible=%s" % [removed_death_label.visible if removed_death_label != null else true])
+	removed_snapshot["out_of_game"] = false
+	removed_player_view.configure_snapshot(removed_snapshot, GameDatabase.get_character("misha"))
+	if not removed_player_view.is_interactable or removed_player_view.self_modulate != Color.WHITE or removed_player_view._grouped_out_of_game:
+		removed_player_view.queue_free()
+		return _fail("out_of_game_view_restore")
 	removed_player_view.queue_free()
 	if not _controller.restore_player_to_game(1, "new_character_test") or removed_player.out_of_game:
 		return _fail("restore_player_to_game")
