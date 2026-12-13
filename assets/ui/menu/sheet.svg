@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2040" height="1148" viewBox="0 0 2040 1148">
+<defs>
+<linearGradient id="paper" x2="0.8" y2="1">
+<stop stop-color="#f8f2e6"/>
+<stop offset=".55" stop-color="#f2ecde"/>
+<stop offset="1" stop-color="#f5eedf"/>
+</linearGradient>
+<radialGradient id="lit" cx=".5" cy="0" r=".26">
+<stop stop-color="#564733"/>
+<stop offset="1" stop-color="#262626"/>
+</radialGradient>
+</defs>
+<rect x="1.5" y="1.5" width="2037" height="1145" rx="20" fill="url(#lit)" stroke="#ac9673" stroke-width="3"/>
+<g stroke="#75664e" stroke-width="2.5" fill="none">
+<path d="M14 1090V62Q62 62 62 15H1978Q1978 62 2026 62V1119Q2026 1134 2011 1134H62Q62 1090 14 1090Z M28 1072V78Q68 74 78 28H488M1552 28H1962Q1972 74 2012 78V1012 M28 1072Q70 1077 78 1120H350"/>
+<path transform="translate(30 31) scale(1.5)" fill="#957f5c" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(2010 31) scale(1.5)" fill="#957f5c" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(30 1117) scale(1.5)" fill="#957f5c" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<g opacity=".29">
+<path d="M395 174L565 16M1645 174L1475 16 M621 16L780 175M1419 16L1260 175"/>
+<path d="M458 175Q565 65 735 15M1582 175Q1475 65 1305 15" stroke-width="6"/>
+<path d="M640 175Q690 80 850 16M1400 175Q1350 80 1190 16" stroke-dasharray="4 6"/>
+</g>
+<path d="M665 102H870M1170 102H1375"/>
+</g>
+<path transform="translate(894 102) scale(1.2)" fill="#bda37a" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(930 102) scale(1.2)" fill="#bda37a" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(1110 102) scale(1.2)" fill="#bda37a" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(1146 102) scale(1.2)" fill="#bda37a" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<rect x="16" y="173" width="2008" height="840" fill="url(#paper)"/>
+<path d="M41 184H1999Q1999 197 2012 197V990Q1999 990 1999 1003H41Q41 990 28 990V197Q41 197 41 184Z" stroke="#cbb695" stroke-width="2.5" fill="none"/>
+<path d="M1020 207V978" stroke="#ded6c7" stroke-width="3"/>
+<circle cx="28" cy="185" r="4" fill="#c9b693" stroke="none"/>
+<circle cx="28" cy="1002" r="4" fill="#c9b693" stroke="none"/>
+<circle cx="2012" cy="185" r="4" fill="#c9b693" stroke="none"/>
+<circle cx="2012" cy="1002" r="4" fill="#c9b693" stroke="none"/>
+</svg>

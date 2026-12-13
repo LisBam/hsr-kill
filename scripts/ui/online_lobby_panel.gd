@@ -1,6 +1,9 @@
 class_name OnlineLobbyPanel
 extends Control
 
+## 经典主题的纸面、按钮与金边组件，独立于联机状态与房间协议。
+const ART := preload("res://scripts/ui/menu_art.gd")
+
 ## 局外样式工厂；只改变菜单表现，正式牌面与战斗界面保持独立。
 const MENU_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 
@@ -220,35 +223,36 @@ func show_error(message: String) -> void:
 func refresh_ui_style() -> void:
 	if not is_node_ready():
 		return
-	_background.color = BattleUIStyle.get_color("outer_background")
-	_surface.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel(BattleUIStyle.get_color("table_surface"), BattleUIStyle.get_color("border"), 2, 8))
-	_chat_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel(Color(BattleUIStyle.get_color("metal_panel"), 0.94), BattleUIStyle.get_color("border"), 1, 6))
-	_control_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel(Color(BattleUIStyle.get_color("metal_panel"), 0.96), BattleUIStyle.get_color("border"), 1, 6))
-	_settings_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel())
-	_settings_backdrop.color = Color(BattleUIStyle.get_color("shade"), 0.90)
-	_title_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	_address_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_muted"))
-	_room_summary_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
-	_chat_history.add_theme_color_override("default_color", BattleUIStyle.get_color("text_secondary"))
-	(%OnlineLobbyChatTitle as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	(%OnlineLobbySettingsTitle as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
+	_background.color = Color("11111644")
+	ART.framed(_surface, Color("201f22bd"))
+	_chat_panel.add_theme_stylebox_override("panel", ART.texture(ART.PAPER))
+	ART.framed(_control_panel, Color("f5efdf"), 6)
+	ART.dialog(_settings_panel, %OnlineLobbySettingsTitle)
+	_settings_backdrop.color = Color("110f0ca6")
+	_title_label.add_theme_color_override("font_color", ART.LIGHT)
+	ART.bold(_title_label)
+	_address_label.add_theme_color_override("font_color", ART.GOLD)
+	_room_summary_label.add_theme_color_override("font_color", ART.BRONZE)
+	_chat_history.add_theme_color_override("default_color", ART.INK)
+	(%OnlineLobbyChatTitle as Label).add_theme_color_override("font_color", ART.BRONZE)
+	ART.bold(%OnlineLobbyChatTitle)
 	(%OnlineLobbyGameModeLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%OnlineLobbyPlayerCountLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%OnlineLobbyPasswordLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%OnlineLobbyCustomIdentityLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_custom_identity_checkbox.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_custom_identity_checkbox.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
-	_custom_identity_checkbox.add_theme_color_override("font_pressed_color", BattleUIStyle.get_color("accent"))
+	_custom_identity_checkbox.add_theme_color_override("font_pressed_color", ART.BRONZE)
 	_custom_identity_checkbox.add_theme_color_override("font_disabled_color", BattleUIStyle.get_color("disabled_button_font"))
 	(%OnlineLobbyFixedSeatLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_fixed_seat_checkbox.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_fixed_seat_checkbox.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
-	_fixed_seat_checkbox.add_theme_color_override("font_pressed_color", BattleUIStyle.get_color("accent"))
+	_fixed_seat_checkbox.add_theme_color_override("font_pressed_color", ART.BRONZE)
 	_fixed_seat_checkbox.add_theme_color_override("font_disabled_color", BattleUIStyle.get_color("disabled_button_font"))
 	(%OnlineLobbySeatCompensationLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_seat_compensation_checkbox.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_seat_compensation_checkbox.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
-	_seat_compensation_checkbox.add_theme_color_override("font_pressed_color", BattleUIStyle.get_color("accent"))
+	_seat_compensation_checkbox.add_theme_color_override("font_pressed_color", ART.BRONZE)
 	_seat_compensation_checkbox.add_theme_color_override("font_disabled_color", BattleUIStyle.get_color("disabled_button_font"))
 	# 大厅错误标签保持危险语义色；主题切换时即使正在显示错误也不会回退默认白字。
 	(%OnlineLobbyErrorLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("danger"))
@@ -256,12 +260,11 @@ func refresh_ui_style() -> void:
 	_apply_line_edit_style(_password_input)
 	_apply_spin_box_style(_player_count_input)
 	_apply_option_button_style(_game_mode_option)
-	MENU_STYLE.apply_interaction_button(_chat_send_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
-	MENU_STYLE.apply_interaction_button(_settings_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	MENU_STYLE.apply_interaction_button(_start_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
-	MENU_STYLE.apply_interaction_button(_leave_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("danger"), false)
-	MENU_STYLE.apply_interaction_button(_settings_save_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
-	MENU_STYLE.apply_interaction_button(_settings_cancel_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
+	_game_mode_option.add_theme_icon_override("arrow", preload("res://assets/ui/menu/arrow.svg"))
+	for primary: Button in [_chat_send_button, _start_button, _settings_save_button]:
+		ART.skin(primary, ART.PRIMARY, ART.BRONZE)
+	for secondary: Button in [_settings_button, _settings_cancel_button, _leave_button]:
+		ART.skin(secondary, ART.SECONDARY, Color("9d4234") if secondary == _leave_button else ART.INK)
 	_layout_host_address_label()
 	for seat_view: OnlineLobbyAvatar in _seat_views:
 		if seat_view != null and is_instance_valid(seat_view):
@@ -310,6 +313,11 @@ func _render_seats() -> void:
 	var bottom_width: float = card_width * float(bottom_count) + horizontal_slot_gap * float(maxi(bottom_count - 1, 0))
 	# 两行整体高度；单行只使用一张组件高度，双行增加垂直间距。
 	var total_height: float = component_height if bottom_count == 0 else component_height * 2.0 + vertical_slot_gap
+	# 紧凑窗口等比缩小两排座位和间距，标准窗口保留原始尺寸与换位热区。
+	var fit := minf(1.0, minf(_seat_area.size.x / top_width, _seat_area.size.y / total_height))
+	total_height *= fit
+	top_width *= fit
+	bottom_width *= fit
 	# 整体起始纵坐标；让全部玩家位置在中央承载区严格垂直居中。
 	var start_y: float = maxf((_seat_area.size.y - total_height) * 0.5, 0.0)
 	for seat_index: int in range(slot_count):
@@ -331,7 +339,8 @@ func _render_seats() -> void:
 		var row_width: float = bottom_width if is_bottom_row else top_width
 		# 当前行起始横坐标；两行各自在完整座位区域内居中。
 		var row_start_x: float = maxf((_seat_area.size.x - row_width) * 0.5, 0.0)
-		seat_view.position = Vector2(row_start_x + float(row_index) * (card_width + horizontal_slot_gap), start_y + (component_height + vertical_slot_gap if is_bottom_row else 0.0))
+		seat_view.scale = Vector2.ONE * fit
+		seat_view.position = Vector2(row_start_x + float(row_index) * (card_width + horizontal_slot_gap) * fit, start_y + ((component_height + vertical_slot_gap) * fit if is_bottom_row else 0.0))
 		_seat_views.append(seat_view)
 	MENU_MOTION.enter(_seat_area, "modal")
 
@@ -690,17 +699,14 @@ func _resolve_game_mode_display_name(game_mode_id: String) -> String:
 
 ## 为大厅文本输入应用当前主题的常态与焦点边框。
 func _apply_line_edit_style(line_edit: LineEdit) -> void:
-	line_edit.add_theme_stylebox_override("normal", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false))
-	line_edit.add_theme_stylebox_override("focus", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true))
-	line_edit.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	line_edit.add_theme_color_override("font_placeholder_color", BattleUIStyle.get_color("text_muted"))
-	line_edit.add_theme_color_override("caret_color", BattleUIStyle.get_color("accent"))
-	line_edit.add_theme_color_override("selection_color", Color(BattleUIStyle.get_color("accent"), 0.42))
+	ART.input_field(line_edit)
 
 
 ## 为人数输入内部文本框应用同一主题样式；范围与动态最小值保持不变。
 func _apply_spin_box_style(spin_box: SpinBox) -> void:
 	_apply_line_edit_style(spin_box.get_line_edit())
+	spin_box.add_theme_color_override("up_icon_modulate", ART.BRONZE)
+	spin_box.add_theme_color_override("down_icon_modulate", ART.BRONZE)
 
 
 ## 为游戏模式下拉框与弹出列表应用当前主题配色。

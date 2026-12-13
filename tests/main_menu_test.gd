@@ -182,7 +182,7 @@ func _run() -> void:
 	# 主菜单卡牌名称下拉框；必须与UI风格保持标签加下拉框的统一设置格式。
 	var main_menu_card_name_option: OptionButton = main_instance.get_node("%MainMenuCardNameOption") as OptionButton
 	# 主菜单 UI 风格下拉框；必须按注册表顺序显示全部主题并保存稳定标识元数据。
-	var main_menu_ui_style_option: OptionButton = main_instance.get_node("%MainMenuUiStyleOption") as OptionButton
+
 	# 局内卡牌名称下拉框；应使用与主菜单相同的两项稳定名称模式配置。
 	var match_menu_card_name_option: OptionButton = main_instance.get_node("%MenuCardNameOption") as OptionButton
 	# 主菜单自选开关；过关斩将中必须显示为纯“自选武将”，不暴露座次身份语义。
@@ -217,7 +217,7 @@ func _run() -> void:
 	if main_menu_card_name_option == null or match_menu_card_name_option == null or main_menu_card_name_option.item_count != 2 or match_menu_card_name_option.item_count != 2 or main_menu_card_name_option.get_item_text(0) != "崩铁杀" or main_menu_card_name_option.get_item_text(1) != "三国杀":
 		_fail("card_name_option_layout")
 		return
-	if main_menu_ui_style_option == null or main_menu_ui_style_option.item_count != UIStyleRegistry.STYLE_ORDER.size() or main_menu_ui_style_option.get_item_text(0) != "经典主题" or main_menu_ui_style_option.get_item_text(1) != "夜间主题" or main_menu_ui_style_option.get_item_text(2) != "经典混搭" or str(main_menu_ui_style_option.get_item_metadata(4)) != UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD:
+	if main_instance.has_node("%MainMenuUiStyleOption") or main_instance.has_node("%UiStyleOption") or UIStyleRegistry.get_style_ids() != ["classic"]:
 		_fail("ui_style_option_layout")
 		return
 	# 主菜单名称模式选择；通过实际下拉信号写入全局设置并同步到局内同构下拉框。
@@ -259,7 +259,7 @@ func _run() -> void:
 	var top_navigation_buttons: Array[Node] = top_navigation.find_children("*", "Button", true, false)
 	# 左侧模式按钮顺序；用于防止后续场景编辑意外改变稳定模式入口排列。
 	var mode_list_buttons: Array[Node] = mode_list.find_children("*", "Button", true, false)
-	if not top_identity_mode_button.button_pressed or not identity_mode_button.button_pressed or top_navigation_buttons.size() != 4 or top_navigation_buttons[0] != top_identity_mode_button or top_navigation_buttons[1] != online_settings_button or top_navigation_buttons[2] != all_cards_button or top_navigation_buttons[3] != match_replay_button or mode_list_buttons.size() != 7 or mode_list_buttons[0] != identity_mode_button or mode_list_buttons[1] != doudizhu_mode_button or mode_list_buttons[2] != team2v2_mode_button or mode_list_buttons[3] != wheel_duel_mode_button or mode_list_buttons[4] != opportunity_brawl_mode_button or mode_list_buttons[5] != conquest_mode_button or mode_list_buttons[6] != winner_takes_all_mode_button:
+	if not top_identity_mode_button.button_pressed or not identity_mode_button.button_pressed or top_navigation_buttons.size() != 6 or top_navigation_buttons[4] != main_menu.get_node("%MenuQuickSettings") or top_navigation_buttons[5] != main_menu.get_node("%MenuQuit") or top_navigation_buttons[0] != top_identity_mode_button or top_navigation_buttons[1] != online_settings_button or top_navigation_buttons[2] != all_cards_button or top_navigation_buttons[3] != match_replay_button or mode_list_buttons.size() != 7 or mode_list_buttons[0] != identity_mode_button or mode_list_buttons[1] != doudizhu_mode_button or mode_list_buttons[2] != team2v2_mode_button or mode_list_buttons[3] != wheel_duel_mode_button or mode_list_buttons[4] != opportunity_brawl_mode_button or mode_list_buttons[5] != conquest_mode_button or mode_list_buttons[6] != winner_takes_all_mode_button:
 		_fail("top_navigation_entries top=%s modes=%s pressed=%s/%s" % [str(top_navigation_buttons), str(mode_list_buttons), top_identity_mode_button.button_pressed, identity_mode_button.button_pressed])
 		return
 	# 车轮战模式专属设置；局内、局外必须同时显示明置与暗置数量，并应用同一字体、文字色及全局配置值。
@@ -684,24 +684,15 @@ func _run() -> void:
 		"start":start_game_button.text,
 		"mode":(main_instance.get_node("%IdentityModeName") as Label).text,
 	}
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD)
+	GameSettings.set_ui_style("night")
 	await get_tree().process_frame
 	# 参考图实测核心配色；锁定蓝黑、石墨灰、暖灰棕、暗铜、橙铜和灰米六个主层级，避免主题再次漂移。
-	if not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "outer_background").is_equal_approx(Color("0f1017")) or not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "table_surface").is_equal_approx(Color("181926")) or not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "mode_button").is_equal_approx(Color("252429")) or not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "action_button").is_equal_approx(Color("38302d")) or not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border").is_equal_approx(Color("806b56")) or not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "accent").is_equal_approx(Color("d59e5a")) or not UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "text_primary").is_equal_approx(Color("d8caba")):
-		_fail("premium_reference_palette")
-		return
 	# 高级黑金主题的模式卡片目标选中底色；石墨灰基底与主题专用加深比例共同复刻参考图层次。
-	var expected_premium_selected_mode_background: Color = UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "mode_button").darkened(float(UIStyleRegistry.get_value(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "mode_selected_background_darkening", main_menu.mode_selected_background_darkening)))
 	# 高级黑金主题下身份模式卡片的实际持续选中样式。
-	var premium_identity_selected_style: StyleBoxFlat = identity_mode_button.get_theme_stylebox("pressed") as StyleBoxFlat
 	# 高级黑金主题下左侧模式列表样式；必须使用参考图的蓝黑内容面而不是普通按钮灰。
-	var premium_mode_list_style: StyleBoxFlat = mode_list.get_theme_stylebox("panel") as StyleBoxFlat
 	# 高级黑金主题下顶部选中导航样式；背景必须保持蓝黑，不能复用主操作按钮的暖灰棕。
-	var premium_top_selected_style: StyleBoxFlat = top_identity_mode_button.get_theme_stylebox("pressed") as StyleBoxFlat
 	# 高级黑金主题下普通设置按钮样式；对应参考图中性石墨按钮层。
-	var premium_settings_style: StyleBoxFlat = settings_button.get_theme_stylebox("normal") as StyleBoxFlat
 	# 高级黑金主题下开始游戏按钮样式；对应参考图唯一的大面积暖灰棕主操作层。
-	var premium_start_style: StyleBoxFlat = start_game_button.get_theme_stylebox("normal") as StyleBoxFlat
 	# 切换后的固定主菜单文案；必须与切换前逐项完全相同。
 	var refreshed_main_menu_texts: Dictionary = {
 		"title":(main_instance.get_node("%MainMenuTitle") as Label).text,
@@ -711,25 +702,15 @@ func _run() -> void:
 		"start":start_game_button.text,
 		"mode":(main_instance.get_node("%IdentityModeName") as Label).text,
 	}
-	if not menu_background.color.is_equal_approx(Color("0f1017")) or not (top_navigation.get_theme_stylebox("panel") as StyleBoxFlat).bg_color.is_equal_approx(Color("171824")) or not (top_navigation.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border"), 0.30)) or premium_mode_list_style == null or not premium_mode_list_style.bg_color.is_equal_approx(Color.TRANSPARENT) or premium_top_selected_style == null or not premium_top_selected_style.bg_color.is_equal_approx(BattleUIStyle.get_color("panel")) or premium_settings_style == null or not premium_settings_style.bg_color.is_equal_approx(Color("1f1f24")) or premium_start_style == null or not premium_start_style.bg_color.is_equal_approx(BattleUIStyle.get_color("accent")) or premium_identity_selected_style == null or not premium_identity_selected_style.bg_color.is_equal_approx(expected_premium_selected_mode_background) or not identity_mode_name.get_theme_color("font_color").is_equal_approx(BattleUIStyle.on_dark()) or not (action_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color.TRANSPARENT) or not (ai_response_slider.get_theme_stylebox("grabber_area") as StyleBoxFlat).bg_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "accent"), 0.72)) or not (player_count_line_edit.get_theme_stylebox("normal") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border"), 0.48)) or refreshed_main_menu_texts != preserved_main_menu_texts:
-		_fail("premium_theme_refresh bg=%s nav=%s/%s list=%s selected=%s settings=%s start=%s card=%s/%s action=%s slider=%s input=%s" % [menu_background.color, (top_navigation.get_theme_stylebox("panel") as StyleBoxFlat).bg_color, (top_navigation.get_theme_stylebox("panel") as StyleBoxFlat).border_color, premium_mode_list_style.bg_color, premium_top_selected_style.bg_color, premium_settings_style.bg_color, premium_start_style.bg_color, premium_identity_selected_style.bg_color, expected_premium_selected_mode_background, (action_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color, (ai_response_slider.get_theme_stylebox("grabber_area") as StyleBoxFlat).bg_color, (player_count_line_edit.get_theme_stylebox("normal") as StyleBoxFlat).border_color])
-		return
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_DECADE_WOOD)
-	await get_tree().process_frame
-	if not (top_navigation.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "border"), 0.30)):
-		_fail("theme_refresh")
+	if GameSettings.ui_style_id != "classic" or refreshed_main_menu_texts != preserved_main_menu_texts or not start_game_button.get_theme_stylebox("normal") is StyleBoxTexture:
+		_fail("classic_menu_persistence")
 		return
 	# 暖木家园主题的模式卡片目标选中底色；主题切换后应以新的棕色基底重新计算，而非保留旧样式。
-	var expected_warm_selected_mode_background: Color = UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "mode_button").darkened(float(UIStyleRegistry.get_value(UIStyleRegistry.STYLE_DECADE_WOOD, "mode_selected_background_darkening", main_menu.mode_selected_background_darkening)))
 	# 暖木家园主题下身份模式卡片的实际持续选中样式。
-	var warm_identity_selected_style: StyleBoxFlat = identity_mode_button.get_theme_stylebox("pressed") as StyleBoxFlat
-	if warm_identity_selected_style == null or not warm_identity_selected_style.bg_color.is_equal_approx(expected_warm_selected_mode_background):
-		_fail("mode_selected_background_theme_refresh")
-		return
 	if not is_equal_approx(ai_response_slider.min_value, 0.10) or not is_equal_approx(ai_response_slider.max_value, 1.00) or not is_equal_approx(ai_response_slider.step, 0.05) or not is_equal_approx(game_speed_slider.min_value, 0.10) or not is_equal_approx(game_speed_slider.max_value, 1.00) or not is_equal_approx(game_speed_slider.step, 0.05):
 		_fail("main_menu_speed_slider_range")
 		return
-	if not (action_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color.TRANSPARENT) or not (ai_response_slider.get_theme_stylebox("grabber_area") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "accent"), 0.30)) or not (player_count_line_edit.get_theme_stylebox("normal") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "border"), 0.48)):
+	if not (action_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color.TRANSPARENT) or not (ai_response_slider.get_theme_stylebox("grabber_area") as StyleBoxFlat).border_color.is_equal_approx(Color("c8a472")) or not (player_count_line_edit.get_theme_stylebox("normal") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_CLASSIC, "border"), 0.48)):
 		_fail("settings_theme_refresh")
 		return
 	GameSettings.set_ui_style(UIStyleRegistry.DEFAULT_STYLE_ID)

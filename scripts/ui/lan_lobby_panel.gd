@@ -1,6 +1,9 @@
 class_name LanLobbyPanel
 extends Control
 
+## 经典主题的纸面、按钮与金边组件，独立于联机状态与房间协议。
+const ART := preload("res://scripts/ui/menu_art.gd")
+
 ## 局外样式工厂；只改变菜单表现，正式牌面与战斗界面保持独立。
 const MENU_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 
@@ -183,11 +186,10 @@ func refresh_ui_style() -> void:
 	if not is_node_ready():
 		return
 	_backdrop.color = BattleUIStyle.get_color("shade")
-	_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel())
-	MENU_STYLE.apply_interaction_button(_host_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	MENU_STYLE.apply_interaction_button(_join_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
-	MENU_STYLE.apply_interaction_button(_leave_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	_title_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
+	ART.dialog(_panel, _title_label)
+	ART.skin(_host_button, ART.SECONDARY, ART.INK)
+	ART.skin(_join_button, ART.PRIMARY, ART.BRONZE)
+	ART.skin(_leave_button, preload("res://assets/ui/menu/return.svg"), ART.BRONZE)
 	_status_label.add_theme_color_override("font_color", BattleUIStyle.get_color("danger") if _status_is_error else BattleUIStyle.get_color("text_secondary"))
 	_display_name_value.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
 	# 连接表单四个行标题与自选身份标签；统一次级文字主题色，避免场景默认白字与整体风格脱节。
@@ -198,15 +200,15 @@ func refresh_ui_style() -> void:
 	(%CustomIdentityLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_custom_identity_checkbox.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_custom_identity_checkbox.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
-	_custom_identity_checkbox.add_theme_color_override("font_pressed_color", BattleUIStyle.get_color("accent"))
+	_custom_identity_checkbox.add_theme_color_override("font_pressed_color", ART.BRONZE)
 	(%FixedSeatLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_fixed_seat_checkbox.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_fixed_seat_checkbox.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
-	_fixed_seat_checkbox.add_theme_color_override("font_pressed_color", BattleUIStyle.get_color("accent"))
+	_fixed_seat_checkbox.add_theme_color_override("font_pressed_color", ART.BRONZE)
 	(%SeatCompensationLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_seat_compensation_checkbox.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_seat_compensation_checkbox.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
-	_seat_compensation_checkbox.add_theme_color_override("font_pressed_color", BattleUIStyle.get_color("accent"))
+	_seat_compensation_checkbox.add_theme_color_override("font_pressed_color", ART.BRONZE)
 	_seat_compensation_checkbox.set_pressed_no_signal(GameSettings.seat_compensation_enabled)
 	# 座次补偿只属于胜者为王；模式来自主菜单当前选择，其他模式必须隐藏该行。
 	_seat_compensation_row.visible = GameSettings.normalize_match_mode(GameSettings.next_match_mode) == GameSettings.MATCH_MODE_WINNER_TAKES_ALL
@@ -224,7 +226,7 @@ func _show_entry_state() -> void:
 	_title_label.text = "局域网联机"
 	_leave_button.text = "返回主菜单"
 	_set_connection_buttons_enabled(true)
-	show_status("创建房间，或输入房主的局域网 IPv4 地址加入。", false)
+	show_status("加入房间时请输入房主的局域网 IPv4 地址。", false)
 
 
 ## 提交创建房间请求；网络建立期间暂时禁用两个入口按钮，防止重复占用端口。
@@ -278,17 +280,14 @@ func _focus_primary_control() -> void:
 
 ## 为大厅文本输入应用当前主题的常态与焦点边框；内容与光标仍由 Godot LineEdit 管理。
 func _apply_line_edit_style(line_edit: LineEdit) -> void:
-	line_edit.add_theme_stylebox_override("normal", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false))
-	line_edit.add_theme_stylebox_override("focus", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true))
-	line_edit.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	line_edit.add_theme_color_override("font_placeholder_color", BattleUIStyle.get_color("text_muted"))
-	line_edit.add_theme_color_override("caret_color", BattleUIStyle.get_color("accent"))
-	line_edit.add_theme_color_override("selection_color", Color(BattleUIStyle.get_color("accent"), 0.42))
+	ART.input_field(line_edit)
 
 
 ## 为大厅 SpinBox 内部文本框应用当前主题；范围、步长与动态最小人数不受视觉刷新影响。
 func _apply_spin_box_style(spin_box: SpinBox) -> void:
 	_apply_line_edit_style(spin_box.get_line_edit())
+	spin_box.add_theme_color_override("up_icon_modulate", ART.BRONZE)
+	spin_box.add_theme_color_override("down_icon_modulate", ART.BRONZE)
 
 
 ## 响应全局 UI 风格切换；只重绘现有节点，不重置连接表单或成员列表。

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280" viewBox="0 0 280 280">
+<defs>
+<linearGradient id="metal" x2="0.28" y2="1">
+<stop stop-color="#fff0c0"/>
+<stop offset=".55" stop-color="#d2ae74"/>
+<stop offset="1" stop-color="#957144"/>
+</linearGradient>
+<linearGradient id="light" x2="0.6" y2="1">
+<stop stop-color="#fff4d3"/>
+<stop offset=".55" stop-color="#edcf8e"/>
+<stop offset="1" stop-color="#ae874d"/>
+</linearGradient>
+</defs>
+<g transform="translate(140 140)" fill="url(#metal)" stroke="#927046" stroke-width="2" stroke-linejoin="round">
+<g transform="rotate(0)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(45)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(90)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(135)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(180)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(225)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(270)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<g transform="rotate(315)">
+<path d="M0 -106L7 -86L0 -74L-7 -86Z"/>
+</g>
+<path d="M-53 -52H-89Q-86 4 -38 10L-44 0Q-70 -6 -76 -42H-53 M53 -52H89Q86 4 38 10L44 0Q70 -6 76 -42H53"/>
+<path d="M-58 -63H58Q55 10 11 28V53L46 65H-46L-11 53V28Q-55 10 -58 -63Z"/>
+<path transform="translate(0 -23) scale(3.5)" fill="#fff4d2" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</g>
+</svg>

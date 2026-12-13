@@ -42,6 +42,8 @@ func _run() -> void:
 	# 独立测试偏好文件；不写入玩家的正式本地配置。
 	GameSettings.set("_settings_file_path", "res://.godot/menu_presentation_test.cfg")
 	await GameDatabase.wait_until_ready()
+	GameSettings.set_ui_style(UIStyleRegistry.STYLE_CLASSIC)
+	GameSettings.set_next_match_mode(GameSettings.MATCH_MODE_IDENTITY)
 	# 正式首页实例；只在本测试进程生存。
 	var main: Control = MAIN_SCENE.instantiate() as Control
 	add_child(main)
@@ -98,6 +100,15 @@ func _run() -> void:
 	for index: int in range(nav_names.size()):
 		(menu.get_node("%" + nav_names[index]) as Button).pressed.emit()
 		await _settle()
+		if index < 2:
+			# 以首屏遮罩消失作为截图条件，避免慢速设备只截到准备提示。
+			var cover := menu.get_node(page_names[index]).get("_loading_cover") as Control
+			for frame: int in range(360):
+				if not cover.visible:
+					break
+				await get_tree().process_frame
+			if not _check(not cover.visible, "首屏加载超时 " + page_names[index]):
+				return
 		await _capture("page_%d" % index)
 		# 当前业务页面；淡入完成后必须完全可见并恢复视觉位置。
 		var page: Control = menu.get_node(page_names[index]) as Control
@@ -110,42 +121,22 @@ func _run() -> void:
 	# 底部操作区域；主题只重绘颜色，不重新安排按钮。
 	var menu_action_rect: Rect2 = (menu.get_node("%MainMenuActionPanel") as Control).get_global_rect()
 	# 从不同主题开始触发真实选择变更，避免重复选择默认项时的幂等行为跳过保存。
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_SPACE_MONO)
+	for old_id: String in ["night", "space_mono", "decade_wood", "premium_black_gold"]:
+		GameSettings.set_ui_style(old_id)
+		if not _check(GameSettings.ui_style_id == original_style and original_style == "classic", "历史主题未归一化 " + old_id):
+			return
+	if not _check(not menu.has_node("%MainMenuUiStyleOption") and not main.has_node("%UiStyleOption") and UIStyleRegistry.get_style_ids() == ["classic"], "风格入口仍存在"):
+		return
+	if not _check((menu.get_node("MainMenuFrame/MainMenuContent") as Control).get_global_rect().is_equal_approx(menu_content_rect) and (menu.get_node("%MainMenuActionPanel") as Control).get_global_rect().is_equal_approx(menu_action_rect), "旧配置改变了首页布局"):
+		return
+	if not _check(start.get_theme_stylebox("normal") is StyleBoxTexture and menu.get_node("MenuCarriage").texture != null and not menu.has_node("MenuAmbient"), "静态主菜单素材缺失"):
+		return
 	# 两处真实设置下拉；新增主题必须同时可选且保持原风格的稳定ID。
-	var style_option: OptionButton = menu.get_node("%MainMenuUiStyleOption") as OptionButton
 	# 局内菜单共用同一注册顺序；切换后选项必须同步。
-	var match_style_option: OptionButton = main.get_node("%UiStyleOption") as OptionButton
-	if not _check(style_option.item_count == 5 and match_style_option.item_count == 5, "必须保留原三种风格并新增经典与夜间主题"):
-		return
-	if not _check(str(style_option.get_item_metadata(0)) == UIStyleRegistry.STYLE_CLASSIC and str(style_option.get_item_metadata(1)) == UIStyleRegistry.STYLE_NIGHT and str(match_style_option.get_item_metadata(0)) == UIStyleRegistry.STYLE_CLASSIC and str(match_style_option.get_item_metadata(1)) == UIStyleRegistry.STYLE_NIGHT, "经典和夜间必须位于两处主题选项的前两项"):
-		return
-	for style_id: String in UIStyleRegistry.STYLE_ORDER:
 		# 真实下拉索引；通过正式信号验证选择、活动主题与稳定标识保存链路。
-		var style_index: int = UIStyleRegistry.STYLE_ORDER.find(style_id)
-		if not _check(str(style_option.get_item_metadata(style_index)) == style_id and style_option.get_item_text(style_index) == UIStyleRegistry.get_display_name(style_id), "主题选项登记错误: " + style_id):
-			return
-		style_option.item_selected.emit(style_index)
-		await _settle(0.10)
-		if not _check((menu.get_node("MainMenuFrame/MainMenuContent") as Control).get_global_rect().is_equal_approx(menu_content_rect) and (menu.get_node("%MainMenuActionPanel") as Control).get_global_rect().is_equal_approx(menu_action_rect), "主题配色改变了主菜单布局: " + style_id):
-			return
-		if not _check(GameSettings.ui_style_id == style_id and match_style_option.selected == style_index, "菜单与战斗主题选择未同步: " + style_id):
-			return
 		# 主按钮背景；三套主题必须读取当前强调语义，不能残留上一个主题颜色。
-		var start_style: StyleBoxFlat = start.get_theme_stylebox("normal") as StyleBoxFlat
-		if not _check(start_style.bg_color.is_equal_approx(BattleUIStyle.get_color("accent")), "主按钮主题未同步: " + style_id):
-			return
-		if style_id == UIStyleRegistry.STYLE_CLASSIC or style_id == UIStyleRegistry.STYLE_NIGHT:
 			# 派生主题的实际主菜单底色与正文；亮暗必须同时切换，不能只改背景。
-			var menu_surface: ColorRect = menu.get_node("%MainMenuBackgroundSurface") as ColorRect
-			if not _check(menu_surface.color.is_equal_approx(BattleUIStyle.get_color("table_surface")) and (menu.get_node("%MainMenuModeTitle") as Label).get_theme_color("font_color").is_equal_approx(BattleUIStyle.get_color("text_primary")), "派生主题菜单未刷新: " + style_id):
-				return
-			GameSettings.flush_pending_settings()
 			# 独立测试配置；验证新稳定ID可持久化，旧设置无需迁移。
-			var saved_settings: ConfigFile = ConfigFile.new()
-			if not _check(saved_settings.load(GameSettings.get_settings_file_path()) == OK and str(saved_settings.get_value(GameSettings.GAMEPLAY_SETTINGS_SECTION, "ui_style_id", "")) == style_id, "派生主题未保存: " + style_id):
-				return
-		await _capture("theme_" + style_id)
-	GameSettings.set_ui_style(original_style)
 	await _settle(0.10)
 	# 七个模式快速切换；重点检查可打断Tween不留下摘要半透明状态。
 	var mode_names: Array[String] = ["IdentityModeButton", "DouDizhuModeButton", "Team2v2ModeButton", "WheelDuelModeButton", "OpportunityBrawlModeButton", "ConquestModeButton", "WinnerTakesAllModeButton"]
@@ -164,7 +155,13 @@ func _run() -> void:
 	var summary: Control = menu.get_node("%MainMenuModeSummaryPanel") as Control
 	if not _check(GameSettings.next_match_mode == GameSettings.MATCH_MODE_WINNER_TAKES_ALL and is_equal_approx(summary.modulate.a, 1.0), "快速切模式必须保留最后一次选择"):
 		return
-	menu.call("_open_settings")
+	menu.call("_open_mode_details")
+	await _settle()
+	await _capture("02_mode_details")
+	menu.call("_close_mode_details", false)
+	await _settle()
+	menu.call("_select_identity_mode")
+	(menu.get_node("%MenuQuickSettings") as Button).pressed.emit()
 	await _settle()
 	await _capture("02_settings")
 	# 设置模态；关闭过程中再次打开应取消旧回调并恢复输入。
@@ -183,8 +180,28 @@ func _run() -> void:
 	await _settle()
 	# 图鉴与首名合法武将；不手写武将ID，数据变化不影响界面测试。
 	var gallery: AllCardsPanel = menu.get_node("AllCardsPanel") as AllCardsPanel
+	# 势力菜单从实际武将生成，筛选与搜索共享同一次布局更新。
+	var factions: OptionButton = gallery.get_node("%GalleryFaction")
+	if not _check(factions.item_count > 1, "武将势力缺失"):
+		return
+	factions.select(1)
+	factions.item_selected.emit(1)
+	await get_tree().process_frame
+	for entry: Dictionary in gallery.get("_entries"):
+		if not _check(entry["slot"].visible == (entry["definition"].get("faction") == factions.get_item_metadata(1)), "筛选结果与武将势力不一致"):
+			return
+	factions.select(0)
+	factions.item_selected.emit(0)
+	(gallery.get_node("%GalleryHelp") as Button).pressed.emit()
+	await _settle()
+	if not _check((gallery.get_node("%AllCardsInfoTitle") as Label).text == "卡牌图鉴说明", "图鉴说明未打开"):
+		return
+	await _capture("03_guide")
+	gallery.call("_close_information", false)
 	gallery.call("_open_information", "characters", str(GameDatabase.characters.keys()[0]))
 	await _settle()
+	if not _check(is_equal_approx(gallery.get_node("%AllCardsInfoTitle").get_global_rect().get_center().x, gallery.get_node("%AllCardsInfoPanel").get_global_rect().get_center().x), "关闭按钮不应使图鉴标题偏离弹窗中心"):
+		return
 	await _capture("03_card_details")
 	gallery.call("_close_information")
 	await _settle()
@@ -210,6 +227,25 @@ func _run() -> void:
 		return
 	replay.call("_close_path_modal")
 	await _settle()
+	# 内存中的十人回放摘要覆盖长名单滚动，避免向用户目录写入测试文件。
+	var roster: Array[Dictionary] = []
+	for seat in range(10):
+		roster.append({"display_name": "玩家 %02d" % (seat + 1)})
+	# 覆盖顶置项、普通项和右侧档案的实际排版。
+	var archive: Array[Dictionary] = [
+		{"file_name": "列车上的对决.lisbam_replay", "pinned": true, "file_size": 536576, "header": {
+			"match_mode": "identity", "saved_at_unix": 1767236400, "player_count": roster.size(),
+			"players": roster, "game_over": true, "duration_msec": 720000, "step_count": 256,
+			"snapshot_count": 80, "log_count": 98, "presentation_count": 78}},
+		{"file_name": "车轮战.lisbam_replay"}
+	]
+	replay._render_archive(archive)
+	(replay._list_container.get_child(0) as Button).pressed.emit()
+	await _settle()
+	if not _check(replay._detail_scroll.get_v_scroll_bar().visible and replay.get_global_rect().encloses(replay._play_button.get_global_rect()) and replay.get_global_rect().encloses(replay._delete_button.get_global_rect()), "回放长名单应独立滚动并保留完整操作行"):
+		return
+	await _capture("04_replay_detail")
+	replay.refresh_replay_list()
 	menu.call("_select_identity_mode")
 	menu.call("_open_lan_panel")
 	await _settle()
@@ -221,17 +257,19 @@ func _run() -> void:
 	if not _check(not entry.visible, "连接入口退场必须回到首页"):
 		return
 	# 本地展示快照；只含UI需要的公开字段，无真实网络会话。
-	var snapshot: Dictionary = {"role": "host", "local_peer_id": 1, "player_count": 4, "game_mode_id": "identity", "members": [{"peer_id": 1, "seat_index": 0, "display_name": "界面测试", "avatar_character_id": str(GameDatabase.characters.keys()[0]), "is_host": true}], "chat_history": []}
+	var snapshot: Dictionary = {"role": "host", "local_peer_id": 1, "member_count": 1, "player_count": 4, "game_mode_id": "identity", "members": [{"peer_id": 1, "seat_index": 0, "display_name": "界面测试", "avatar_character_id": str(GameDatabase.characters.keys()[0]), "is_host": true}], "chat_history": []}
 	# 大厅组件；变更聊天不能重建座位或丢失其交互状态。
 	var lobby: OnlineLobbyPanel = menu.get_node("OnlineLobbyPanel") as OnlineLobbyPanel
-	lobby.bind_lobby(snapshot)
+	lobby.bind_lobby(snapshot, ["127.0.0.1"], 7000)
 	menu.show_online_lobby()
 	await _settle()
+	if not _check(lobby.get_node("LobbyCarriage").texture == menu.get_node("MenuCarriage").texture and not lobby.has_node("MenuAmbient"), "大厅应复用静态车厢背景"):
+		return
 	await _capture("06_lobby")
 	# 第一张座位节点标识；快照重复绑定后应保持实例不变。
 	var seat_id: int = (lobby.get("_seat_views") as Array)[0].get_instance_id()
 	snapshot["chat_history"] = [{"display_name": "界面测试", "message": "缓存验证"}]
-	lobby.bind_lobby(snapshot)
+	lobby.bind_lobby(snapshot, ["127.0.0.1"], 7000)
 	if not _check((lobby.get("_seat_views") as Array)[0].get_instance_id() == seat_id, "聊天刷新不得重建座位"):
 		return
 	lobby.call("_open_settings")
@@ -259,5 +297,5 @@ func _run() -> void:
 	await get_tree().process_frame
 	if not _check(not is_instance_valid(main) and not ArtworkLoader.has_pending(), "卸载首页后仍有未回收的图鉴插画请求或场景节点"):
 		return
-	print("MENU_PRESENTATION_PASS: pages, modes, all themes, input geometry, modal cancellation, gallery, replay, lobby reuse, battle isolation")
+	print("MENU_PRESENTATION_PASS: pages, modes, classic theme, input geometry, modal cancellation, gallery, replay, lobby reuse, battle isolation")
 	get_tree().quit(0)

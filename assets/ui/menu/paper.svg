@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2350" height="200" viewBox="0 0 2350 200">
+<defs>
+<linearGradient id="white" x2="0.3" y2="1">
+<stop stop-color="#fcf8ed"/>
+<stop offset=".55" stop-color="#f3eee3"/>
+<stop offset="1" stop-color="#f6f1e5"/>
+</linearGradient>
+</defs>
+<path fill="url(#white)" d="M32 0H2318Q2318 30 2350 30V170Q2318 170 2318 200H32Q32 170 0 170V30Q32 30 32 0Z"/>
+<rect x="11" y="11" width="2328" height="178" fill="#f5efe3" stroke="#cbbca1" stroke-width="2"/>
+<path d="M33 11H2317q0 22 22 22V167q-22 0 -22 22H33q0 -22 -22 -22V33q22 0 22 -22Z" fill="url(#white)" stroke="#cbbca1" stroke-width="2"/>
+<g fill="none" stroke="#b79d71" stroke-width="2" opacity=".17">
+<circle cx="2208" cy="100" r="172"/>
+<circle cx="2208" cy="100" r="224" stroke-dasharray="6 5"/>
+<path d="M2100 11L2280 190M2100 190L2280 11 M2190 2 Q2195 86 2344 100 Q2195 114 2190 199"/>
+</g>
+</svg>

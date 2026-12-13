@@ -71,7 +71,7 @@ func _run() -> void:
 	get_viewport().gui_disable_input = true
 	await GameDatabase.wait_until_ready()
 	GameSettings.set_ui_style(UIStyleRegistry.STYLE_CLASSIC)
-	if not _check(BATTLE_STYLE.get_color("accent").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, "accent")) and BATTLE_STYLE.get_color("border").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, "border")) and BATTLE_STYLE.get_color("text_primary").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, "on_dark")), "战斗金色和正文未与主菜单深色表面统一"):
+	if not _check(BATTLE_STYLE.get_color("accent").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_CLASSIC, "accent")) and BATTLE_STYLE.get_color("border").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_CLASSIC, "border")) and BATTLE_STYLE.get_color("text_primary").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_CLASSIC, "on_dark")), "战斗金色和正文未与主菜单深色表面统一"):
 		return
 	for key: String in EXPECTED_COLORS:
 		if not _check(BATTLE_STYLE.get_color(key).is_equal_approx(EXPECTED_COLORS[key]), "经典战斗语义不一致: " + key):
@@ -86,10 +86,9 @@ func _run() -> void:
 	add_child(main)
 	await get_tree().create_timer(SETTLE_SECONDS).timeout
 	# 当前主题两处入口；经典与夜间顺序继续保留。
-	var style_option: OptionButton = main.get_node("%MainMenuUiStyleOption") as OptionButton
-	if not _check(str(style_option.get_item_metadata(0)) == UIStyleRegistry.STYLE_CLASSIC and str(style_option.get_item_metadata(1)) == UIStyleRegistry.STYLE_NIGHT, "主题入口顺序改变"):
+	if not _check(UIStyleRegistry.get_style_ids() == ["classic"] and not main.has_node("%MainMenuUiStyleOption") and not main.has_node("%UiStyleOption"), "局内外只允许经典主题"):
 		return
-	if not _check((main.get_node("%MainMenuBackgroundSurface") as ColorRect).color.is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, "table_surface")), "经典主菜单纸金色发生变化"):
+	if not _check((main.get_node("%MainMenuBackgroundSurface") as ColorRect).color.is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_CLASSIC, "table_surface")), "经典主菜单纸金色发生变化"):
 		return
 	main.get_node("MainMenu").hide()
 	# 公开快照与副本；确认调色不会修改牌桌数据。

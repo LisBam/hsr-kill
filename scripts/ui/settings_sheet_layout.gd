@@ -1,10 +1,20 @@
 extends Node
 
+## 对话框静态底材；只在主菜单内装配，不覆盖局内设置。
+const ART := preload("res://scripts/ui/menu_art.gd")
+## 逻辑像素边距与底图上下两条接缝对应。
+const SHEET_MARGIN := Vector4(28, 14, 23, 17)
+## 原生表单控件高度；复选框留出比文本更大的触摸区域。
+const ROW_HEIGHT := 34
+## 标题至表单、表单至底部操作的固定留白。
+const SECTION_GAP := 23
+
 ## 设置页的纯布局组件：把已有表单节点分为规则与个人偏好两栏，不复制控件、不接管任何设置信号。
 ## 两栏各自滚动，底部返回按钮固定可达；新增规则行只需登记到rule_rows，其余行自动归入偏好栏。
 
 ## 弹窗期望尺寸；默认1000×560逻辑像素，运行时按可用视口收紧，修改不影响设置值。
-@export var sheet_size: Vector2 = Vector2(1000.0, 560.0)
+## 经典底图适配尺寸为1020×574，运行时按安全边距收紧。
+@export var sheet_size: Vector2 = Vector2(1020.0, 574.0)
 ## 弹窗距视口的安全距离；默认32像素，运行时随窗口尺寸重算。
 @export_range(16.0, 64.0, 1.0) var safe_margin: float = 32.0
 ## 两栏间距；默认28像素区分规则与个人偏好，运行时无需修改。
@@ -12,7 +22,8 @@ extends Node
 ## 表单行间距；默认10像素，保证复选框和滑条有清晰的点击留白。
 @export_range(4, 20, 1) var row_gap: int = 10
 ## 表单右侧滚动条安全留白；默认20像素，覆盖12像素拖条并留出8像素间隔，运行时无需修改。
-@export_range(12, 32, 1) var scroll_clearance: int = 20
+## 经典细轨默认留白10像素，支持6至32像素，在创建两栏时读取。
+@export_range(6, 32, 1) var scroll_clearance: int = 10
 ## 规则栏目节点名；由场景唯一名称登记，不读取任何玩法状态。
 @export var rule_rows: Array[String] = ["MainMenuPlayerCountRow", "MainMenuCustomCharacterAssignmentCheckBox", "MainMenuCustomizeAiCharactersCheckBox", "MainMenuSeatCompensationCheckBox", "MainMenuMulliganLimitRow", "MainMenuAiUsesMulliganCheckBox", "MainMenuCharacterReplacementCountRow", "MainMenuCharacterCandidateCountRow", "MainMenuConquestDifficultyRow", "MainMenuConquestOpportunityChoiceRow", "WheelDuelFaceUpCandidateRow", "WheelDuelFaceDownCandidateRow"]
 ## 宿主面板；安装后绑定直接父节点，卸载组件不会更改玩家偏好。
@@ -53,7 +64,28 @@ func _ready() -> void:
 	content.move_child(close_button, content.get_child_count() - 1)
 	close_button.custom_minimum_size = Vector2(160.0, 44.0)
 	close_button.size_flags_horizontal = Control.SIZE_SHRINK_END
-	content.add_theme_constant_override("separation", 12)
+	content.add_theme_constant_override("separation", SECTION_GAP)
+	# 标题行占据黑色顶栏，不让英文参与 VBox 最小高度计算。
+	var title: Label = content.get_node("MainMenuSettingsTitle")
+	title.custom_minimum_size.y = 64
+	title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	ART.bold(title)
+	# 副题按父控件宽度居中，窗口缩小时仍与金线对齐。
+	var english := ART.caption(title, "SETTINGS", Rect2(0, 27, 0, 18), 13, ART.GOLD)
+	english.anchor_right = 1.0
+	english.offset_right = -5
+	english.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	for column: VBoxContainer in [rules, preferences]:
+		for row: Control in column.get_children():
+			if row is Label:
+				row.custom_minimum_size.y = 22
+				continue
+			if row is CheckBox:
+				row.custom_minimum_size.y = ROW_HEIGHT - 4
+			elif row is HBoxContainer:
+				row.custom_minimum_size.y = ROW_HEIGHT
+			row.draw.connect(_draw_separator.bind(row))
+			row.resized.connect(row.queue_redraw)
 	get_viewport().size_changed.connect(_resize_sheet)
 	GameSettings.ui_style_changed.connect(_on_style_changed)
 	_resize_sheet()
@@ -70,6 +102,7 @@ func _create_column(columns: HBoxContainer, caption: String) -> VBoxContainer:
 	# 栏目标题；明确区分下一局规则与即时个人偏好。
 	var heading: Label = Label.new()
 	heading.text = caption
+	ART.bold(heading)
 	heading.add_theme_font_size_override("font_size", 22)
 	column.add_child(heading)
 	_headings.append(heading)
@@ -115,5 +148,56 @@ func _on_style_changed(_style_id: String) -> void:
 
 ## 栏目标题采用深金文字语义；不把用于按钮填充的浅金色直接用作纸面小字。
 func _refresh_style() -> void:
+	# 独立背景的内容边距须与两列等宽分配同时生效。
+	var sheet := ART.texture(preload("res://assets/ui/menu/sheet.svg"))
+	sheet.content_margin_left = SHEET_MARGIN.x
+	sheet.content_margin_right = SHEET_MARGIN.z
+	sheet.content_margin_top = SHEET_MARGIN.y
+	sheet.content_margin_bottom = SHEET_MARGIN.w
+	_panel.add_theme_stylebox_override("panel", sheet)
+	_panel.get_node("SettingsVBox/MainMenuSettingsTitle").add_theme_color_override("font_color", Color("f1d69c"))
+	ART.skin(_panel.get_node("SettingsVBox/MainMenuSettingsCloseButton"), preload("res://assets/ui/menu/return.svg"), Color("61411e"))
 	for heading: Label in _headings:
-		heading.add_theme_color_override("font_color", BattleUIStyle.get_color("text_guide"))
+		heading.add_theme_color_override("font_color", Color("805f37"))
+	for label: Label in _panel.get_node("SettingsVBox/SettingsColumns").find_children("*", "Label", true, false):
+		if label not in _headings and not str(label.name).begins_with("WheelDuel"):
+			label.add_theme_color_override("font_color", ART.INK)
+	for check: CheckBox in _panel.find_children("*", "CheckBox", true, false):
+		ART.tint(check, ART.INK)
+		ART.paper_check(check)
+		check.add_theme_color_override("font_pressed_color", Color("75532d"))
+	for option: OptionButton in _panel.find_children("*", "OptionButton", true, false):
+		ART.tint(option, ART.INK)
+		option.add_theme_icon_override("arrow", preload("res://assets/ui/menu/arrow.svg"))
+		for state: String in ART.STATES:
+			# 装饰线位于控件内沿，预留文字和下拉箭头的安全距离。
+			var field := ART.flat(Color("ffefd1") if state == "hover" else Color("fcf8ef"), Color("bc9e72"), 6)
+			field.content_margin_left = 12
+			field.content_margin_right = 9
+			option.add_theme_stylebox_override(state, field)
+	for spin: SpinBox in _panel.find_children("*", "SpinBox", true, false):
+		spin.add_theme_color_override("up_icon_modulate", Color("997847"))
+		spin.add_theme_color_override("down_icon_modulate", Color("997847"))
+	for slider: HSlider in _panel.find_children("*", "HSlider", true, false):
+		slider.add_theme_icon_override("grabber", preload("res://assets/ui/menu/thumb.svg"))
+		slider.add_theme_icon_override("grabber_highlight", preload("res://assets/ui/menu/thumb.svg"))
+		slider.add_theme_stylebox_override("slider", _track(Color("ded6c6")))
+		slider.add_theme_stylebox_override("grabber_area", _track(Color("c8a472")))
+	for scroll: ScrollContainer in _panel.find_children("*", "ScrollContainer", true, false):
+		ART.scrollbar(scroll.get_v_scroll_bar(), true)
+
+
+## 为滑条的前景和轨道统一高度，保持原有取值与步进。
+func _track(color: Color) -> StyleBoxFlat:
+	# 三像素上下内距共同决定轨道的厚度。
+	var box := ART.flat(color, color, 3)
+	box.content_margin_top = 3
+	box.content_margin_bottom = 3
+	return box
+
+
+## 分隔线附着于原生行，模式专属设置隐藏时不占位。
+func _draw_separator(row: Control) -> void:
+	# 位于两行间隙中央，随可见行自动重排。
+	var y := row.size.y + row_gap * 0.5
+	row.draw_line(Vector2(0, y), Vector2(row.size.x, y), Color("d8d0c1"), 1.0)

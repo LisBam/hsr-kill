@@ -42,9 +42,14 @@ func _run() -> void:
 	await _capture("online_ready")
 	# 形象滚动区；真实改变滚动偏移，验证新范围唤醒与已完成范围停止处理。
 	var avatar_scroll: ScrollContainer = online.get_node("%OnlineAvatarScroll") as ScrollContainer
+	if not _check_edge(online, true):
+		return
 	avatar_scroll.scroll_vertical = int(avatar_scroll.get_v_scroll_bar().max_value)
 	if not await _wait_for_idle(online):
 		return
+	if not _check_edge(online, false):
+		return
+	await _capture("online_end")
 	avatar_scroll.scroll_vertical = 0
 	if not await _wait_for_idle(online):
 		return
@@ -72,6 +77,8 @@ func _run() -> void:
 		return
 	if not _check(not (gallery.get("_loading_cover") as Control).visible and not (online.get("_view_loader") as Node).is_processing(), "空结果或隐藏页面仍在等待加载"):
 		return
+	if not _check_edge(gallery, false):
+		return
 	search.text = ""
 	search.text_changed.emit("")
 	if not await _wait_for_idle(gallery):
@@ -83,6 +90,16 @@ func _run() -> void:
 		gallery.call("_select_category", category)
 		if not await _wait_for_idle(gallery):
 			return
+		# 三种卡牌共用一个裁切窗口，切换分类和滚到底部后必须重新判断渐隐。
+		var grid: ScrollContainer = gallery.get_node("%AllCardsGridScroll")
+		if not _check_edge(gallery, true):
+			return
+		await _capture(category + "_fade")
+		grid.scroll_vertical = int(grid.get_v_scroll_bar().max_value)
+		if not await _wait_for_idle(gallery) or not _check_edge(gallery, false):
+			return
+		await _capture(category + "_end")
+		grid.scroll_vertical = 0
 	if not _check((gallery.get("_entries") as Array)[0]["view"] == character_view, "切换分类丢弃了缓存牌面"):
 		return
 	GameDatabase.reload_all()
@@ -116,6 +133,15 @@ func _check(condition: bool, message: String) -> bool:
 		printerr("GALLERY_LOADING_FAIL: ", message)
 		get_tree().quit(1)
 	return condition
+
+
+## 校验层级、输入穿透和实际显隐，避免空列表或末行仍被渐隐覆盖。
+func _check_edge(page: Control, expected: bool) -> bool:
+	# 前景线框必须在装饰与悬停卡牌之上，并且不阻挡滚动与点选。
+	var outline := page.find_child("GoldOutline", true, false) as Control
+	# 渐隐仅在滚动区仍有未展示内容时启用。
+	var edge := page.find_child("GridBottomFade", true, false) as Control
+	return _check(edge != null and outline != null and edge.is_visible_in_tree() == expected and outline.z_index > edge.z_index and edge.z_index > CardView.HOVER_Z_INDEX and outline.mouse_filter == Control.MOUSE_FILTER_IGNORE and edge.mouse_filter == Control.MOUSE_FILTER_IGNORE, "列表渐隐、描边或输入层错误 " + page.name)
 
 
 ## 显式传入--capture-gallery时保存实际渲染结果；无头回归不请求GPU读回。

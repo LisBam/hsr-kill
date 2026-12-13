@@ -11,6 +11,8 @@ const BUTTON_MOTION_SCRIPT: Script = preload("res://scripts/ui/menu_button_motio
 const MODE_CARD_SCRIPT: Script = preload("res://scripts/ui/mode_card_presentation.gd")
 ## 设置表单布局组件；保持原控件实例和信号，将长列表拆成两组可滚动栏目。
 const SETTINGS_SHEET_SCRIPT: Script = preload("res://scripts/ui/settings_sheet_layout.gd")
+## 两个资料页共用底部渐隐，按滚动范围显隐，无逐帧脚本。
+const GRID_EDGE := preload("res://scripts/ui/menu_grid_fade.gd")
 ## 模式卡参考高度；逻辑画布720像素高时使用350像素，较矮嵌入窗口逐像素收紧。
 const MODE_CARD_HEIGHT: float = 350.0
 ## 模式卡紧凑高度下限；276像素仍容纳标题页脚和徽记，低于标准画布时保证导航不被顶起。
@@ -22,9 +24,9 @@ const AMBIENT_SCRIPT: Script = preload("res://scripts/ui/menu_ambient.gd")
 ## 品牌罗盘矢量；用主题强调色调制，48像素资源可按视口无损缩放。
 const BRAND_EMBLEM: Texture2D = preload("res://assets/ui/menu_emblem.svg")
 ## 导航光标内缩；默认18逻辑像素，避免强调线贴住相邻标签。
-const CURSOR_INSET: float = 18.0
+const CURSOR_INSET: float = 5.0
 ## 导航光标高度；默认3逻辑像素，保持清晰而不制造第二条厚边。
-const CURSOR_HEIGHT: float = 3.0
+const CURSOR_HEIGHT: float = 20.0
 ## 四个对等客户区；路径相对MainMenu，按导航顺序定义，运行前可在检查器扩展。
 @export var page_paths: Array[NodePath] = [^"MainMenuFrame", ^"OnlineSettingsPanel", ^"AllCardsPanel", ^"MatchReplayPanel"]
 ## 顶部导航按钮的唯一名；顺序与page_paths一致，供滑动光标定位。
@@ -78,7 +80,10 @@ func _install() -> void:
 	# 设置面板已完成原有数据绑定后装配布局组件，避免重复建立玩家偏好连接。
 	var settings: Control = _scope.get_node_or_null("MainMenuSettingsPanel") as Control
 	if settings != null:
-		settings.add_child(SETTINGS_SHEET_SCRIPT.new())
+		# 命名布局组件供主菜单全量重绘后重新应用固定纸面。
+		var sheet: Node = SETTINGS_SHEET_SCRIPT.new()
+		sheet.name = "SettingsSheetLayout"
+		settings.add_child(sheet)
 	for path: NodePath in page_paths:
 		# 当前页；旧场景缺少回放时可安全跳过。
 		var page: Control = _scope.get_node_or_null(path) as Control
@@ -95,11 +100,16 @@ func _install() -> void:
 	_install_navigation()
 	_install_brand_emblem()
 	# 首页以模式卡陈列内容；原画节点隐藏，不再安装覆盖整页的暗角。
-	_install_background(_scope, 2)
+	_scope.get_node("MenuCarriage").show()
+	for scroll_name: String in ["OnlineAvatarScroll", "AllCardsGridScroll"]:
+		# 独立面板的唯一名称只在自身场景内有效，装配时从菜单查找一次。
+		var scroll := _scope.find_child(scroll_name, true, false) as ScrollContainer
+		if scroll != null:
+			# 与滚动区共用页面变换，不加入列表内容或改变滚动范围。
+			var edge := GRID_EDGE.new()
+			scroll.find_parent("*DetailContent").add_child(edge)
+			edge.bind(scroll, _scope.get_node("MenuCarriage"))
 	# 大厅单独全屏背景；其自身的背景会遮住主菜单氛围层，因此需要局部副本。
-	var lobby: Control = _scope.find_child("OnlineLobbyPanel", true, false) as Control
-	if lobby != null:
-		_install_background(lobby, 1)
 	_bind_existing(_scope)
 	get_tree().node_added.connect(_on_node_added)
 	_scope.visibility_changed.connect(_on_scope_visibility)
@@ -189,7 +199,7 @@ func _move_navigation(immediate: bool) -> void:
 	# 光标所在顶部容器；只参与视觉坐标换算。
 	var navigation: Control = _navigation_cursor.get_parent() as Control
 	# 目标光标矩形；左右内缩18像素，避免连成厚重的整圈金框。
-	var target_position: Vector2 = button.global_position - navigation.global_position + Vector2(CURSOR_INSET, button.size.y - CURSOR_HEIGHT)
+	var target_position: Vector2 = button.global_position - navigation.global_position + Vector2(CURSOR_INSET, button.size.y - 1.0)
 	# 目标线长；宽度变化与位移使用同一个轨道。
 	var target_size: Vector2 = Vector2(maxf(1.0, button.size.x - CURSOR_INSET * 2.0), CURSOR_HEIGHT)
 	if immediate or not animations_enabled:
@@ -360,6 +370,8 @@ func _refresh_decoration() -> void:
 		# 既有滑条宽度优先，保留模式列表与图鉴在检查器中指定的尺寸。
 		var scroll_bar: VScrollBar = scroll.get_v_scroll_bar()
 		BattleUIStyle.apply_main_menu_scroll_bar_style(scroll_bar, scroll_bar.custom_minimum_size.x if scroll_bar.custom_minimum_size.x > 0.0 else BattleUIStyle.MAIN_MENU_SCROLL_BAR_WIDTH)
+		if scroll.name in [&"AllCardsGridScroll", &"OnlineAvatarScroll"] or _scope.get_node("MainMenuSettingsPanel").is_ancestor_of(scroll):
+			preload("res://scripts/ui/menu_art.gd").scrollbar(scroll_bar, _scope.get_node("MainMenuSettingsPanel").is_ancestor_of(scroll))
 	if _brand_emblem != null:
 		_brand_emblem.modulate = BattleUIStyle.get_color("accent")
 	if _hero_vignette != null:
@@ -377,16 +389,14 @@ func _refresh_decoration() -> void:
 		_hero_vignette.texture = texture
 	if _navigation_cursor != null:
 		# 导航强调线样式；无阴影，不影响容器最小尺寸。
-		var style: StyleBoxFlat = StyleBoxFlat.new()
-		style.bg_color = BattleUIStyle.get_color("accent")
-		style.set_corner_radius_all(2)
+		var style := preload("res://scripts/ui/menu_art.gd").texture(preload("res://assets/ui/menu/cursor.svg"))
 		_navigation_cursor.add_theme_stylebox_override("panel", style)
 	# 既有下划线继续表达选中状态，但淡化后由滑动光标承担主要强调。
 	for indicator_name: String in ["TopIdentityModeIndicator", "TopOnlineSettingsIndicator", "TopAllCardsIndicator", "TopMatchReplayIndicator"]:
 		# 原生指示线；不改变visible契约，避免影响导航判断。
 		var indicator: CanvasItem = _scope.find_child(indicator_name, true, false) as CanvasItem
 		if indicator != null:
-			indicator.self_modulate.a = 0.16
+			indicator.self_modulate.a = 0.0
 	_snap_navigation()
 
 

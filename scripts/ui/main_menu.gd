@@ -1,6 +1,11 @@
 class_name MainMenu
 extends Control
 
+## 风格选择相关注释保留作历史接口说明。经典主题固定生效，场景不再创建风格选择器。
+
+## 静态菜单装饰独立于流程控制，换肤时同步刷新。
+const HOME_ART := preload("res://scripts/ui/menu_home_art.gd")
+
 ## 内容数据库未准备好时的统一提示；默认使用简短单行文案，加载完成后仅清除该提示。
 const DATABASE_LOADING_STATUS_TEXT: String = "正在加载中..."
 
@@ -35,7 +40,7 @@ signal replay_playback_requested(replay_file_name: String)
 @export_range(0.0, 1.0, 0.01) var preview_action_opacity: float = 0.88
 
 ## 设置模态遮罩的不透明度；默认0.86确保设置面板成为唯一视觉焦点，运行时仅阻断主菜单底层输入。
-@export_range(0.0, 1.0, 0.01) var settings_backdrop_opacity: float = 0.86
+@export_range(0.0, 1.0, 0.01) var settings_backdrop_opacity: float = 0.62
 
 ## 左侧模式卡片选中态相对主题操作色的加深比例；默认0.28让身份模式、斗地主与2v2的内部棕色形成清晰选中层级，运行时仅影响视觉表现，可在检查器中按主题对比度调整。
 @export_range(0.0, 0.6, 0.01) var mode_selected_background_darkening: float = 0.28
@@ -70,6 +75,8 @@ const STARTING_STATUS_TEXT_CONQUEST: String = "正在创建过关斩将对局…
 
 ## 模式详情入口的主菜单内容层级；默认1使按钮高于预览原画但低于设置遮罩的第2层，设置打开后不会遮挡任何设置控件或截获输入。
 const MODE_DETAILS_BUTTON_Z_INDEX: int = 1
+## 详情入口占用标题右侧的空白，避开下方单行简介及右侧操作按钮。
+const MODE_DETAILS_RECT := Rect2(220, 17, 96, 36)
 
 ## 模式详情全屏遮罩层级；默认8高于主菜单设置面板，保证详情作为当前最高优先级模态窗口。
 const MODE_DETAILS_BACKDROP_Z_INDEX: int = 8
@@ -258,7 +265,6 @@ var _selected_match_mode: String = GameSettings.MATCH_MODE_IDENTITY if GameSetti
 @onready var _card_name_option: OptionButton = %MainMenuCardNameOption
 
 ## UI 风格下拉框；选项元数据保存稳定风格标识，界面只显示注册表提供的名称。
-@onready var _ui_style_option: OptionButton = %MainMenuUiStyleOption
 
 ## 自动身份标记复选框；开关仅影响本地显示推测，不写入对局规则状态。
 @onready var _auto_identity_marking_checkbox: CheckBox = %MainMenuAutoIdentityMarkingCheckBox
@@ -405,6 +411,9 @@ func _ready() -> void:
 	# 当前菜单绘制与输入层；提升到同级节点最前方，确保选将遮罩和局内菜单不会遮挡启动入口。
 	call_deferred("_move_to_input_front")
 	_build_mode_details_interface()
+	HOME_ART.install(self)
+	%MenuQuickSettings.pressed.connect(_open_settings)
+	%MenuQuit.pressed.connect(_quit_from_home)
 	visibility_changed.connect(_on_visibility_changed)
 	GameDatabase.database_ready.connect(_on_database_ready)
 	_top_identity_mode_button.pressed.connect(_select_identity_mode)
@@ -469,8 +478,6 @@ func _ready() -> void:
 	_refresh_audio_volume_labels()
 	_populate_card_name_options()
 	_card_name_option.item_selected.connect(_on_card_name_selected)
-	_populate_ui_style_options()
-	_ui_style_option.item_selected.connect(_on_ui_style_selected)
 	_populate_conquest_difficulty_options()
 	_conquest_difficulty_option.item_selected.connect(_on_conquest_difficulty_selected)
 	_populate_conquest_opportunity_choice_options()
@@ -494,7 +501,6 @@ func _ready() -> void:
 	_populate_character_candidate_count_options()
 	_character_candidate_count_option.item_selected.connect(_on_character_candidate_count_selected)
 	GameSettings.card_name_mode_changed.connect(_refresh_card_name_text)
-	GameSettings.ui_style_changed.connect(_refresh_ui_style_selection)
 	GameSettings.ai_response_delay_changed.connect(_refresh_ai_response_delay_text)
 	GameSettings.game_speed_changed.connect(_refresh_game_speed_text)
 	GameSettings.auto_identity_marking_changed.connect(_refresh_auto_identity_marking_state)
@@ -515,7 +521,6 @@ func _ready() -> void:
 	_set_settings_visible(false)
 	_restore_selected_match_mode()
 	_refresh_card_name_text()
-	_refresh_ui_style_selection(GameSettings.ui_style_id)
 	_refresh_ai_response_delay_text(GameSettings.ai_response_delay_seconds)
 	_refresh_game_speed_text(GameSettings.game_speed_interval_seconds)
 	_refresh_mulligan_limit_selection(GameSettings.mulligan_limit)
@@ -651,7 +656,7 @@ func refresh_ui_style() -> void:
 	_action_panel.add_theme_stylebox_override("panel", _make_flat_inner_panel(Color.TRANSPARENT, Color.TRANSPARENT, 0, 0))
 	_settings_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel())
 	if _mode_details_panel != null:
-		_mode_details_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel())
+		HOME_ART.ART.dialog(_mode_details_panel, _mode_details_title_label, 28)
 	_preview_shade.color = Color(BattleUIStyle.get_color("panel"), preview_shade_opacity)
 	_settings_backdrop.color = Color(BattleUIStyle.get_color("shade"), settings_backdrop_opacity)
 	if _mode_details_backdrop != null:
@@ -681,11 +686,10 @@ func refresh_ui_style() -> void:
 	MENU_STYLE.apply_interaction_button(_start_game_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
 	MENU_STYLE.apply_interaction_button(_settings_close_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
 	if _mode_details_button != null:
-		MENU_STYLE.apply_interaction_button(_mode_details_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("accent"), false)
+		HOME_ART.ART.skin(_mode_details_button, HOME_ART.ART.SECONDARY, HOME_ART.ART.BRONZE)
 	if _mode_details_close_button != null:
-		MENU_STYLE.apply_interaction_button(_mode_details_close_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
+		HOME_ART.ART.skin(_mode_details_close_button, HOME_ART.ART.PRIMARY, HOME_ART.ART.BRONZE)
 	MENU_STYLE.apply_interaction_button(_card_name_option, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	MENU_STYLE.apply_interaction_button(_ui_style_option, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
 	MENU_STYLE.apply_interaction_button(_mulligan_limit_option, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
 	MENU_STYLE.apply_interaction_button(_character_replacement_count_option, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
 	MENU_STYLE.apply_interaction_button(_character_candidate_count_option, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
@@ -725,14 +729,13 @@ func refresh_ui_style() -> void:
 	(%MainMenuSettingsTitle as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
 	_settings_hint_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_muted"))
 	(%MainMenuCardNameLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
-	(%MainMenuUiStyleLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%MainMenuMulliganLimitLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%MainMenuCharacterReplacementCountLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%MainMenuCharacterCandidateCountLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%MainMenuConquestDifficultyLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	(%MainMenuConquestOpportunityChoiceLabel as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	if _mode_details_title_label != null:
-		_mode_details_title_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
+		_mode_details_title_label.add_theme_color_override("font_color", HOME_ART.ART.GOLD)
 	if _mode_details_description_label != null:
 		_mode_details_description_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	# 车轮战两项候选设置与其他开局规则共享主题字体色；避免模式切换后回退到场景默认白字。
@@ -781,7 +784,6 @@ func refresh_ui_style() -> void:
 	_apply_spin_box_style(_player_count_input)
 	_apply_spin_box_style(_wheel_duel_face_up_candidate_input)
 	_apply_spin_box_style(_wheel_duel_face_down_candidate_input)
-	_apply_option_popup_style(_ui_style_option)
 	_apply_option_popup_style(_card_name_option)
 	_apply_option_popup_style(_mulligan_limit_option)
 	_apply_option_popup_style(_character_replacement_count_option)
@@ -794,6 +796,9 @@ func refresh_ui_style() -> void:
 	if _match_replay_panel != null:
 		_match_replay_panel.refresh_ui_style()
 	_online_lobby_panel.refresh_ui_style()
+	HOME_ART.refresh(self)
+	if _settings_panel.has_node("SettingsSheetLayout"):
+		_settings_panel.get_node("SettingsSheetLayout").call("_refresh_style")
 
 
 ## 切换到模式选择内容页；顶部“模式选择”与“联机设置”对等互斥，仅替换客户区，不创建弹层。
@@ -844,7 +849,7 @@ func _select_identity_mode() -> void:
 	var identity_count: int = GameSettings.get_stored_player_count_for_mode(GameSettings.MATCH_MODE_IDENTITY) if GameSettings != null else int(_player_count_input.value)
 	set_next_player_count(identity_count)
 	_mode_title.text = "身份模式"
-	_mode_description.text = "%d—%d人 · 随机身份，阵营对抗" % [minimum_player_count, maximum_player_count]
+	_mode_description.text = "%d—%d人 · 随机身份，阵营对抗 · 抽取主公、忠臣、反贼、内奸身份" % [minimum_player_count, maximum_player_count]
 	# 预览左上角“标准身份局”徽章已按需求隐藏；身份与斗地主均不展示该 UI。
 	if _preview_mode_badge != null:
 		_preview_mode_badge.visible = false
@@ -1180,9 +1185,9 @@ func _build_mode_details_interface() -> void:
 	_mode_details_button.text = "详情"
 	_mode_details_button.visible = false
 	_mode_details_button.z_index = MODE_DETAILS_BUTTON_Z_INDEX
-	_mode_details_button.custom_minimum_size = Vector2(104.0, 44.0)
-	_mode_details_button.position = Vector2(294.0, 24.0)
-	_mode_details_button.size = Vector2(104.0, 44.0)
+	_mode_details_button.custom_minimum_size = MODE_DETAILS_RECT.size
+	_mode_details_button.position = MODE_DETAILS_RECT.position
+	_mode_details_button.size = MODE_DETAILS_RECT.size
 	_mode_details_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_mode_details_button.pressed.connect(_open_mode_details)
 	preview_content.add_child(_mode_details_button)
@@ -1224,7 +1229,10 @@ func _build_mode_details_interface() -> void:
 	details_content.add_child(description_scroll)
 	_mode_details_description_label = Label.new()
 	_mode_details_description_label.name = "Description"
-	_mode_details_description_label.custom_minimum_size.x = 620.0
+	# 正文跟随滚动视口实际宽度换行，给拖条预留一段阅读间距。
+	var text_padding := StyleBoxEmpty.new()
+	text_padding.content_margin_right = 12
+	_mode_details_description_label.add_theme_stylebox_override("normal", text_padding)
 	_mode_details_description_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mode_details_description_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_mode_details_description_label.add_theme_font_size_override("font_size", 18)
@@ -1611,6 +1619,8 @@ func refresh_start_button_text() -> void:
 	# 是否显示继续入口；只有选中过关斩将且本地存在可解析存档时才切换文字。
 	var shows_continue_entry: bool = _selected_match_mode == GameSettings.MATCH_MODE_CONQUEST and ConquestSaveStore.has_save()
 	_start_game_button.text = "继续上次游戏" if shows_continue_entry else "开始游戏"
+	if _start_game_button.has_node("ActionSubtitle"):
+		_start_game_button.get_node("ActionSubtitle").text = "CONTINUE" if shows_continue_entry else "START GAME"
 
 
 ## 让设置面板与全屏遮罩保持同一可见状态；该入口避免出现只有面板或只有遮罩残留的输入异常。
@@ -1848,6 +1858,7 @@ func _apply_top_navigation_button_style(button: Button, is_selected: bool) -> vo
 		var navigation_style: StyleBoxFlat = button.get_theme_stylebox(state_name) as StyleBoxFlat
 		if navigation_style != null:
 			navigation_style.set_border_width_all(0)
+	HOME_ART.ART.skin(button, preload("res://assets/ui/menu/tab_on.svg") if is_selected else preload("res://assets/ui/menu/tab.svg"), HOME_ART.ART.LIGHT if is_selected else Color("e8d9ba"))
 
 
 ## 创建没有重复阴影的内层面板；主框保留唯一强阴影，内部只用细边区分内容层级。
@@ -1875,6 +1886,12 @@ func _apply_mode_button_style(button: Button) -> void:
 	button.add_theme_stylebox_override("pressed", MENU_STYLE.make_decade_button(selected_background_color, border_color, true))
 	# 未选中的模式卡减少描边亮度，使左侧强调条和选中底色成为持续状态主线索。
 	(button.get_theme_stylebox("normal") as StyleBoxFlat).border_color.a = MENU_STYLE.BUTTON_BORDER_OPACITY
+	for state: String in ["normal", "hover", "pressed", "hover_pressed"]:
+		# 高光只跟随当前选择，边缘阴影复用按钮本身的静态样式。
+		var rim := button.get_theme_stylebox(state) as StyleBoxFlat
+		rim.set_corner_radius_all(12)
+		rim.shadow_size = 13
+		rim.shadow_color = Color("efb75f99") if state.ends_with("pressed") else Color("00000088")
 
 
 ## 为左侧模式列表滚动条应用当前主题；滚动轨道与拖块只负责浏览，不改变模式选择状态。
@@ -1899,8 +1916,11 @@ func _make_mode_scroll_bar_style(background_color: Color, border_color: Color) -
 func _ensure_mode_button_visible(button: Control) -> void:
 	if _mode_scroll == null or button == null or not is_instance_valid(button):
 		return
-	_mode_scroll.ensure_control_visible(button)
-	_sync_mode_scroll_bar_value()
+	# 卡片在横排容器中的起点，保留左侧选中框的安全边距。
+	var left: float = button.position.x
+	# 右端渐隐只覆盖下一张卡的预览。滚到末端时滑条上限会自动收紧留白。
+	var right: float = left + button.size.x + HOME_ART.FADE_WIDTH + HOME_ART.CARD_PADDING * 2
+	_set_mode_scroll_vertical(clampf(_mode_scroll.scroll_horizontal, minf(left, right - _mode_scroll.size.x), left))
 
 
 ## 横向模式陈列沿用旧入口名以兼容调用；滚轮、拖动与键盘焦点统一写入scroll_horizontal。
@@ -1981,14 +2001,8 @@ func _apply_option_popup_style(option_button: OptionButton) -> void:
 
 
 ## 从注册表构建 UI 风格选项；稳定标识写入元数据，显示名称调整不会影响保存的设置值。
-func _populate_ui_style_options() -> void:
-	_ui_style_option.clear()
-	# 注册表风格标识；按注册顺序生成显示选项，稳定 ID 只写入元数据而不暴露为按钮文字。
-	for style_id: String in UIStyleRegistry.get_style_ids():
-		# 当前选项索引；元数据保存稳定标识，后续无需通过中文名称反向匹配主题。
-		var option_index: int = _ui_style_option.item_count
-		_ui_style_option.add_item(UIStyleRegistry.get_display_name(style_id))
-		_ui_style_option.set_item_metadata(option_index, style_id)
+# 注册表风格标识；按注册顺序生成显示选项，稳定 ID 只写入元数据而不暴露为按钮文字。
+# 当前选项索引；元数据保存稳定标识，后续无需通过中文名称反向匹配主题。
 
 
 ## 从固定名称模式配置构建下拉选项；枚举元数据让显示文字变更不会影响保存的设置值。
@@ -2042,24 +2056,11 @@ func _populate_conquest_difficulty_options() -> void:
 
 
 ## 按全局风格同步下拉框与主菜单颜色；无信号选择避免界面刷新产生重复设置回调。
-func _refresh_ui_style_selection(style_id: String) -> void:
-	if not is_node_ready():
-		return
-	# 已规范化的风格标识；配置缺失时稳定回退默认主题，保证下拉框存在有效选择。
-	var normalized_style_id: String = UIStyleRegistry.normalize_style_id(style_id)
-	# 下拉选项索引；只用于比较元数据和同步选中项，不作为主题的持久标识。
-	for option_index: int in range(_ui_style_option.item_count):
-		if str(_ui_style_option.get_item_metadata(option_index)) == normalized_style_id:
-			_ui_style_option.select(option_index)
-			break
-	refresh_ui_style()
+# 已规范化的风格标识；配置缺失时稳定回退默认主题，保证下拉框存在有效选择。
+# 下拉选项索引；只用于比较元数据和同步选中项，不作为主题的持久标识。
 
 
 ## 将玩家选中的主题稳定标识写入全局设置；所有已订阅的界面会即时重绘。
-func _on_ui_style_selected(option_index: int) -> void:
-	if option_index < 0 or option_index >= _ui_style_option.item_count:
-		return
-	GameSettings.set_ui_style(str(_ui_style_option.get_item_metadata(option_index)))
 
 
 ## 根据全局名称模式刷新下拉选择；名称模式只改变前端显示，不影响任何卡牌 ID 或规则。
@@ -2284,3 +2285,8 @@ func _refresh_auto_identity_marking_state(enabled: bool) -> void:
 	if not is_node_ready():
 		return
 	_auto_identity_marking_checkbox.set_pressed_no_signal(enabled)
+
+## 顶栏退出前写回尚未落盘的本地偏好。
+func _quit_from_home() -> void:
+	GameSettings.flush_pending_settings()
+	get_tree().quit()

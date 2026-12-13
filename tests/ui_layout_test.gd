@@ -50,7 +50,7 @@ func _ready() -> void:
 func _run() -> void:
 	_begin_settings_isolation()
 	# 既有纸金配色布局断言使用稳定主题ID，不依赖可变的默认选项。
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_SPACE_MONO)
+	GameSettings.set_ui_style(UIStyleRegistry.STYLE_CLASSIC)
 	# 布局回归覆盖身份局十人桌与六人重开；强制身份模式，避免持久化 2v2 将人数钳为 4。
 	_original_next_match_mode = str(GameSettings.next_match_mode)
 	GameSettings.set_next_match_mode(GameSettings.MATCH_MODE_IDENTITY)
@@ -168,7 +168,7 @@ func _run() -> void:
 	# UI 风格选项；默认必须选中黑白太空，同时保留暖木十周年作为可切换项。
 	# 当前默认显示名为“崩铁风格”，稳定 ID 仍为 `space_mono`，旧设置应直接映射到新版主题。
 	# 暖木风格的设置显示名现为“暖木家园”，稳定 ID 继续沿用原值以兼容已有设置。
-	var ui_style_option: OptionButton = main_instance.get_node("%UiStyleOption") as OptionButton
+
 	# 卡牌名称选项；与UI风格下拉框共用完整悬停和弹出列表主题。
 	var card_name_option: OptionButton = main_instance.get_node("%MenuCardNameOption") as OptionButton
 	# 左上信息面板；切换风格后边框颜色必须立即跟随注册表更新，不需要重新开局。
@@ -179,8 +179,8 @@ func _run() -> void:
 	# 程序化背景组件；黑白太空风格不再绘制导航网格，只保留星点、轨道和远景剪影。
 	# 崩铁风格关闭旧星点、山脊和建筑剪影，仅保留暖白桌面上的低透明度金色轨道纹样。
 	var reference_backdrop: ReferenceBackdrop = main_instance.get_node("ReferenceBackdrop") as ReferenceBackdrop
-	if GameSettings.ui_style_id != UIStyleRegistry.STYLE_SPACE_MONO or ui_style_option.item_count != UIStyleRegistry.STYLE_ORDER.size() or ui_style_option.get_item_text(0) != "经典主题" or ui_style_option.get_item_text(1) != "夜间主题" or ui_style_option.get_item_text(2) != "经典混搭" or str(ui_style_option.get_item_metadata(4)) != UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD or str(ui_style_option.get_item_metadata(ui_style_option.selected)) != UIStyleRegistry.STYLE_SPACE_MONO or not (top_info_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, "border"), 0.42)) or not is_zero_approx(backdrop_shade.color.a) or bool(reference_backdrop.get("_uses_space_grid")) or bool(reference_backdrop.get("_uses_starfield")) or bool(reference_backdrop.get("_uses_scenery")) or not is_equal_approx(reference_backdrop.table_inset, 14.0) or not is_equal_approx(reference_backdrop.rail_width, 6.0):
-		_fail("default_ui_style:%s/%d/%d" % [GameSettings.ui_style_id, ui_style_option.item_count, ui_style_option.selected])
+	if GameSettings.ui_style_id != UIStyleRegistry.STYLE_CLASSIC or main_instance.has_node("%UiStyleOption") or not (top_info_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(BATTLE_STYLE.get_color("border")) or not is_zero_approx(backdrop_shade.color.a) or bool(reference_backdrop.get("_uses_space_grid")) or bool(reference_backdrop.get("_uses_starfield")) or bool(reference_backdrop.get("_uses_scenery")) or not is_equal_approx(reference_backdrop.table_inset, 14.0) or not is_equal_approx(reference_backdrop.rail_width, 6.0):
+		_fail("default_ui_style:" + GameSettings.ui_style_id)
 		return
 	# 黑白太空主题的主要界面语义键；这些颜色必须保持无色相黑白灰，玩法语义色由独立键保留。
 	# 旧版纯黑白断言已由崩铁风格的分层配色断言替代；主题必须同时具备中性深色外底、雾面深灰内容区、黑框与金色强调。
@@ -196,19 +196,19 @@ func _run() -> void:
 	}
 	for primary_key: String in expected_style_colors:
 		# 当前主要界面颜色；必须与参考图抽象出的主题语义色一致。
-		var primary_color: Color = UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, primary_key)
+		var primary_color: Color = UIStyleRegistry.get_color(UIStyleRegistry.STYLE_CLASSIC, primary_key)
 		if not primary_color.is_equal_approx(expected_style_colors[primary_key] as Color):
 			_fail("space_style_palette:%s/%s" % [primary_key, primary_color])
 			return
 	# 局内下拉框悬停样式；按钮本体与PopupMenu都必须使用当前主题，不能回退引擎默认皮肤。
 	var card_name_hover_style: StyleBoxFlat = card_name_option.get_theme_stylebox("hover") as StyleBoxFlat
 	# UI风格按钮悬停样式；与卡牌名称控件保持同一交互语义。
-	var ui_style_hover_style: StyleBoxFlat = ui_style_option.get_theme_stylebox("hover") as StyleBoxFlat
+
 	# 卡牌名称弹出列表悬停样式；选项行必须保留主题背景与强调边框。
 	var card_name_popup_hover_style: StyleBoxFlat = card_name_option.get_popup().get_theme_stylebox("hover") as StyleBoxFlat
 	# UI风格弹出列表悬停样式；切换主题后由同一入口即时重绘。
-	var ui_style_popup_hover_style: StyleBoxFlat = ui_style_option.get_popup().get_theme_stylebox("hover") as StyleBoxFlat
-	if card_name_hover_style == null or ui_style_hover_style == null or card_name_popup_hover_style == null or ui_style_popup_hover_style == null or not card_name_hover_style.bg_color.is_equal_approx(BATTLE_STYLE.get_color("action_button")) or not ui_style_hover_style.border_color.is_equal_approx(Color(BattleUIStyle.get_color("accent"), 0.48)) or not card_name_popup_hover_style.bg_color.is_equal_approx(BATTLE_STYLE.get_color("action_button")) or not ui_style_popup_hover_style.border_color.is_equal_approx(Color(BattleUIStyle.get_color("accent"), 0.48)):
+
+	if card_name_hover_style == null or card_name_popup_hover_style == null or not card_name_hover_style.bg_color.is_equal_approx(BATTLE_STYLE.get_color("action_button")) or not card_name_popup_hover_style.bg_color.is_equal_approx(BATTLE_STYLE.get_color("action_button")):
 		_fail("match_menu_option_hover_style")
 		return
 	# 切换主题前的固定局内文案；高级黑金只允许替换视觉，不得改写菜单、牌桌信息或操作按钮文本。
@@ -221,7 +221,7 @@ func _run() -> void:
 		"use":(main_instance.get_node("%UseButton") as Button).text,
 		"cancel":(main_instance.get_node("%CancelButton") as Button).text,
 	}
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD)
+	GameSettings.set_ui_style("premium_black_gold")
 	await get_tree().process_frame
 	# 高级黑金机缘弹窗；隐藏状态也必须预先刷新主框和文字主题，后续显示时不能闪回固定暖木色。
 	var opportunity_choice_panel: OpportunityChoicePanel = main_instance.get_node("OpportunityChoicePanel") as OpportunityChoicePanel
@@ -239,15 +239,9 @@ func _run() -> void:
 		"use":(main_instance.get_node("%UseButton") as Button).text,
 		"cancel":(main_instance.get_node("%CancelButton") as Button).text,
 	}
-	if str(ui_style_option.get_item_metadata(ui_style_option.selected)) != UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD or not (top_info_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border"), 0.42)) or not backdrop_shade.color.is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "backdrop_shade")) or bool(reference_backdrop.get("_uses_space_grid")) or bool(reference_backdrop.get("_uses_starfield")) or bool(reference_backdrop.get("_uses_scenery")) or not is_equal_approx(reference_backdrop.table_inset, 20.0) or not is_equal_approx(reference_backdrop.rail_width, 8.0) or not is_equal_approx(reference_backdrop.table_corner_radius, 16.0) or not is_equal_approx(reference_backdrop.center_ornament_radius, 176.0) or not is_equal_approx(reference_backdrop.ornament_opacity, 0.09) or premium_opportunity_style == null or not premium_opportunity_style.border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "accent"), 0.42)) or refreshed_battle_texts != preserved_battle_texts:
-		_fail("ui_style_switch_to_premium_black_gold")
+	if GameSettings.ui_style_id != "classic" or premium_opportunity_style == null or refreshed_battle_texts != preserved_battle_texts:
+		_fail("classic_style_compatibility")
 		return
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_DECADE_WOOD)
-	await get_tree().process_frame
-	if str(ui_style_option.get_item_metadata(ui_style_option.selected)) != UIStyleRegistry.STYLE_DECADE_WOOD or not (top_info_panel.get_theme_stylebox("panel") as StyleBoxFlat).border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "border"), 0.42)) or is_zero_approx(backdrop_shade.color.a) or bool(reference_backdrop.get("_uses_space_grid")) or not is_equal_approx(reference_backdrop.table_inset, 18.0) or not is_equal_approx(reference_backdrop.rail_width, 14.0):
-		_fail("ui_style_switch_to_wood")
-		return
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_SPACE_MONO)
 	await get_tree().process_frame
 	# 底部装备面板；左下区域必须完整位于窗口客户区内。
 	var equipment_panel: Control = main_instance.get_node("%EquipmentPanel") as Control
@@ -298,7 +292,7 @@ func _run() -> void:
 	var confirm_disabled_style: StyleBoxFlat = confirm_button.get_theme_stylebox("disabled") as StyleBoxFlat
 	# 确定按钮普通样式；用于验证禁用状态具有明确亮度差。
 	var confirm_normal_style: StyleBoxFlat = confirm_button.get_theme_stylebox("normal") as StyleBoxFlat
-	if interaction_panel.visible or not (interaction_panel.get_theme_stylebox("panel") is StyleBoxEmpty) or not confirm_button.custom_minimum_size.is_equal_approx(cancel_button.custom_minimum_size) or action_row.get_theme_constant("separation") != 28 or not end_play_button.custom_minimum_size.is_equal_approx(Vector2(112.0, 36.0)) or end_play_button.text != "结束阶段" or end_play_button.custom_minimum_size.x >= cancel_button.custom_minimum_size.x or cancel_button.get_global_rect().intersects(end_play_button.get_global_rect()) or not end_play_normal_style.bg_color.is_equal_approx(BattleUIStyle.get_color("end_play_border")) or absf(confirm_normal_style.bg_color.get_luminance() - confirm_disabled_style.bg_color.get_luminance()) < 0.05 or end_play_button.get_parent() != main_instance or end_play_button.visible or recast_button.visible:
+	if interaction_panel.visible or not (interaction_panel.get_theme_stylebox("panel") is StyleBoxEmpty) or not confirm_button.custom_minimum_size.is_equal_approx(cancel_button.custom_minimum_size) or action_row.get_theme_constant("separation") != 28 or not end_play_button.custom_minimum_size.is_equal_approx(Vector2(112.0, 36.0)) or end_play_button.text != "结束阶段" or end_play_button.custom_minimum_size.x >= cancel_button.custom_minimum_size.x or cancel_button.get_global_rect().intersects(end_play_button.get_global_rect()) or not end_play_normal_style.bg_color.is_equal_approx(BATTLE_STYLE.get_color("end_play_border")) or absf(confirm_normal_style.bg_color.get_luminance() - confirm_disabled_style.bg_color.get_luminance()) < 0.05 or end_play_button.get_parent() != main_instance or end_play_button.visible or recast_button.visible:
 		_fail("interaction_controls panel=%s end_parent=%s" % [interaction_panel.visible, end_play_button.get_parent().name])
 		return
 	# 手牌栏继续保留175像素抬升空间；装备栏只等于148像素牌面高度，二者底边对齐且横向边界精确相接。

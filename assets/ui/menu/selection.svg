@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="556" height="736" viewBox="0 0 556 736">
+<defs>
+<radialGradient id="shine" cx="100%" cy="100%" r="45%">
+<stop stop-color="#ffc35e" stop-opacity=".4"/>
+<stop offset="1" stop-color="#ffca6c" stop-opacity="0"/>
+</radialGradient>
+</defs>
+<rect x="18" y="18" width="520" height="700" rx="22" fill="url(#shine)" stroke="#f6d799" stroke-width="5"/>
+<rect x="8" y="8" width="540" height="720" rx="31" fill="none" stroke="#edd09a" stroke-width="3"/>
+<circle cx="482" cy="76" r="17" fill="#bb9357"/>
+<path d="M473 76L480 83L492 70 M483 656L497 670L483 684" fill="none" stroke="#fff4c2" stroke-width="5"/>
+<path transform="translate(505 641) scale(0.5)" fill="#ffebac" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(486 625) scale(0.3)" fill="#ffebac" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</svg>

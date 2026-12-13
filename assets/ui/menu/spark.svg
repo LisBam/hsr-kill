@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="52" height="52" viewBox="0 0 52 52">
+<circle cx="25" cy="26" r="18" fill="none" stroke="#d6c4a3" stroke-width="2"/>
+<path transform="translate(25 26) scale(2.6)" fill="#caab74" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(41 9) scale(0.8)" fill="#c3a673" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</svg>

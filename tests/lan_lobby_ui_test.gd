@@ -223,24 +223,15 @@ func _ready() -> void:
 		return
 	# 崩铁主题大厅边框；切换前记录当前主题结果，确保之后确实发生重绘。
 	var space_surface_style: StyleBoxFlat = online_lobby_panel.get_node("%OnlineLobbySurface").get_theme_stylebox("panel") as StyleBoxFlat
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD)
-	# 主题信号合并到空闲帧，先等待实际广播，再核对重建后的样式。
-	await GameSettings.ui_style_changed
+	GameSettings.set_ui_style("decade_wood")
 	await get_tree().process_frame
+	if GameSettings.ui_style_id != "classic" or space_surface_style == null or space_surface_style.bg_color.a >= 1.0 or not online_lobby_panel.get_node("%OnlineLobbySurface").has_node("GoldOutline") or not online_lobby_panel.get_node("%OnlineLobbySettingsPanel").get_theme_stylebox("panel") is StyleBoxTexture:
+		_fail("classic_lobby_theme")
+		return
+	# 主题信号合并到空闲帧，先等待实际广播，再核对重建后的样式。
 	# 局外面板描边按设计保留 30% 不透明度。高级黑金主题大厅边框；必须使用新增主题的香槟金语义，且不能保留崩铁风格旧颜色。
-	var premium_surface_style: StyleBoxFlat = online_lobby_panel.get_node("%OnlineLobbySurface").get_theme_stylebox("panel") as StyleBoxFlat
-	if not premium_surface_style.border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_PREMIUM_BLACK_GOLD, "border"), 0.30)) or premium_surface_style.border_color.is_equal_approx(space_surface_style.border_color):
-		_fail("premium_theme_refresh")
-		return
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_DECADE_WOOD)
 	# 主题信号合并到空闲帧，先等待实际广播，再核对重建后的样式。
-	await GameSettings.ui_style_changed
-	await get_tree().process_frame
 	# 暖木主题大厅边框；必须来自统一主题注册表，不能保留崩铁风格的旧颜色。
-	var wood_surface_style: StyleBoxFlat = online_lobby_panel.get_node("%OnlineLobbySurface").get_theme_stylebox("panel") as StyleBoxFlat
-	if not wood_surface_style.border_color.is_equal_approx(Color(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_DECADE_WOOD, "border"), 0.30)) or wood_surface_style.border_color.is_equal_approx(space_surface_style.border_color):
-		_fail("theme_refresh")
-		return
 	leave_button.pressed.emit()
 	await get_tree().process_frame
 	await get_tree().process_frame

@@ -1,6 +1,9 @@
 class_name OnlineLobbyAvatar
 extends Control
 
+## 经典主题的纸面、按钮与金边组件，独立于联机状态与房间协议。
+const ART := preload("res://scripts/ui/menu_art.gd")
+
 ## 局外样式工厂；只改变菜单表现，正式牌面与战斗界面保持独立。
 const MENU_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 
@@ -118,6 +121,8 @@ func _ready() -> void:
 	_avatar_frame.size = avatar_size
 	_empty_slot_button.position = frame_position
 	_empty_slot_button.size = avatar_size
+	ART.ornament(_empty_slot_button, preload("res://assets/ui/menu/seat.svg"), Rect2(Vector2.ZERO, avatar_size))
+	_artwork_rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	# 插画实际尺寸；在武将框内四周内缩，让空位同款底色与描边完整露出并包裹玩家形象。
 	var artwork_size: Vector2 = Vector2(maxf(avatar_size.x - artwork_inset * 2.0, 1.0), maxf(avatar_size.y - artwork_inset * 2.0, 1.0))
 	_artwork_rect.position = frame_position + Vector2(artwork_inset, artwork_inset)
@@ -183,14 +188,16 @@ func configure(seat_index: int, member: Dictionary, local_is_host: bool, local_p
 func refresh_ui_style() -> void:
 	if not is_node_ready():
 		return
-	_name_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary") if _occupied else BattleUIStyle.get_color("text_muted"))
-	_name_label.add_theme_color_override("font_outline_color", Color.TRANSPARENT)
+	_name_label.add_theme_color_override("font_color", ART.LIGHT if _occupied else ART.GOLD)
+	_name_label.add_theme_color_override("font_shadow_color", Color("100c08ce"))
 	_name_label.add_theme_constant_override("outline_size", 0)
 	_empty_slot_button.add_theme_stylebox_override("normal", _make_slot_frame_style())
-	_empty_slot_button.add_theme_stylebox_override("hover", MENU_STYLE.make_panel(Color(BattleUIStyle.get_color("action_button"), 0.58), BattleUIStyle.get_color("accent"), 2, 6))
-	_empty_slot_button.add_theme_stylebox_override("pressed", MENU_STYLE.make_panel(Color(BattleUIStyle.get_color("action_button"), 0.78), BattleUIStyle.get_color("accent"), 2, 6))
-	_empty_slot_button.add_theme_color_override("font_color", BattleUIStyle.get_color("text_muted"))
-	_empty_slot_button.add_theme_color_override("font_hover_color", BattleUIStyle.get_color("text_primary"))
+	_empty_slot_button.add_theme_stylebox_override("hover", ART.flat(Color("665339bb"), ART.GOLD))
+	_empty_slot_button.add_theme_stylebox_override("pressed", ART.flat(Color("47361ceb"), ART.GOLD))
+	for state: String in ["normal", "hover", "pressed"]:
+		_empty_slot_button.get_theme_stylebox(state).content_margin_top = avatar_size.y * 0.23
+	ART.tint(_empty_slot_button, ART.GOLD)
+	_empty_slot_button.add_theme_color_override("font_hover_color", ART.LIGHT)
 	# 当前玩家形象武将框；直接沿用空位常态的同一底色、描边与阴影规格，插画节点绘制在框体之上并按内缩距离嵌入。
 	_avatar_frame.add_theme_stylebox_override("panel", _make_slot_frame_style())
 	# 当前踢出按钮背景；在主题危险色基础上加深，避免与普通错误提示和高亮操作混淆。
@@ -251,7 +258,7 @@ func get_avatar_rect() -> Rect2:
 
 ## 构造空位与玩家共用的武将框常态样式；占用位置的底框必须与空位按钮保持同一底色、描边与圆角规格。
 func _make_slot_frame_style() -> StyleBoxFlat:
-	return MENU_STYLE.make_panel(Color(BattleUIStyle.get_color("panel"), 0.36), Color(BattleUIStyle.get_color("border"), 0.55), 1, 6)
+	return ART.flat(Color("1a1918af"), Color("bda47c"), 7)
 
 
 ## 空位置点击只发出稳定位置索引；房主权威网关决定该位置是否仍为空。

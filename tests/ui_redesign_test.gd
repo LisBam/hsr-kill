@@ -143,5 +143,11 @@ func _run() -> void:
 	for seat: Control in lobby.get("_seat_views") as Array:
 		_check(Rect2(Vector2.ZERO, seat_area.size).grow(1.0).encloses(Rect2(seat.position, seat.size)), "十人大厅座位超出座位区")
 	await _capture("04_lobby_ten")
+	for viewport_size: Vector2 in VIEWPORT_SIZES:
+		main.size = viewport_size
+		await _settle()
+		for seat: Control in lobby.get("_seat_views") as Array:
+			_check(seat_area.get_global_rect().grow(1.0).encloses(seat.get_global_rect()), "十人大厅超出座位区 %s" % viewport_size)
+		_check(not seat_area.get_global_rect().intersects((lobby.get_node("%OnlineLobbyChatPanel") as Control).get_global_rect()), "座位区与聊天区重叠 %s" % viewport_size)
 	print("UI_REDESIGN_RESULT failures=%d" % _failures)
 	get_tree().quit(1 if _failures > 0 else 0)

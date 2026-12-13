@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="90" height="90" viewBox="0 0 180 180">
+<rect x="1.5" y="1.5" width="177" height="177" rx="20" fill="none" stroke="#aa9f8c" stroke-opacity=".6" stroke-width="3"/>
+<path d="M50 18H130Q135 45 162 50V130Q135 135 130 162H50Q45 135 18 130V50Q45 45 50 18Z" stroke="#bda987" opacity=".68" stroke-width="2" fill="none"/>
+<path transform="translate(28 28) scale(1)" fill="#ab997b" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(28 152) scale(1)" fill="#ab997b" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(152 28) scale(1)" fill="#ab997b" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(152 152) scale(1)" fill="#ab997b" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</svg>

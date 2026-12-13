@@ -1,6 +1,17 @@
 class_name MatchReplayPanel
 extends Control
 
+## 回放页共用局外贴图，不参与播放中的牌桌主题。
+const ART := preload("res://scripts/ui/menu_art.gd")
+## 浏览区框内留白，防止首尾条目压到金线花角。
+const PANEL_INSET := 24
+## 档案栏主操作的设计尺寸，保持金色贴图的四比一比例。
+const IMPORT_SIZE := Vector2(228, 57)
+## 右侧档案详情滚动容器，十人名单或长文件名不挤压操作行。
+var _detail_scroll: ScrollContainer
+## 无选中记录时显示的静态回放标志，选中条目后释放布局空间。
+var _empty_mark: TextureRect
+
 ## 局外样式工厂；只改变菜单表现，正式牌面与战斗界面保持独立。
 const MENU_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 
@@ -137,13 +148,18 @@ func show_operation_status(message: String) -> void:
 
 ## 刷新已保存回放列表；重建左侧条目按钮并保持右侧详情与选中态一致。
 func refresh_replay_list() -> void:
+	# 当前目录内全部可解析回放；顶置条目在前，组内按保存时间倒序排列。
+	var entries: Array[Dictionary] = MatchReplayStore.list_replays(_get_replay_directory())
+	_render_archive(entries)
+
+
+## 依据已排序的回放摘要刷新左右两栏，渲染过程无需读取回放正文。
+func _render_archive(entries: Array[Dictionary]) -> void:
 	for child: Node in _list_container.get_children():
 		_list_container.remove_child(child)
 		child.queue_free()
 	_entry_buttons.clear()
-	# 当前目录内全部可解析回放；顶置条目在前，组内按保存时间倒序排列。
-	var entries: Array[Dictionary] = MatchReplayStore.list_replays(_get_replay_directory())
-	_list_hint_label.text = "共 %d 份回放" % entries.size() if not entries.is_empty() else "暂无已保存回放。战斗结束后在结算界面点击“保存回放”，或使用上方“导入回放”。"
+	_list_hint_label.text = "共 %d 份回放" % entries.size()
 	# 现存文件名集合；用于校正已选条目被删除或导入刷新后的选中状态。
 	var available_file_names: Array[String] = []
 	for entry: Dictionary in entries:
@@ -179,31 +195,29 @@ func refresh_ui_style() -> void:
 	# 左右内容层独立于外框；空列表与有回放时保持相同层次，不退回Godot默认面板。
 	var side_panel: PanelContainer = _browser_content.get_node_or_null("ReplaySidePanel") as PanelContainer
 	if side_panel != null:
-		side_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_panel(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border")))
-	_modal_path_input.add_theme_stylebox_override("normal", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border")))
-	_modal_path_input.add_theme_stylebox_override("focus", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("accent"), true))
-	_modal_path_input.add_theme_color_override("caret_color", BattleUIStyle.get_color("accent"))
-	_modal_path_input.add_theme_color_override("selection_color", Color(BattleUIStyle.get_color("accent"), 0.35))
-	BattleUIStyle.apply_main_menu_scroll_bar_style(_list_scroll.get_v_scroll_bar())
-	_frame.add_theme_stylebox_override("panel", MENU_STYLE.make_panel(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), 2, 10))
-	_side_title_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	_list_hint_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
-	_detail_title_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	_detail_body_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
-	_operation_status_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
-	_modal_title_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
+		_archive_frame(side_panel)
+	_archive_frame(_browser_content.get_node("ReplayDetailPanel"))
+	ART.input_field(_modal_path_input)
+	ART.scrollbar(_list_scroll.get_v_scroll_bar(), false)
+	ART.scrollbar(_detail_scroll.get_v_scroll_bar(), false)
+	_frame.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	for label: Label in [_side_title_label, _detail_title_label]:
+		label.add_theme_color_override("font_color", ART.LIGHT)
+		label.add_theme_color_override("font_shadow_color", Color("00000090"))
+		ART.bold(label)
+	for label: Label in [_operation_status_label, _list_hint_label]:
+		label.add_theme_color_override("font_color", ART.GOLD)
+	_detail_body_label.add_theme_color_override("font_color", Color("ede3cf"))
+	_detail_body_label.add_theme_color_override("font_shadow_color", Color("00000090"))
 	_modal_hint_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_modal_path_input.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
 	_modal_path_input.add_theme_color_override("font_placeholder_color", BattleUIStyle.get_color("text_muted"))
-	_modal_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_panel(BattleUIStyle.get_color("metal_panel"), BattleUIStyle.get_color("accent"), 2, 10))
-	MENU_STYLE.apply_interaction_button(_import_button)
-	MENU_STYLE.apply_interaction_button(_play_button)
-	MENU_STYLE.apply_interaction_button(_rename_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	MENU_STYLE.apply_interaction_button(_pin_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	MENU_STYLE.apply_interaction_button(_export_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
-	MENU_STYLE.apply_interaction_button(_delete_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("danger"), false)
-	MENU_STYLE.apply_interaction_button(_modal_confirm_button)
-	MENU_STYLE.apply_interaction_button(_modal_cancel_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
+	# 对话框沿用纸面和金色确认按钮，暗底列表保持可见。
+	ART.dialog(_modal_panel, _modal_title_label, PANEL_INSET)
+	for primary: Button in [_import_button, _play_button, _modal_confirm_button]:
+		ART.skin(primary, preload("res://assets/ui/menu/primary.svg"), Color("543312"))
+	for secondary: Button in [_rename_button, _pin_button, _export_button, _delete_button, _modal_cancel_button]:
+		ART.skin(secondary, preload("res://assets/ui/menu/pill.svg"), Color("9d4234") if secondary == _delete_button else ART.INK)
 	for entry_button_variant: Variant in _entry_buttons.values():
 		# 当前列表条目按钮；选中条目使用强调描边，普通条目使用面板底色。
 		var entry_button: Button = entry_button_variant as Button
@@ -211,7 +225,21 @@ func refresh_ui_style() -> void:
 			continue
 		# 该按钮是否为当前选中条目；决定描边强调色。
 		var is_selected: bool = str((entry_button.get_meta("replay_entry", {}) as Dictionary).get("file_name", "")) == str(_selected_entry.get("file_name", ""))
-		MENU_STYLE.apply_interaction_button(entry_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("accent") if is_selected else BattleUIStyle.get_color("border"), is_selected)
+		if is_selected:
+			ART.skin(entry_button, preload("res://assets/ui/menu/profile.svg"), ART.INK)
+		else:
+			for state: String in ART.STATES:
+				entry_button.add_theme_stylebox_override(state, ART.flat(Color("524637eb") if state == "hover" else Color("1e1d1ace"), Color("93805f")))
+			ART.tint(entry_button, ART.LIGHT)
+		for state: String in ART.STATES:
+			entry_button.get_theme_stylebox(state).content_margin_left = 12
+			entry_button.get_theme_stylebox(state).content_margin_right = 12
+
+
+## 详情与目录采用同样的静态四角框，纯色内衬保证明亮背景上也能阅读。
+func _archive_frame(host: PanelContainer) -> void:
+	# 九切片保留原始角标，面板尺寸变化时仅延展直边。
+	ART.framed(host, ART.GLASS, PANEL_INSET)
 
 
 ## Esc 关闭链；优先关闭输入模态，其次交还整页关闭意图。
@@ -245,7 +273,7 @@ func _build_browser_content() -> void:
 	# 左侧列表面板；固定286像素宽与“所有卡牌”侧栏对齐。
 	var side_panel: PanelContainer = PanelContainer.new()
 	side_panel.name = "ReplaySidePanel"
-	side_panel.custom_minimum_size = Vector2(320.0, 0.0)
+	side_panel.custom_minimum_size = Vector2(346.0, 0.0)
 	_browser_content.add_child(side_panel)
 	# 左侧纵向布局；标题、导入按钮、数量提示与滚动列表。
 	var side_vbox: VBoxContainer = VBoxContainer.new()
@@ -258,10 +286,16 @@ func _build_browser_content() -> void:
 	_side_title_label.text = "对局回放"
 	_side_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	side_vbox.add_child(_side_title_label)
+	_side_title_label.custom_minimum_size.y = 60
+	_side_title_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	ART.caption(_side_title_label, "MATCH REPLAY", Rect2(0, 35, 180, 18), 13, ART.GOLD)
+	ART.ornament(_side_title_label, ART.RULE, Rect2(117, 10, 172, 14))
 	_import_button = Button.new()
 	_import_button.name = "ReplayImportButton"
 	_import_button.text = "导入回放"
-	_import_button.custom_minimum_size = Vector2(0.0, 40.0)
+	_import_button.custom_minimum_size = IMPORT_SIZE
+	_import_button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_import_button.add_theme_font_size_override("font_size", 20)
 	_import_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_import_button.pressed.connect(_on_import_button_pressed)
 	side_vbox.add_child(_import_button)
@@ -283,12 +317,27 @@ func _build_browser_content() -> void:
 	var detail_vbox: VBoxContainer = VBoxContainer.new()
 	detail_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	detail_vbox.add_theme_constant_override("separation", 12)
-	_browser_content.add_child(detail_vbox)
+	# 详情面使用独立金线框，不依赖列表内容高度。
+	var detail_panel := PanelContainer.new()
+	detail_panel.name = "ReplayDetailPanel"
+	detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_browser_content.add_child(detail_panel)
+	detail_panel.add_child(detail_vbox)
+	_empty_mark = TextureRect.new()
+	_empty_mark.texture = preload("res://assets/ui/menu/replay.svg")
+	_empty_mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_empty_mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_empty_mark.custom_minimum_size = Vector2(170, 125)
+	_empty_mark.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_empty_mark.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
+	_empty_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	detail_vbox.add_child(_empty_mark)
 	_detail_title_label = Label.new()
 	_detail_title_label.name = "ReplayDetailTitle"
 	_detail_title_label.custom_minimum_size = Vector2(0.0, 48.0)
 	_detail_title_label.add_theme_font_size_override("font_size", 26)
 	_detail_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_detail_title_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	detail_vbox.add_child(_detail_title_label)
 	_detail_body_label = Label.new()
 	_detail_body_label.name = "ReplayDetailBody"
@@ -297,10 +346,16 @@ func _build_browser_content() -> void:
 	_detail_body_label.add_theme_constant_override("line_spacing", 8)
 	_detail_body_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_detail_body_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-	detail_vbox.add_child(_detail_body_label)
+	_detail_scroll = ScrollContainer.new()
+	_detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail_vbox.add_child(_detail_scroll)
+	_detail_body_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_scroll.add_child(_detail_body_label)
 	# 操作按钮行；播放为主操作，重命名、顶置、导出为次级操作，删除使用危险描边。
 	var action_row: HBoxContainer = HBoxContainer.new()
 	action_row.add_theme_constant_override("separation", 12)
+	action_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	detail_vbox.add_child(action_row)
 	_play_button = Button.new()
 	_play_button.name = "ReplayPlayButton"
@@ -358,12 +413,12 @@ func _build_path_modal() -> void:
 	_modal_panel.name = "ReplayPathModalPanel"
 	_modal_panel.visible = false
 	_modal_panel.z_index = 9
-	_modal_panel.custom_minimum_size = Vector2(560.0, 0.0)
+	_modal_panel.custom_minimum_size = Vector2(560.0, 248.0)
 	_modal_panel.set_anchors_preset(Control.PRESET_CENTER)
 	_modal_panel.offset_left = -280.0
 	_modal_panel.offset_right = 280.0
-	_modal_panel.offset_top = -110.0
-	_modal_panel.offset_bottom = 110.0
+	_modal_panel.offset_top = -124.0
+	_modal_panel.offset_bottom = 124.0
 	add_child(_modal_panel)
 	# 模态纵向布局；标题、提示、输入与按钮行。
 	var modal_vbox: VBoxContainer = VBoxContainer.new()
@@ -429,6 +484,10 @@ func _resolve_mode_display_name(mode_id: String) -> String:
 func _refresh_detail_section() -> void:
 	# 是否存在已选条目；操作按钮只在选中后可用。
 	var has_selection: bool = not _selected_entry.is_empty()
+	_empty_mark.visible = not has_selection
+	_detail_scroll.scroll_vertical = 0
+	_detail_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT if has_selection else HORIZONTAL_ALIGNMENT_CENTER
+	_play_button.get_parent().visible = has_selection
 	_play_button.disabled = not has_selection
 	_rename_button.disabled = not has_selection
 	_pin_button.disabled = not has_selection
@@ -436,12 +495,13 @@ func _refresh_detail_section() -> void:
 	_delete_button.disabled = not has_selection
 	_pin_button.text = "取消顶置" if bool(_selected_entry.get("pinned", false)) else "顶置回放"
 	if not has_selection:
-		_detail_title_label.text = "选择一份回放"
-		_detail_body_label.text = "从左侧列表选择回放后，可在此播放、重命名、顶置、导出到指定路径或删除。\n播放会进入牌桌，以录制时的第一视角完整重演该对局。\n回放文件后缀为 .%s。" % MatchReplayStore.REPLAY_FILE_EXTENSION
+		_detail_title_label.text = "暂无回放" if _entry_buttons.is_empty() else "选择一份回放"
+		_detail_body_label.text = ""
 		return
 	# 已选条目的回放头；全部字段来自保存时的公开快照。
 	var header: Dictionary = _selected_entry.get("header", {}) as Dictionary
-	_detail_title_label.text = str(_selected_entry.get("file_name", ""))
+	# 仅省略展示用的扩展名，播放及文件操作始终使用完整文件名。
+	_detail_title_label.text = str(_selected_entry.get("file_name", "")).get_basename()
 	# 详情正文行集合；逐项列出资料后合并为多行文本。
 	var lines: PackedStringArray = PackedStringArray()
 	lines.append("保存时间：%s" % _format_saved_time_text(int(header.get("saved_at_unix", 0))))
@@ -453,7 +513,7 @@ func _refresh_detail_section() -> void:
 	lines.append("步骤：%d（快照 %d / 日志 %d / 表现 %d）" % [int(header.get("step_count", 0)), int(header.get("snapshot_count", 0)), int(header.get("log_count", 0)), int(header.get("presentation_count", 0))])
 	lines.append("文件大小：%.1f KB" % (float(int(_selected_entry.get("file_size", 0))) / 1024.0))
 	if bool(_selected_entry.get("pinned", false)):
-		lines.append("已顶置：该回放固定显示在列表最前。")
+		lines.append("已顶置")
 	if bool(header.get("truncated", false)):
 		lines.append("提示：该回放超过步骤上限，尾部未完整录制。")
 	# 参战角色行；逐名玩家列出显示名与已公开武将。
@@ -559,19 +619,19 @@ func _open_path_modal(modal_mode: String) -> void:
 	_modal_mode = modal_mode
 	if modal_mode == "import":
 		_modal_title_label.text = "导入回放"
-		_modal_hint_label.text = "输入要导入的 .%s 回放文件完整路径；导入不会覆盖已有回放。" % MatchReplayStore.REPLAY_FILE_EXTENSION
+		_modal_hint_label.text = "回放文件路径（.%s）" % MatchReplayStore.REPLAY_FILE_EXTENSION
 		_modal_path_input.max_length = 0
 		_modal_path_input.text = ""
-		_modal_path_input.placeholder_text = "例如 C:/Users/你/Desktop/replay_20260727.%s" % MatchReplayStore.REPLAY_FILE_EXTENSION
+		_modal_path_input.placeholder_text = "replay.%s" % MatchReplayStore.REPLAY_FILE_EXTENSION
 	elif modal_mode == "rename":
 		_modal_title_label.text = "重命名回放"
-		_modal_hint_label.text = "输入新的回放名称（不含后缀）；与已有回放重名时自动追加序号，不覆盖既有回放。"
+		_modal_hint_label.text = "回放名称（不含后缀）"
 		_modal_path_input.max_length = REPLAY_NAME_MAX_LENGTH
 		_modal_path_input.text = str(_selected_entry.get("file_name", "")).get_basename()
 		_modal_path_input.placeholder_text = "新回放名称"
 	else:
 		_modal_title_label.text = "导出回放"
-		_modal_hint_label.text = "输入导出目标完整路径；缺少 .%s 后缀时会自动补齐。" % MatchReplayStore.REPLAY_FILE_EXTENSION
+		_modal_hint_label.text = "导出路径（.%s）" % MatchReplayStore.REPLAY_FILE_EXTENSION
 		_modal_path_input.max_length = 0
 		# 导出建议路径；默认桌面目录加所选回放同名文件，玩家可自由修改。
 		var desktop_directory: String = OS.get_system_dir(OS.SYSTEM_DIR_DESKTOP)

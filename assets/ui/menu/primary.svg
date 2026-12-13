@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="456" height="114" viewBox="0 0 456 114">
+<defs>
+<linearGradient id="honey" x2="0.22" y2="1">
+<stop stop-color="#d7a266"/>
+<stop offset=".55" stop-color="#eabb75"/>
+<stop offset="1" stop-color="#ffd889"/>
+</linearGradient>
+</defs>
+<rect x="2" y="2" width="452" height="110" rx="13" fill="url(#honey)" stroke="#a87c43" stroke-width="3"/>
+<path d="M16 9H440Q447 9 447 16V98Q447 105 440 105H16Q9 105 9 98V71L23 57L9 43V16Q9 9 16 9Z" stroke="#ffe1a5" stroke-width="2" fill="none"/>
+<path d="M330 9L378 57L330 105M392 9L440 57L392 105 M410 9L454 53L404 105" fill="none" stroke="#fff0c5" stroke-width="3" opacity=".28"/>
+<path d="M391 40L407 57L391 74M410 40L426 57L410 74" fill="none" stroke="#98642d" stroke-width="6"/>
+<path transform="translate(48 57) scale(1.9)" fill="#ffdf9d" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(70 82) scale(1)" fill="#ffdf9d" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</svg>

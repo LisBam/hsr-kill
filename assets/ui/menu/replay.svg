@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="340" height="250" viewBox="0 0 340 250">
+<defs>
+<linearGradient id="gold" x2="0.4" y2="1">
+<stop stop-color="#ffe5ac"/>
+<stop offset=".55" stop-color="#d9b577"/>
+<stop offset="1" stop-color="#986d37"/>
+</linearGradient>
+</defs>
+<g transform="translate(170 125)" fill="none" stroke="#d7b783">
+<g opacity=".6">
+<circle r="102" stroke-dasharray="3 5"/>
+<circle r="91"/>
+<g transform="rotate(0)">
+<path d="M-10 -91L0 -112L10 -91Z"/>
+<circle cx="64" cy="64" r="4" fill="#d7b783" stroke="none"/>
+</g>
+<g transform="rotate(90)">
+<path d="M-10 -91L0 -112L10 -91Z"/>
+<circle cx="64" cy="64" r="4" fill="#d7b783" stroke="none"/>
+</g>
+<g transform="rotate(180)">
+<path d="M-10 -91L0 -112L10 -91Z"/>
+<circle cx="64" cy="64" r="4" fill="#d7b783" stroke="none"/>
+</g>
+<g transform="rotate(270)">
+<path d="M-10 -91L0 -112L10 -91Z"/>
+<circle cx="64" cy="64" r="4" fill="#d7b783" stroke="none"/>
+</g>
+<ellipse rx="161" ry="34" transform="rotate(-20)"/>
+<circle cx="140" cy="-56" r="6" fill="#d7b783" stroke="none"/>
+<path transform="translate(-111 27) scale(1.1)" fill="#dfc18a" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(77 -80) scale(1.2)" fill="#dfc18a" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</g>
+<circle r="72" fill="#272522" stroke-width="2"/>
+<path d="M-45 -18A49 49 0 1 1 -44 22 M-60 -44L-46 -14L-20 -29" stroke="url(#gold)" stroke-width="7"/>
+<path d="M-12 -23L25 0L-12 23Z" fill="url(#gold)" stroke-width="2"/>
+</g>
+</svg>

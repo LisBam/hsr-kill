@@ -10,10 +10,10 @@ layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 36.0
-offset_top = 118.0
-offset_right = -36.0
-offset_bottom = -28.0
+offset_left = 53.0
+offset_top = 124.0
+offset_right = -53.0
+offset_bottom = -33.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_all_cards")
@@ -26,6 +26,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+offset_bottom = 20.0
 
 [node name="AllCardsContent" type="VBoxContainer" parent="AllCardsFrame"]
 layout_mode = 2
@@ -33,7 +34,7 @@ theme_override_constants/separation = 14
 
 [node name="AllCardsSideList" type="PanelContainer" parent="AllCardsFrame/AllCardsContent"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 88)
+custom_minimum_size = Vector2(0, 87)
 layout_mode = 2
 
 [node name="SideListVBox" type="HBoxContainer" parent="AllCardsFrame/AllCardsContent/AllCardsSideList"]
@@ -42,9 +43,9 @@ theme_override_constants/separation = 12
 
 [node name="AllCardsSideListTitle" type="Label" parent="AllCardsFrame/AllCardsContent/AllCardsSideList/SideListVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(188, 0)
+custom_minimum_size = Vector2(186, 0)
 layout_mode = 2
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 22
 text = "所有卡牌"
 vertical_alignment = 1
 
@@ -202,6 +203,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
+visible = false
 
 [node name="AllCardsDetailShade" type="ColorRect" parent="AllCardsFrame/AllCardsContent/AllCardsDetailPanel/AllCardsDetailContent"]
 unique_name_in_owner = true
@@ -212,19 +214,20 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
+visible = false
 
 [node name="AllCardsDetailLayout" type="VBoxContainer" parent="AllCardsFrame/AllCardsContent/AllCardsDetailPanel/AllCardsDetailContent"]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 22.0
-offset_top = 18.0
-offset_right = -22.0
-offset_bottom = -18.0
+offset_left = 32.0
+offset_top = 26.0
+offset_right = -32.0
+offset_bottom = -2.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 13
 
 [node name="SearchRow" type="HBoxContainer" parent="AllCardsFrame/AllCardsContent/AllCardsDetailPanel/AllCardsDetailContent/AllCardsDetailLayout"]
 layout_mode = 2
@@ -232,7 +235,7 @@ theme_override_constants/separation = 14
 
 [node name="AllCardsSearchInput" type="LineEdit" parent="AllCardsFrame/AllCardsContent/AllCardsDetailPanel/AllCardsDetailContent/AllCardsDetailLayout/SearchRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(360, 42)
+custom_minimum_size = Vector2(360, 40)
 layout_mode = 2
 size_flags_horizontal = 3
 placeholder_text = "搜索武将名称、势力或技能"
@@ -240,7 +243,7 @@ clear_button_enabled = true
 
 [node name="AllCardsResultCountLabel" type="Label" parent="AllCardsFrame/AllCardsContent/AllCardsDetailPanel/AllCardsDetailContent/AllCardsDetailLayout/SearchRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 42)
+custom_minimum_size = Vector2(132, 40)
 layout_mode = 2
 text = "共 0 项"
 horizontal_alignment = 2
@@ -283,10 +286,39 @@ text = "没有找到符合条件的卡牌"
 horizontal_alignment = 1
 vertical_alignment = 1
 
+[node name="GalleryFooter" type="HBoxContainer" parent="AllCardsFrame/AllCardsContent"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="GalleryFaction" type="OptionButton" parent="AllCardsFrame/AllCardsContent/GalleryFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 34)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+
+[node name="Space" type="Control" parent="AllCardsFrame/AllCardsContent/GalleryFooter"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="GalleryReturn" type="Button" parent="AllCardsFrame/AllCardsContent/GalleryFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(122, 34)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+text = "返回主页"
+
+[node name="GalleryHelp" type="Button" parent="AllCardsFrame/AllCardsContent/GalleryFooter"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(137, 34)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+text = "卡牌图鉴说明"
+
 [node name="AllCardsInfoBackdrop" type="ColorRect" parent="."]
 unique_name_in_owner = true
 visible = false
-z_index = 30
+z_index = 120
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
@@ -324,6 +356,11 @@ theme_override_constants/separation = 12
 [node name="InfoHeader" type="HBoxContainer" parent="AllCardsInfoBackdrop/InfoCenter/AllCardsInfoPanel/InfoMargin/InfoVBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
+
+[node name="InfoHeaderBalance" type="Control" parent="AllCardsInfoBackdrop/InfoCenter/AllCardsInfoPanel/InfoMargin/InfoVBox/InfoHeader"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
 
 [node name="AllCardsInfoTitle" type="Label" parent="AllCardsInfoBackdrop/InfoCenter/AllCardsInfoPanel/InfoMargin/InfoVBox/InfoHeader"]
 unique_name_in_owner = true

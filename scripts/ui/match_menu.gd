@@ -1,6 +1,8 @@
 class_name MatchMenu
 extends Control
 
+## 风格选择相关注释保留作历史接口说明。经典主题固定生效，场景不再创建风格选择器。
+
 ## 可取消的面板入场；只订阅显隐，不延迟关闭、提交或权威状态更新。
 const SURFACE_MOTION: Script = preload("res://scripts/ui/ui_surface_motion.gd")
 
@@ -63,7 +65,6 @@ signal developer_settings_requested
 @onready var _game_speed_label: Label = %GameSpeedLabel
 
 ## UI 风格下拉框；选项来自统一注册表，元数据保存稳定风格标识而不是显示文字。
-@onready var _ui_style_option: OptionButton = %UiStyleOption
 
 ## 自动身份标记复选框；勾选状态直接映射全局设置，只影响其他角色的本地推测徽记。
 @onready var _auto_identity_marking_checkbox: CheckBox = %AutoIdentityMarkingCheckBox
@@ -206,9 +207,6 @@ func _ready() -> void:
 	_populate_card_name_options()
 	_card_name_option.item_selected.connect(_on_card_name_selected)
 	GameSettings.card_name_mode_changed.connect(_refresh_card_name_selection)
-	_populate_ui_style_options()
-	_ui_style_option.item_selected.connect(_on_ui_style_selected)
-	GameSettings.ui_style_changed.connect(_refresh_ui_style_selection)
 	_auto_identity_marking_checkbox.set_pressed_no_signal(GameSettings.auto_identity_marking_enabled)
 	_auto_identity_marking_checkbox.toggled.connect(_on_auto_identity_marking_toggled)
 	GameSettings.auto_identity_marking_changed.connect(_refresh_auto_identity_marking_state)
@@ -257,7 +255,6 @@ func _ready() -> void:
 	refresh_card_name_text()
 	_refresh_ai_response_delay_text(GameSettings.ai_response_delay_seconds)
 	_refresh_game_speed_text(GameSettings.game_speed_interval_seconds)
-	_refresh_ui_style_selection(GameSettings.ui_style_id)
 	_refresh_mulligan_limit_selection(GameSettings.mulligan_limit)
 	_refresh_active_character_replacement_count_selection()
 	_refresh_active_character_candidate_count_selection()
@@ -463,7 +460,6 @@ func refresh_ui_style() -> void:
 	_seat_compensation_checkbox.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_ai_uses_mulligan_checkbox.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	(_menu_panel.get_node("MenuVBox/CardNameRow/CardNameLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
-	(_menu_panel.get_node("MenuVBox/UiStyleRow/UiStyleLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	(_menu_panel.get_node("MenuVBox/MulliganLimitRow/MulliganLimitLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	(_menu_panel.get_node("MenuVBox/CharacterReplacementCountRow/CharacterReplacementCountLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	(_menu_panel.get_node("MenuVBox/CharacterCandidateCountRow/CharacterCandidateCountLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
@@ -484,7 +480,6 @@ func refresh_ui_style() -> void:
 		wheel_duel_face_down_candidate_label.add_theme_color_override("font_shadow_color", BATTLE_STYLE.get_color("outer_background"))
 	(_menu_panel.get_node("MenuVBox/PlayerCountRow/PlayerCountLabel") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_apply_option_button_style(_card_name_option)
-	_apply_option_button_style(_ui_style_option)
 	_apply_option_button_style(_mulligan_limit_option)
 	_apply_option_button_style(_character_replacement_count_option)
 	_apply_option_button_style(_character_candidate_count_option)
@@ -534,13 +529,7 @@ func _apply_option_button_style(option_button: OptionButton) -> void:
 
 
 ## 从注册表构建 UI 风格选项；菜单显示名称可以调整，选中行为始终依赖稳定风格标识。
-func _populate_ui_style_options() -> void:
-	_ui_style_option.clear()
-	for style_id: String in UIStyleRegistry.get_style_ids():
-		# 新选项索引；写入元数据后无需通过中文名称反向解析风格。
-		var option_index: int = _ui_style_option.item_count
-		_ui_style_option.add_item(UIStyleRegistry.get_display_name(style_id))
-		_ui_style_option.set_item_metadata(option_index, style_id)
+# 新选项索引；写入元数据后无需通过中文名称反向解析风格。
 
 
 ## 从固定名称模式配置构建下拉选项；枚举元数据避免依赖显示文字反向判断当前模式。
@@ -613,22 +602,10 @@ func _on_card_name_selected(option_index: int) -> void:
 
 
 ## 按全局设置同步下拉框选中项；使用无信号选择避免主题刷新再次写入相同设置。
-func _refresh_ui_style_selection(style_id: String) -> void:
-	if not is_node_ready():
-		return
-	# 已规范化风格标识；未知旧设置会稳定显示默认项。
-	var normalized_style_id: String = UIStyleRegistry.normalize_style_id(style_id)
-	for option_index: int in range(_ui_style_option.item_count):
-		if str(_ui_style_option.get_item_metadata(option_index)) == normalized_style_id:
-			_ui_style_option.select(option_index)
-			return
+# 已规范化风格标识；未知旧设置会稳定显示默认项。
 
 
 ## 把玩家选择的稳定风格标识写入全局设置；桌面订阅变化信号后统一刷新全部组件。
-func _on_ui_style_selected(option_index: int) -> void:
-	if option_index < 0 or option_index >= _ui_style_option.item_count:
-		return
-	GameSettings.set_ui_style(str(_ui_style_option.get_item_metadata(option_index)))
 
 
 ## 将复选框状态写入全局自动身份标记设置；身份观察记录继续保留，重新开启后可立即恢复当前推断。

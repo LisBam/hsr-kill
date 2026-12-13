@@ -63,7 +63,7 @@ func _run() -> void:
 	get_viewport().gui_disable_input = true
 	GameSettings.set("_settings_file_path", "res://.godot/battle_presentation_test.cfg")
 	# 既有深色表面断言以原纸金战斗配色为固定基线；后面的主题遍历单独检查经典和夜间。
-	GameSettings.set_ui_style(UIStyleRegistry.STYLE_SPACE_MONO)
+	GameSettings.set_ui_style(UIStyleRegistry.STYLE_CLASSIC)
 	await GameDatabase.wait_until_ready()
 	# 正式场景实例；禁止控制器自动发起随机对局，全部测试只消费公开夹具。
 	var main: Control = MAIN_SCENE.instantiate() as Control
@@ -293,11 +293,11 @@ func _run() -> void:
 		_check(Color(str(gallery_description.get_rendered_segments()[0]["color"])).is_equal_approx(BattleUIStyle.get_color("text_secondary")), "局外说明未使用原主题文字色: " + style_id)
 		gallery_description.queue_free()
 		_check((main.get_node("ReferenceBackdrop") as ReferenceBackdrop).table_surface_color.is_equal_approx(BattleUIStyle.get_color("battle_table_surface", BattleUIStyle.get_color("table_surface"))), "牌桌未应用独立局内配色")
-		if style_id == UIStyleRegistry.STYLE_SPACE_MONO:
+		if style_id == UIStyleRegistry.STYLE_CLASSIC:
 			_check(BattleUIStyle.get_color("battle_table_inner").get_luminance() < 0.3, "局内桌面过亮")
 			_check(BattleUIStyle.get_color("table_surface").get_luminance() > 0.8, "战斗换肤影响了局外纸面")
 			_check((main.get_node("%CenterTurnLabel") as Label).get_theme_color("font_color").get_luminance() > 0.7, "深色信息栏文字不清晰")
-		if style_id == UIStyleRegistry.STYLE_CLASSIC or style_id == UIStyleRegistry.STYLE_NIGHT:
+		if style_id == UIStyleRegistry.STYLE_CLASSIC:
 			# 经典明亮暖色与夜间深色；背景、正文必须成组变化，身份色与原画仍来自基础主题。
 			# 经典战斗按指定历史版本恢复炭灰/古金配色；两者现在均为暗色表面与浅色正文。
 			var classic: bool = style_id == UIStyleRegistry.STYLE_CLASSIC
@@ -305,7 +305,7 @@ func _run() -> void:
 			if classic:
 				_check(BATTLE_STYLE.get_color("table_surface").is_equal_approx(Color("282725")) and BATTLE_STYLE.get_color("table_inner").is_equal_approx(Color("34322e")), "经典战斗未应用统一暖色桌面")
 			_check(BATTLE_STYLE.get_color("text_secondary").get_luminance() > 0.6, "派生主题战斗文字明度错误: " + style_id)
-			_check(BattleUIStyle.get_color("identity_leader").is_equal_approx(UIStyleRegistry.get_color(UIStyleRegistry.STYLE_SPACE_MONO, "identity_leader")), "派生主题改变身份语义色")
+			_check(BattleUIStyle.get_color("identity_leader").is_equal_approx(Color("ef4f55")), "派生主题改变身份语义色")
 			_check((card.get_node("CardBody/ArtworkPlaceholder") as Label).get_theme_color("font_color").is_equal_approx(BattleUIStyle.get_color("card_placeholder")), "牌面占位文字未使用主题颜色: " + style_id)
 			_check((target.get_parent().get_node("Seat") as Label).get_theme_color("font_color").is_equal_approx(BATTLE_STYLE.get_color("seat_text")), "座次号未跟随主题: " + style_id)
 			information.show_character_details(snapshot["players"][0], GameDatabase.get_character("gepard"))

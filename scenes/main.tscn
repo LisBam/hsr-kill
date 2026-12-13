@@ -1,5 +1,8 @@
 [gd_scene format=3 uid="uid://26tti45wdkob"]
 
+[ext_resource type="Texture2D" path="res://assets/素材/主菜单背景/渲染图.png" id="menu_carriage"]
+[ext_resource type="Texture2D" path="res://assets/ui/menu/gear.svg" id="menu_gear"]
+[ext_resource type="Texture2D" path="res://assets/ui/menu/exit.svg" id="menu_exit"]
 [ext_resource type="Script" uid="uid://bn6eps22hk7ru" path="res://scripts/ui/match_table.gd" id="1_ui"]
 [ext_resource type="Script" uid="uid://bxfclsavijmua" path="res://scripts/core/match_controller.gd" id="2_match"]
 [ext_resource type="Script" uid="uid://cyj0ye13ftsgu" path="res://scripts/core/rule_event_bus.gd" id="3_event"]
@@ -306,30 +309,6 @@ vertical_alignment = 1
 unique_name_in_owner = true
 custom_minimum_size = Vector2(132, 30)
 layout_mode = 2
-
-[node name="UiStyleRow" type="HBoxContainer" parent="MatchMenu/MenuPanel/MenuVBox" unique_id=664868405]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="UiStyleLabel" type="Label" parent="MatchMenu/MenuPanel/MenuVBox/UiStyleRow" unique_id=1697460339]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-text = "UI风格"
-vertical_alignment = 1
-
-[node name="UiStyleOption" type="OptionButton" parent="MatchMenu/MenuPanel/MenuVBox/UiStyleRow" unique_id=589273892]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(132, 30)
-layout_mode = 2
-selected = 0
-item_count = 3
-popup/item_0/text = "崩铁风格"
-popup/item_0/id = 0
-popup/item_1/text = "暖木家园"
-popup/item_1/id = 1
-popup/item_2/text = "高级黑金"
-popup/item_2/id = 2
 
 [node name="AutoIdentityMarkingCheckBox" type="CheckBox" parent="MatchMenu/MenuPanel/MenuVBox" unique_id=691615404]
 unique_name_in_owner = true
@@ -1142,24 +1121,36 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 color = Color(0.141176, 0.14902, 0.168627, 1)
+visible = false
+
+[node name="MenuCarriage" type="TextureRect" parent="MainMenu"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+texture = ExtResource("menu_carriage")
+expand_mode = 1
+stretch_mode = 6
+self_modulate = Color(0.81, 0.79, 0.76, 1)
 
 [node name="MainMenuTopNavigation" type="PanelContainer" parent="MainMenu" unique_id=490045390]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 10
 anchor_right = 1.0
-offset_left = 8.0
-offset_top = 8.0
-offset_right = -8.0
-offset_bottom = 96.0
+offset_left = 10.0
+offset_top = 10.0
+offset_right = -10.0
+offset_bottom = 94.0
 grow_horizontal = 2
 
 [node name="TopNavigationContent" type="HBoxContainer" parent="MainMenu/MainMenuTopNavigation" unique_id=147039208]
 layout_mode = 2
-theme_override_constants/separation = 0
+theme_override_constants/separation = 5
 
 [node name="MainMenuBrand" type="VBoxContainer" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent" unique_id=894606374]
-custom_minimum_size = Vector2(252, 0)
+custom_minimum_size = Vector2(240, 0)
 layout_mode = 2
 theme_override_constants/separation = 0
 
@@ -1178,20 +1169,22 @@ text = "HSR KILL"
 
 [node name="TopNavigationDivider" type="ColorRect" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent" unique_id=404845299]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(1, 0)
+custom_minimum_size = Vector2(1, 37)
 layout_mode = 2
 mouse_filter = 2
 color = Color(0.5, 0.5, 0.5, 0.5)
+size_flags_vertical = 4
 
 [node name="TopIdentityModeButton" type="Button" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent" unique_id=849120694]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(206, 0)
+custom_minimum_size = Vector2(150, 44)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 18
 toggle_mode = true
 button_pressed = true
 text = "模式选择"
+size_flags_vertical = 4
 
 [node name="TopIdentityModeIndicator" type="ColorRect" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent/TopIdentityModeButton" unique_id=2140875628]
 unique_name_in_owner = true
@@ -1208,12 +1201,13 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="MainMenuOnlineSettingsButton" type="Button" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent" unique_id=749061043]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(206, 0)
+custom_minimum_size = Vector2(150, 44)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 18
 toggle_mode = true
 text = "联机设置"
+size_flags_vertical = 4
 
 [node name="TopOnlineSettingsIndicator" type="ColorRect" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent/MainMenuOnlineSettingsButton" unique_id=749061044]
 unique_name_in_owner = true
@@ -1231,12 +1225,13 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="MainMenuAllCardsButton" type="Button" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent" unique_id=852951160]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(206, 0)
+custom_minimum_size = Vector2(150, 44)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 18
 toggle_mode = true
 text = "所有卡牌"
+size_flags_vertical = 4
 
 [node name="TopAllCardsIndicator" type="ColorRect" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent/MainMenuAllCardsButton" unique_id=1628698880]
 unique_name_in_owner = true
@@ -1254,12 +1249,13 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="MainMenuMatchReplayButton" type="Button" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent" unique_id=903412765]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(206, 0)
+custom_minimum_size = Vector2(150, 44)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 theme_override_font_sizes/font_size = 18
 toggle_mode = true
 text = "对局回放"
+size_flags_vertical = 4
 
 [node name="TopMatchReplayIndicator" type="ColorRect" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent/MainMenuMatchReplayButton" unique_id=903412766]
 unique_name_in_owner = true
@@ -1280,22 +1276,44 @@ layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
+[node name="MenuQuickSettings" type="Button" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "设置"
+mouse_default_cursor_shape = 2
+icon = ExtResource("menu_gear")
+flat = true
+icon_alignment = 1
+
+[node name="MenuQuit" type="Button" parent="MainMenu/MainMenuTopNavigation/TopNavigationContent"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+size_flags_vertical = 4
+tooltip_text = "退出游戏"
+mouse_default_cursor_shape = 2
+icon = ExtResource("menu_exit")
+flat = true
+icon_alignment = 1
+
 [node name="MainMenuFrame" type="PanelContainer" parent="MainMenu" unique_id=171462018]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = 36.0
-offset_top = 118.0
-offset_right = -36.0
-offset_bottom = -28.0
+offset_left = 53.0
+offset_top = 124.0
+offset_right = -53.0
+offset_bottom = -33.0
 grow_horizontal = 2
 grow_vertical = 2
 
 [node name="MainMenuContent" type="VBoxContainer" parent="MainMenu/MainMenuFrame" unique_id=873369471]
 layout_mode = 2
-theme_override_constants/separation = 18
+theme_override_constants/separation = 12
 
 [node name="MainMenuModeList" type="PanelContainer" parent="MainMenu/MainMenuFrame/MainMenuContent" unique_id=138292666]
 unique_name_in_owner = true
@@ -1304,7 +1322,7 @@ size_flags_vertical = 3
 
 [node name="ModeListVBox" type="VBoxContainer" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList" unique_id=228920184]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 16
 
 [node name="MainMenuModeListTitle" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox" unique_id=573889024]
 unique_name_in_owner = true
@@ -1312,7 +1330,7 @@ custom_minimum_size = Vector2(0, 40)
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
 text = "模式选择"
-vertical_alignment = 1
+vertical_alignment = 0
 
 [node name="MainMenuModeScroll" type="ScrollContainer" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox" unique_id=1466164604]
 unique_name_in_owner = true
@@ -1330,10 +1348,10 @@ theme_override_constants/separation = 20
 
 [node name="IdentityModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=129181071]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 button_pressed = true
@@ -1352,7 +1370,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="IdentityModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/IdentityModeButton/IdentityModeContent" unique_id=129181072]
 unique_name_in_owner = true
@@ -1379,10 +1397,10 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="DouDizhuModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=129181081]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 alignment = 0
@@ -1400,7 +1418,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="DouDizhuModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/DouDizhuModeButton/DouDizhuModeContent" unique_id=129181082]
 unique_name_in_owner = true
@@ -1427,10 +1445,10 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="Team2v2ModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=129181091]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 alignment = 0
@@ -1448,7 +1466,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="Team2v2ModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/Team2v2ModeButton/Team2v2ModeContent" unique_id=129181092]
 unique_name_in_owner = true
@@ -1475,10 +1493,10 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="WheelDuelModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=1622993900]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 alignment = 0
@@ -1496,7 +1514,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="WheelDuelModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/WheelDuelModeButton/WheelDuelModeContent" unique_id=1633810875]
 unique_name_in_owner = true
@@ -1523,10 +1541,10 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="OpportunityBrawlModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=2039834801]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 alignment = 0
@@ -1544,7 +1562,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="OpportunityBrawlModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/OpportunityBrawlModeButton/OpportunityBrawlModeContent" unique_id=577081913]
 unique_name_in_owner = true
@@ -1571,10 +1589,10 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="ConquestModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=425616849]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 alignment = 0
@@ -1592,7 +1610,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="ConquestModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/ConquestModeButton/ConquestModeContent" unique_id=127818140]
 unique_name_in_owner = true
@@ -1619,10 +1637,10 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="WinnerTakesAllModeButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox" unique_id=2141900001]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(264, 350)
-clip_contents = true
+custom_minimum_size = Vector2(261, 350)
+clip_contents = false
 layout_mode = 2
-size_flags_vertical = 3
+size_flags_vertical = 4
 mouse_default_cursor_shape = 2
 toggle_mode = true
 alignment = 0
@@ -1640,7 +1658,7 @@ offset_bottom = -22.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-theme_override_constants/separation = 7
+theme_override_constants/separation = 0
 
 [node name="WinnerTakesAllModeName" type="Label" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuModeList/ModeListVBox/MainMenuModeScroll/ModeCardsVBox/WinnerTakesAllModeButton/WinnerTakesAllModeContent" unique_id=2141900003]
 unique_name_in_owner = true
@@ -1667,7 +1685,7 @@ color = Color(0.831373, 0.709804, 0.372549, 1)
 
 [node name="MainMenuPreviewPanel" type="PanelContainer" parent="MainMenu/MainMenuFrame/MainMenuContent" unique_id=119656469]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 104)
+custom_minimum_size = Vector2(0, 100)
 layout_mode = 2
 size_flags_horizontal = 3
 
@@ -1719,10 +1737,10 @@ vertical_alignment = 1
 [node name="MainMenuModeSummaryPanel" type="PanelContainer" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuPreviewPanel/MainMenuPreviewContent" unique_id=1667014499]
 unique_name_in_owner = true
 layout_mode = 1
-offset_left = 8.0
-offset_top = 4.0
-offset_right = 420.0
-offset_bottom = 92.0
+offset_left = 31.0
+offset_top = 0.0
+offset_right = 510.0
+offset_bottom = 100.0
 grow_horizontal = 0
 
 [node name="ModeSummaryVBox" type="VBoxContainer" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuPreviewPanel/MainMenuPreviewContent/MainMenuModeSummaryPanel" unique_id=1102338951]
@@ -1770,10 +1788,10 @@ anchors_preset = 11
 anchor_left = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -635.0
-offset_top = 10.0
-offset_right = -8.0
-offset_bottom = -10.0
+offset_left = -658.0
+offset_top = 0.0
+offset_right = -30.0
+offset_bottom = 0.0
 grow_horizontal = 2
 grow_vertical = 0
 
@@ -1793,7 +1811,7 @@ text_overrun_behavior = 3
 
 [node name="MainMenuSettingsButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuPreviewPanel/MainMenuPreviewContent/MainMenuActionPanel/MainMenuActionRow" unique_id=279014034]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(112, 56)
+custom_minimum_size = Vector2(112, 40)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_default_cursor_shape = 2
@@ -1802,7 +1820,7 @@ text = "设置"
 
 [node name="MainMenuLanButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuPreviewPanel/MainMenuPreviewContent/MainMenuActionPanel/MainMenuActionRow" unique_id=786532070]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(154, 56)
+custom_minimum_size = Vector2(150, 40)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_default_cursor_shape = 2
@@ -1811,11 +1829,11 @@ text = "局域网联机"
 
 [node name="StartGameButton" type="Button" parent="MainMenu/MainMenuFrame/MainMenuContent/MainMenuPreviewPanel/MainMenuPreviewContent/MainMenuActionPanel/MainMenuActionRow" unique_id=194863559]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(230, 56)
+custom_minimum_size = Vector2(228, 57)
 layout_mode = 2
 size_flags_vertical = 4
 mouse_default_cursor_shape = 2
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 21
 text = "开始游戏"
 
 [node name="MainMenuSettingsBackdrop" type="ColorRect" parent="MainMenu" unique_id=306655850]
@@ -1853,7 +1871,7 @@ theme_override_constants/separation = 0
 [node name="MainMenuSettingsTitle" type="Label" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox" unique_id=168713084]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
+theme_override_font_sizes/font_size = 21
 text = "设置"
 horizontal_alignment = 1
 
@@ -1863,6 +1881,7 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 13
 text = "显示与速度设置即时生效，人数在开始游戏时生效"
 horizontal_alignment = 1
+visible = false
 
 [node name="MainMenuSettingsDivider" type="ColorRect" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox" unique_id=1932153678]
 unique_name_in_owner = true
@@ -1870,6 +1889,7 @@ custom_minimum_size = Vector2(0, 1)
 layout_mode = 2
 mouse_filter = 2
 color = Color(0.75, 0.66, 0.42, 0.65)
+visible = false
 
 [node name="MainMenuCardNameRow" type="HBoxContainer" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox" unique_id=1838510944]
 layout_mode = 2
@@ -1883,23 +1903,6 @@ text = "卡牌名称"
 vertical_alignment = 1
 
 [node name="MainMenuCardNameOption" type="OptionButton" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/MainMenuCardNameRow" unique_id=1127143970]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(156, 28)
-layout_mode = 2
-mouse_default_cursor_shape = 2
-
-[node name="MainMenuUiStyleRow" type="HBoxContainer" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox" unique_id=204379471]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="MainMenuUiStyleLabel" type="Label" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/MainMenuUiStyleRow" unique_id=148923598]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-text = "UI风格"
-vertical_alignment = 1
-
-[node name="MainMenuUiStyleOption" type="OptionButton" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/MainMenuUiStyleRow" unique_id=164376350]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(156, 28)
 layout_mode = 2

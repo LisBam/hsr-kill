@@ -1,6 +1,15 @@
 class_name AllCardsPanel
 extends Control
 
+## 图鉴武将卡的高度系数，横向稍宽以适配七列浏览；插画本身保持原始比例。
+const CHARACTER_ASPECT := 0.88
+## 内容面板与分类栏的局外样式工厂。
+const SECTION := preload("res://scripts/ui/menu_section_art.gd")
+## 空字符串表示全部势力，其他值来自武将定义，不依赖本地化名称。
+var _faction_id: String = ""
+## 底部武将筛选框，选项由本次加载的牌目生成。
+@onready var _factions: OptionButton = %GalleryFaction
+
 ## 局外样式工厂；只改变菜单表现，正式牌面与战斗界面保持独立。
 const MENU_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 
@@ -72,7 +81,7 @@ const GENDER_NAMES: Dictionary = {
 const EXCLUSIVE_CARD_TAG_NAME: String = "专属"
 
 ## 武将牌在图鉴网格中的显示比例；默认0.72与联机形象选择一致，运行时只影响浏览密度。
-@export_range(0.5, 1.0, 0.01) var character_card_scale: float = 0.72
+@export_range(0.5, 1.0, 0.01) var character_card_scale: float = 0.82
 
 ## 游戏牌在图鉴网格中的显示比例；默认0.90兼顾牌名可读性与每行展示数量，运行时不改变正式牌面尺寸。
 @export_range(0.6, 1.2, 0.01) var game_card_scale: float = 0.90
@@ -81,7 +90,7 @@ const EXCLUSIVE_CARD_TAG_NAME: String = "专属"
 @export_range(0.5, 1.0, 0.01) var opportunity_card_scale: float = 0.68
 
 ## 同行图鉴卡牌之间的水平间距；默认18像素避免悬停边框与相邻牌面相交，只影响客户端布局。
-@export_range(0.0, 48.0, 1.0) var horizontal_gap: float = 18.0
+@export_range(0.0, 48.0, 1.0) var horizontal_gap: float = 22.0
 
 ## 相邻图鉴行之间的垂直间距；默认18像素保留牌面阴影和点击边界，只影响客户端布局。
 @export_range(0.0, 48.0, 1.0) var vertical_gap: float = 18.0
@@ -100,7 +109,7 @@ const EXCLUSIVE_CARD_TAG_NAME: String = "专属"
 @export_range(0.0, 1.0, 0.01) var detail_shade_opacity: float = 0.18
 
 ## 卡牌资料遮罩的不透明度；默认0.90使完整说明成为当前视觉焦点，运行时只阻断图鉴底层输入。
-@export_range(0.0, 1.0, 0.01) var information_backdrop_opacity: float = 0.90
+@export_range(0.0, 1.0, 0.01) var information_backdrop_opacity: float = 0.62
 
 ## 图鉴及资料区纵向滚动条宽度；默认12像素与主菜单模式选择滑条一致，运行时只影响浏览控件宽度。
 @export_range(8.0, 24.0, 1.0) var scroll_bar_width: float = 12.0
@@ -270,6 +279,9 @@ func _ready() -> void:
 	_view_loader = GALLERY_VIEW_LOADER_SCRIPT.new()
 	add_child(_view_loader)
 	_view_loader.bind(_grid_scroll, _loading_cover, _create_entry_view)
+	%GalleryReturn.pressed.connect(close_requested.emit)
+	%GalleryHelp.pressed.connect(_open_guide)
+	_factions.item_selected.connect(_choose_faction)
 	_characters_tab_button.pressed.connect(_select_category.bind(CATEGORY_CHARACTERS))
 	_game_cards_tab_button.pressed.connect(_select_category.bind(CATEGORY_GAME_CARDS))
 	_opportunities_tab_button.pressed.connect(_select_category.bind(CATEGORY_OPPORTUNITIES))
@@ -292,6 +304,7 @@ func open_panel() -> void:
 	_close_information(false)
 	for category_id: String in CATEGORY_ORDER:
 		_search_queries_by_category[category_id] = ""
+	_faction_id = ""
 	_current_category = CATEGORY_CHARACTERS
 	_search_input.set_text("")
 	_rebuild_current_entries()
@@ -311,7 +324,7 @@ func refresh_ui_style() -> void:
 	_detail_surface.color = BattleUIStyle.get_color("table_surface")
 	_detail_shade.color = Color(BattleUIStyle.get_color("panel"), detail_shade_opacity)
 	_information_backdrop.color = Color(BattleUIStyle.get_color("shade"), information_backdrop_opacity)
-	_information_panel.add_theme_stylebox_override("panel", MENU_STYLE.make_inset_panel())
+	SECTION.ART.dialog(_information_panel, _information_title)
 	(%AllCardsSideListTitle as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	for category_label: Label in [
 		%AllCharactersTabName as Label,
@@ -327,12 +340,24 @@ func refresh_ui_style() -> void:
 		category_hint.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	for category_indicator: ColorRect in [_characters_indicator, _game_cards_indicator, _opportunities_indicator]:
 		category_indicator.color = BattleUIStyle.get_color("accent")
+	SECTION.section(_frame, _side_list, _detail_panel, %AllCardsSideListTitle, false)
 	_refresh_category_button_styles()
 	_apply_line_edit_style(_search_input)
 	_result_count_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_empty_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_muted"))
-	_information_title.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
-	_information_subtitle.add_theme_color_override("font_color", BattleUIStyle.get_color("accent"))
+	SECTION.field(_search_input, true)
+	_result_count_label.add_theme_color_override("font_color", SECTION.ART.LIGHT)
+	_empty_label.add_theme_color_override("font_color", SECTION.ART.LIGHT)
+	for button: Button in [_factions, %GalleryReturn, %GalleryHelp]:
+		for state: String in SECTION.ART.STATES:
+			button.add_theme_stylebox_override(state, SECTION.ART.flat(Color("54432fef") if state == "hover" else Color("221f1bdb"), SECTION.ART.GOLD, 17))
+		button.get_theme_stylebox("normal").content_margin_left = 14 if button == _factions else 0
+		SECTION.ART.tint(button, SECTION.ART.LIGHT)
+		SECTION.ART.bold(button)
+	_information_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# 左侧补偿右侧关闭键和容器间距，使标题相对整个弹窗居中。
+	%InfoHeaderBalance.custom_minimum_size.x = _information_close_button.custom_minimum_size.x
+	_information_subtitle.add_theme_color_override("font_color", BattleUIStyle.get_color("text_guide"))
 	_information_description.add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	_information_character_skill_list.add_theme_constant_override("separation", information_skill_separation)
 	for skill_name_label: Label in _information_skill_name_labels:
@@ -341,7 +366,12 @@ func refresh_ui_style() -> void:
 	for skill_description_label: SkillDescriptionView in _information_skill_description_labels:
 		if skill_description_label != null and is_instance_valid(skill_description_label):
 			skill_description_label.refresh_ui_style()
-	MENU_STYLE.apply_interaction_button(_information_close_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("accent"), false)
+	SECTION.ART.tint(_information_close_button, SECTION.ART.GOLD)
+	_information_close_button.add_theme_font_size_override("font_size", 24)
+	_information_close_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	for state: String in SECTION.ART.STATES:
+		_information_close_button.add_theme_stylebox_override(state, SECTION.ART.flat(Color("7d633e") if state == "hover" else Color("292620"), SECTION.ART.GOLD, 8))
+	_information_close_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	_apply_scroll_bar_style(_grid_scroll.get_v_scroll_bar())
 	_apply_scroll_bar_style(_information_scroll.get_v_scroll_bar())
 	_apply_scroll_bar_style(_information_character_skill_scroll.get_v_scroll_bar())
@@ -412,6 +442,8 @@ func _rebuild_current_entries() -> void:
 	elif _current_category == CATEGORY_OPPORTUNITIES:
 		_build_opportunity_entries()
 	_cached_entries_by_category[_current_category] = _entries
+	if _current_category == CATEGORY_CHARACTERS:
+		_populate_factions()
 	_refresh_cached_view_styles()
 	_queue_filter_and_layout()
 
@@ -427,6 +459,7 @@ func _build_character_entries() -> void:
 	var prototype: PlayerTargetView = PLAYER_TARGET_VIEW_SCENE.instantiate() as PlayerTargetView
 	# 当前武将缩放后尺寸；网格槽始终以此固定尺寸参与布局。
 	var scaled_size: Vector2 = prototype.card_size * character_card_scale
+	scaled_size.y *= CHARACTER_ASPECT
 	prototype.free()
 	for character_index: int in range(character_ids.size()):
 		# 当前武将稳定 ID；点击与资料查询只使用该值。
@@ -535,6 +568,7 @@ func _create_entry_view(entry: Dictionary) -> void:
 		var character_view: PlayerTargetView = PLAYER_TARGET_VIEW_SCENE.instantiate() as PlayerTargetView
 		character_view.configure_snapshot(entry["snapshot"], entry["definition"], false, entry["faction"])
 		character_view.set_match_overlays_visible(false)
+		character_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		character_view.pressed.connect(_open_information.bind(CATEGORY_CHARACTERS, entry_id))
 		view = character_view
 	elif category == CATEGORY_GAME_CARDS:
@@ -551,8 +585,12 @@ func _create_entry_view(entry: Dictionary) -> void:
 	# 当前牌面缩放根；组件悬停动画只改变自身局部缩放，不覆盖图鉴的基础显示比例。
 	var scale_root: Node2D = Node2D.new()
 	scale_root.scale = Vector2.ONE * float(entry["scale"])
+	if category == CATEGORY_CHARACTERS:
+		scale_root.scale.y *= CHARACTER_ASPECT
 	(entry["slot"] as Control).add_child(scale_root)
 	scale_root.add_child(view)
+	if category == CATEGORY_CHARACTERS:
+		SECTION.fit_portrait(view, CHARACTER_ASPECT)
 	if category == CATEGORY_OPPORTUNITIES:
 		(view as OpportunityCardView).configure(entry["definition"], true)
 	entry["view"] = view
@@ -604,13 +642,15 @@ func _apply_filter_and_layout() -> void:
 		var matches_query: bool = normalized_query.is_empty() or str(entry.get("search_text", "")).contains(normalized_query)
 		# 当前条目固定槽；隐藏后不参与网格行数和滚动高度。
 		var slot: Control = entry.get("slot") as Control
+		if _current_category == CATEGORY_CHARACTERS and not _faction_id.is_empty():
+			matches_query = matches_query and entry["definition"].get("faction", "") == _faction_id
 		if slot != null:
 			slot.visible = matches_query
 		if matches_query:
 			visible_entries.append(entry)
 	_empty_label.visible = visible_entries.is_empty()
 	_grid_scroll.visible = not visible_entries.is_empty()
-	_result_count_label.text = "共 %d 项" % _entries.size() if normalized_query.is_empty() else "显示 %d / %d 项" % [visible_entries.size(), _entries.size()]
+	_result_count_label.text = "共 %d 项" % _entries.size() if normalized_query.is_empty() and (_current_category != CATEGORY_CHARACTERS or _faction_id.is_empty()) else "显示 %d / %d 项" % [visible_entries.size(), _entries.size()]
 	if visible_entries.is_empty():
 		_grid_content.custom_minimum_size = Vector2(1.0, 1.0)
 		_refresh_view_loading()
@@ -645,7 +685,7 @@ func _apply_filter_and_layout() -> void:
 	var row_count: int = ceili(float(visible_entries.size()) / float(column_count))
 	_grid_content.custom_minimum_size = Vector2(
 		1.0,
-		row_count * item_size.y + maxi(row_count - 1, 0) * vertical_gap
+		row_count * item_size.y + maxi(row_count - 1, 0) * vertical_gap + SECTION.END_INSET
 	)
 	_refresh_view_loading()
 
@@ -674,6 +714,8 @@ func _open_information(category_id: String, entry_id: String) -> void:
 		information = _resolve_game_card_information(entry_id)
 	elif category_id == CATEGORY_OPPORTUNITIES:
 		information = _resolve_opportunity_information(entry_id)
+	elif category_id == "guide":
+		information = {"title":"卡牌图鉴说明", "description":"武将牌　查看势力、体力与技能。可按势力筛选。\n\n游戏牌　查看牌名、类别与使用规则。\n\n机缘牌　查看品质、效果与关联技能。\n\n各分类分别保留搜索词，返回主页后重置。"}
 	if information.is_empty():
 		return
 	_information_title.text = str(information.get("title", "卡牌资料"))
@@ -782,6 +824,7 @@ func _show_character_information(character_id: String) -> void:
 		"wooden_ox_storage_count":0,
 	}
 	_information_character_view = PLAYER_TARGET_VIEW_SCENE.instantiate() as PlayerTargetView
+	_information_character_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_information_character_card_area.add_child(_information_character_view)
 	_information_character_view.scale = Vector2.ONE * information_character_card_scale
 	_information_character_view.configure_snapshot(character_snapshot, character_definition, false, faction_definition)
@@ -1061,6 +1104,8 @@ func _clear_entries() -> void:
 
 ## 刷新三个分类按钮的当前主题交互样式；选中页使用强调边框和持续按下态。
 func _refresh_category_button_styles() -> void:
+	_factions.visible = _current_category == CATEGORY_CHARACTERS
+	%AllCardsSideListTitle.get_node("Category").text = SECTION.CAPTIONS[_current_category]
 	for category_button: Button in [_characters_tab_button, _game_cards_tab_button, _opportunities_tab_button]:
 		MENU_STYLE.apply_interaction_button(
 			category_button,
@@ -1068,6 +1113,7 @@ func _refresh_category_button_styles() -> void:
 			BattleUIStyle.get_color("accent") if category_button.button_pressed else BattleUIStyle.get_color("border"),
 			category_button.button_pressed
 		)
+		SECTION.tab(category_button)
 
 
 ## 为搜索输入框应用当前主题常态与焦点样式；文本选择区使用半透明强调色。
@@ -1128,3 +1174,33 @@ func _unhandled_input(event: InputEvent) -> void:
 		MobileKeyboardGuard.release_text_focus_and_hide(get_viewport())
 		close_requested.emit()
 	get_viewport().set_input_as_handled()
+
+## 只从已排序的当前武将条目取势力，数据库重载后自动清除失效筛选。
+func _populate_factions() -> void:
+	_factions.clear()
+	_factions.add_item("全部势力")
+	_factions.set_item_metadata(0, "")
+	# 去重映射保留首次出现的顺序，索引直接用于恢复当前选项。
+	var indices := {"":0}
+	for entry: Dictionary in _entries:
+		# 无势力的条目仍可在全部列表中找到。
+		var key := str(entry["definition"].get("faction", ""))
+		if not indices.has(key):
+			indices[key] = _factions.item_count
+			_factions.add_item(str(entry["faction"].get("display_name", key)))
+			_factions.set_item_metadata(indices[key], key)
+	if not indices.has(_faction_id):
+		_faction_id = ""
+	_factions.select(indices[_faction_id])
+
+
+## 筛选与搜索取交集，复用既有滚动与按需创建流程。
+func _choose_faction(index: int) -> void:
+	_faction_id = str(_factions.get_item_metadata(index))
+	_grid_scroll.scroll_vertical = 0
+	_queue_filter_and_layout()
+
+
+## 说明沿用详情模态，统一处理返回键和焦点。
+func _open_guide() -> void:
+	_open_information("guide", "")

@@ -50,7 +50,7 @@ theme_override_constants/margin_bottom = 20
 
 [node name="LobbyVBox" type="VBoxContainer" parent="LanLobbyFrame/LobbyMargin"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 8
 
 [node name="LanLobbyTitle" type="Label" parent="LanLobbyFrame/LobbyMargin/LobbyVBox"]
 unique_name_in_owner = true
@@ -63,12 +63,13 @@ horizontal_alignment = 1
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
-text = "创建房间，或输入房主的局域网 IPv4 地址加入。"
+text = "加入房间时请输入房主的局域网 IPv4 地址。"
 horizontal_alignment = 1
 vertical_alignment = 1
 autowrap_mode = 2
 
 [node name="LobbyDivider" type="HSeparator" parent="LanLobbyFrame/LobbyMargin/LobbyVBox"]
+visible = false
 layout_mode = 2
 
 [node name="LanConnectionForm" type="VBoxContainer" parent="LanLobbyFrame/LobbyMargin/LobbyVBox"]
@@ -152,7 +153,7 @@ custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 size_flags_horizontal = 3
 secret = true
-placeholder_text = "创建时设置，加入时填写；可留空"
+placeholder_text = "选填"
 max_length = 32
 
 [node name="CustomIdentityRow" type="HBoxContainer" parent="LanLobbyFrame/LobbyMargin/LobbyVBox/LanConnectionForm"]
@@ -172,7 +173,7 @@ custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_default_cursor_shape = 2
-text = "开启后按空位布局自选身份（创建房间时生效）"
+text = "按座位选择身份"
 
 [node name="FixedSeatRow" type="HBoxContainer" parent="LanLobbyFrame/LobbyMargin/LobbyVBox/LanConnectionForm"]
 layout_mode = 2
@@ -191,7 +192,7 @@ custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_default_cursor_shape = 2
-text = "开启后大厅位置固定决定对局座位（默认每次开局随机打乱座位）"
+text = "沿用大厅座位顺序"
 
 [node name="SeatCompensationRow" type="HBoxContainer" parent="LanLobbyFrame/LobbyMargin/LobbyVBox/LanConnectionForm"]
 unique_name_in_owner = true
@@ -212,7 +213,7 @@ custom_minimum_size = Vector2(0, 38)
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_default_cursor_shape = 2
-text = "开启后按开局座次追加初始手牌与体力上限（仅胜者为王，创建房间时生效）"
+text = "按座次增加初始手牌与体力上限"
 
 [node name="ConnectionButtons" type="HBoxContainer" parent="LanLobbyFrame/LobbyMargin/LobbyVBox/LanConnectionForm"]
 layout_mode = 2
@@ -236,7 +237,8 @@ text = "加入房间"
 
 [node name="LanLeaveButton" type="Button" parent="LanLobbyFrame/LobbyMargin/LobbyVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(176, 44)
 layout_mode = 2
+size_flags_horizontal = 4
 mouse_default_cursor_shape = 2
 text = "返回主菜单"

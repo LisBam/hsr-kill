@@ -1,6 +1,13 @@
 class_name OnlineSettingsPanel
 extends Control
 
+## 联机资料与图鉴共用的静态框饰。
+const SECTION := preload("res://scripts/ui/menu_section_art.gd")
+## 单个选中标记随选中槽移动，缓存重建时一并释放。
+var _current_frame: TextureRect
+## 金框外扩量，避免覆盖武将名称和牌边。
+const FRAME_PAD := 5.0
+
 ## 局外样式工厂；只改变菜单表现，正式牌面与战斗界面保持独立。
 const MENU_STYLE: Script = preload("res://scripts/ui/menu_visual_style.gd")
 
@@ -139,6 +146,7 @@ func _ready() -> void:
 	_view_loader.bind(_avatar_scroll, _loading_cover, _create_avatar_entry_view)
 	_backdrop.visible = false
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_selected_avatar_label.reparent(_player_name_input.get_parent(), false)
 	_player_name_input.max_length = GameSettings.MAX_ONLINE_PLAYER_NAME_LENGTH
 	_player_name_input.select_all_on_focus = false
 	_save_button.pressed.connect(_save_and_close)
@@ -202,6 +210,19 @@ func refresh_ui_style() -> void:
 	_apply_line_edit_style(_player_name_input)
 	MENU_STYLE.apply_interaction_button(_save_button, BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true)
 	MENU_STYLE.apply_interaction_button(_cancel_button, BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false)
+	SECTION.section(_panel, _side_list, _detail_panel, _side_list_title, true)
+	SECTION.tab(_profile_section_button, true)
+	SECTION.field(_player_name_input, false)
+	for label: Label in [%OnlineAvatarLabel, %OnlinePlayerNameLabel, _selected_avatar_label]:
+		label.add_theme_color_override("font_color", SECTION.ART.GOLD)
+		SECTION.ART.bold(label)
+	# 联机底板在布局内部，向下补齐面板底边并保持按钮居中。
+	var paper := SECTION.ART.texture(SECTION.ART.PAPER)
+	paper.expand_margin_bottom = 4
+	paper.expand_margin_top = 4
+	paper.content_margin_right = 30
+	_action_panel.add_theme_stylebox_override("panel", paper)
+	SECTION.ART.actions(_save_button, _cancel_button, "SAVE & RETURN")
 	for avatar_view_variant: Variant in _avatar_views.values():
 		# 当前武将形象牌面；只刷新主题颜色，临时选择与布局保持不变。
 		var avatar_view: PlayerTargetView = avatar_view_variant as PlayerTargetView
@@ -254,7 +275,7 @@ func _rebuild_avatar_options() -> void:
 		var avatar_slot: Control = Control.new()
 		avatar_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		avatar_slot.size = scaled_card_size
-		avatar_slot.position = _resolve_avatar_slot_position(character_index, scaled_card_size)
+		avatar_slot.position = _resolve_avatar_slot_position(character_index, scaled_card_size) + Vector2.DOWN * FRAME_PAD
 		avatar_slot.set_meta("character_id", character_id)
 		avatar_slot.set_meta("character_index", character_index)
 		avatar_slot.set_meta("definition", character_definition)
@@ -266,9 +287,10 @@ func _rebuild_avatar_options() -> void:
 	# 实际显示列数；武将不足一行时按真实数量收紧内容并保持整体居中。
 	var visible_column_count: int = mini(character_ids.size(), avatar_columns)
 	# 全部候选占用宽高；供 CenterContainer 居中滚动内容。
+	_build_current_frame(scaled_card_size)
 	_avatar_content.custom_minimum_size = Vector2(
 		visible_column_count * scaled_card_size.x + maxi(visible_column_count - 1, 0) * avatar_horizontal_gap,
-		row_count * scaled_card_size.y + maxi(row_count - 1, 0) * avatar_vertical_gap
+		row_count * scaled_card_size.y + maxi(row_count - 1, 0) * avatar_vertical_gap + FRAME_PAD * 2
 	)
 	_update_avatar_selection()
 
@@ -304,10 +326,12 @@ func _create_avatar_view(avatar_slot: Control) -> void:
 	# 当前正式武将牌；组件只渲染静态资料并发出点击，不创建玩家或对局状态。
 	var avatar_view: PlayerTargetView = PLAYER_TARGET_VIEW_SCENE.instantiate() as PlayerTargetView
 	avatar_view.scale = Vector2.ONE * avatar_card_scale
+	avatar_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	avatar_view.configure_snapshot(avatar_snapshot, character_definition, false, faction_definition)
 	# 先配置再入树，使_ready直接呈现最终快照，避免先创建默认牌面再全量重绘。
 	avatar_slot.add_child(avatar_view)
 	# 列表拖动手势；武将牌 Node2D 会拦截滚轮外的拖动，开启后才能在形象列表中纵向滚动。
+	avatar_view.set_match_overlays_visible(false)
 	avatar_view.set_scroll_gesture_enabled(true)
 	avatar_view.scroll_gesture_moved.connect(_on_avatar_scroll_gesture_moved)
 	avatar_view.pressed.connect(_select_avatar.bind(character_id))
@@ -367,6 +391,10 @@ func _update_avatar_selection() -> void:
 		var avatar_view: PlayerTargetView = _avatar_views[character_id] as PlayerTargetView
 		if avatar_view.is_target_selected != (character_id == _selected_character_id):
 			avatar_view.set_target_state(false, character_id == _selected_character_id)
+	for entry: Dictionary in _avatar_entries:
+		if entry["id"] == _selected_character_id:
+			_current_frame.position = (entry["slot"] as Control).position - Vector2.ONE * FRAME_PAD
+			break
 	_selected_avatar_label.text = "当前形象：%s" % GameDatabase.resolve_character_name(_selected_character_id)
 
 
@@ -442,3 +470,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if visible and event.is_action_pressed("ui_cancel"):
 		_cancel_and_close()
 		get_viewport().set_input_as_handled()
+
+## 选中框属于滚动内容并穿透鼠标，延迟创建武将插画时也不会拦截手势。
+func _build_current_frame(card_size: Vector2) -> void:
+	_current_frame = SECTION.ART.ornament(_avatar_content, preload("res://assets/ui/menu/selected.svg"), Rect2(Vector2.ZERO, card_size + Vector2.ONE * FRAME_PAD * 2))
+	_current_frame.z_index = 5
+	SECTION.ART.caption(_current_frame, "CURRENT", Rect2(0, card_size.y - 29, _current_frame.size.x, 12), 9, SECTION.ART.GOLD).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	SECTION.ART.caption(_current_frame, "当前形象", Rect2(0, card_size.y - 17, _current_frame.size.x, 19), 13, SECTION.ART.GOLD).horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

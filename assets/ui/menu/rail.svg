@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2520" height="168" viewBox="0 0 2520 168">
+<defs>
+<linearGradient id="iron" x2="0.14" y2="1">
+<stop stop-color="#1a1a1a"/>
+<stop offset=".55" stop-color="#212124"/>
+<stop offset="1" stop-color="#1e1d1c"/>
+</linearGradient>
+</defs>
+<rect x="1.5" y="1.5" width="2517" height="165" rx="19" fill="url(#iron)" stroke="#8f826a" stroke-width="3"/>
+<g stroke="#a69473" stroke-width="2" opacity=".48" fill="none">
+<path d="M34 11H2486q0 23 23 23V134q-23 0 -23 23H34q0 -23 -23 -23V34q23 0 23 -23Z"/>
+<circle cx="2230" cy="210" r="160" opacity=".23"/>
+<circle cx="2230" cy="210" r="205" opacity=".23"/>
+<circle cx="2230" cy="210" r="283" opacity=".23"/>
+<path d="M2110 14L2300 156M2202 153L2356 13M2220 12L2271 156" opacity=".26"/>
+</g>
+<path transform="translate(18 18) scale(0.8)" fill="#8e8067" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(18 150) scale(0.8)" fill="#8e8067" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(2502 18) scale(0.8)" fill="#8e8067" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(2502 150) scale(0.8)" fill="#8e8067" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+</svg>

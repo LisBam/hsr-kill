@@ -1,6 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/online_lobby_panel.gd" id="1_lobby"]
+
+[ext_resource type="Texture2D" path="res://assets/素材/主菜单背景/渲染图.png" id="2_carriage"]
 
 [node name="OnlineLobbyPanel" type="Control"]
 unique_name_in_owner = true
@@ -13,6 +15,18 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_lobby")
+
+[node name="LobbyCarriage" type="TextureRect" parent="."]
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+texture = ExtResource("2_carriage")
+expand_mode = 1
+stretch_mode = 6
+self_modulate = Color(0.81, 0.79, 0.76, 1)
 
 [node name="OnlineLobbyBackground" type="ColorRect" parent="."]
 unique_name_in_owner = true
@@ -62,27 +76,32 @@ vertical_alignment = 1
 
 [node name="OnlineLobbySeatArea" type="Control" parent="OnlineLobbySurface"]
 unique_name_in_owner = true
-layout_mode = 0
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = 24.0
 offset_top = 56.0
-offset_right = 954.0
-offset_bottom = 530.0
+offset_right = -278.0
+offset_bottom = -150.0
 mouse_filter = 2
 
 [node name="OnlineLobbyChatPanel" type="PanelContainer" parent="OnlineLobbySurface"]
 unique_name_in_owner = true
-layout_mode = 0
+layout_mode = 1
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
 offset_left = 24.0
-offset_top = 550.0
-offset_right = 1208.0
-offset_bottom = 660.0
+offset_top = -142.0
+offset_right = -24.0
+offset_bottom = -18.0
 
 [node name="ChatMargin" type="MarginContainer" parent="OnlineLobbySurface/OnlineLobbyChatPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 12
-theme_override_constants/margin_top = 6
-theme_override_constants/margin_right = 12
-theme_override_constants/margin_bottom = 6
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 11
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 11
 
 [node name="ChatVBox" type="VBoxContainer" parent="OnlineLobbySurface/OnlineLobbyChatPanel/ChatMargin"]
 layout_mode = 2
@@ -96,7 +115,7 @@ text = "大厅聊天"
 
 [node name="OnlineLobbyChatHistory" type="RichTextLabel" parent="OnlineLobbySurface/OnlineLobbyChatPanel/ChatMargin/ChatVBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 42)
+custom_minimum_size = Vector2(0, 32)
 layout_mode = 2
 size_flags_vertical = 3
 scroll_active = true
@@ -116,18 +135,21 @@ max_length = 200
 
 [node name="OnlineLobbyChatSendButton" type="Button" parent="OnlineLobbySurface/OnlineLobbyChatPanel/ChatMargin/ChatVBox/ChatInputRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(92, 36)
+custom_minimum_size = Vector2(128, 36)
 layout_mode = 2
 mouse_default_cursor_shape = 2
 text = "发送"
 
 [node name="OnlineLobbyControlPanel" type="PanelContainer" parent="OnlineLobbySurface"]
 unique_name_in_owner = true
-layout_mode = 0
-offset_left = 978.0
-offset_top = 88.0
-offset_right = 1208.0
-offset_bottom = 520.0
+layout_mode = 1
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -254.0
+offset_top = 76.0
+offset_right = -24.0
+offset_bottom = -166.0
 
 [node name="ControlMargin" type="MarginContainer" parent="OnlineLobbySurface/OnlineLobbyControlPanel"]
 layout_mode = 2

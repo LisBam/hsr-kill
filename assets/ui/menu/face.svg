@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="484" viewBox="0 0 520 484">
+<defs>
+<linearGradient id="paper" x2="0.5" y2="1">
+<stop stop-color="#f2efe6"/>
+<stop offset=".55" stop-color="#f8f5ec"/>
+<stop offset="1" stop-color="#f3efe5"/>
+</linearGradient>
+</defs>
+<path d="M0 484V24Q0 0 24 0H496Q520 0 520 24V484Z" fill="url(#paper)"/>
+<g fill="none" stroke="#cbbba0" stroke-width="1.7">
+<path d="M14 484V38A24 24 0 0 0 38 14H482A24 24 0 0 0 506 38V484" stroke="#bda886" stroke-width="3"/>
+<path d="M23 484V23H497V484 M359 23A170 170 0 0 0 497 169M414 23A88 88 0 0 0 497 108M23 395A150 150 0 0 1 152 484M387 484A116 116 0 0 1 497 390" opacity=".75"/>
+<g transform="translate(260 275)">
+<circle r="152" stroke-width="3" stroke="#beaa8a"/>
+<circle r="141" stroke-dasharray="4 3"/>
+<circle r="167"/>
+<g transform="rotate(0)">
+<path d="M-16 -151L0 -181L16 -151Z" fill="#f6f2e7"/>
+<path d="M-6 -156L0 -170L6 -156Z" stroke="none" fill="#c9b798"/>
+<path d="M-25 -84Q-9 -103 0 -129Q9 -103 25 -84" opacity=".55"/>
+<circle cx="118" cy="118" r="6" fill="#cdbda4" stroke="none"/>
+</g>
+<g transform="rotate(90)">
+<path d="M-16 -151L0 -181L16 -151Z" fill="#f6f2e7"/>
+<path d="M-6 -156L0 -170L6 -156Z" stroke="none" fill="#c9b798"/>
+<path d="M-25 -84Q-9 -103 0 -129Q9 -103 25 -84" opacity=".55"/>
+<circle cx="118" cy="118" r="6" fill="#cdbda4" stroke="none"/>
+</g>
+<g transform="rotate(180)">
+<path d="M-16 -151L0 -181L16 -151Z" fill="#f6f2e7"/>
+<path d="M-6 -156L0 -170L6 -156Z" stroke="none" fill="#c9b798"/>
+<path d="M-25 -84Q-9 -103 0 -129Q9 -103 25 -84" opacity=".55"/>
+<circle cx="118" cy="118" r="6" fill="#cdbda4" stroke="none"/>
+</g>
+<g transform="rotate(270)">
+<path d="M-16 -151L0 -181L16 -151Z" fill="#f6f2e7"/>
+<path d="M-6 -156L0 -170L6 -156Z" stroke="none" fill="#c9b798"/>
+<path d="M-25 -84Q-9 -103 0 -129Q9 -103 25 -84" opacity=".55"/>
+<circle cx="118" cy="118" r="6" fill="#cdbda4" stroke="none"/>
+</g>
+</g>
+</g>
+<path transform="translate(22 22) scale(0.9)" fill="#c2ad89" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(498 22) scale(0.9)" fill="#c2ad89" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(384 105) scale(1.4)" fill="#c2ad89" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(444 151) scale(1.3)" fill="#c2ad89" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<path transform="translate(420 422) scale(0.9)" fill="#c2ad89" stroke="none" d="M0 -10 Q1 -1 10 0 Q1 1 0 10 Q-1 1 -10 0 Q-1 -1 0 -10"/>
+<circle cx="436" cy="84" r="5" fill="#d4c5ac" stroke="none"/>
+<circle cx="111" cy="430" r="5" fill="#d4c5ac" stroke="none"/>
+</svg>
