@@ -107,5 +107,16 @@ func _run() -> void:
 			await RenderingServer.frame_post_draw
 			DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.godot/character_card_review"))
 			get_viewport().get_texture().get_image().save_png("res://.godot/character_card_review/%s.png" % style_id)
+			# 牌名首字应保持水平，中心与旋转后的菱形重合。
+			var zone := _cards[0].get_node("PublicZone") as JudgmentZoneView
+			zone.configure(["言", "美", "闪"])
+			zone.show()
+			await RenderingServer.frame_post_draw
+			for index in range(3):
+				# 背景绕中心旋转，文字使用独立的水平标签。
+				var diamond := zone.get_child(index * 2) as Panel
+				var letter := zone.get_child(index * 2 + 1) as Label
+				_check(is_equal_approx(diamond.rotation, PI / 4) and letter.get_rect().get_center().is_equal_approx(diamond.position + diamond.pivot_offset), "judgment marker alignment %s %s %s" % [letter.get_rect(), diamond.position, diamond.pivot_offset])
+			get_viewport().get_texture().get_image().save_png("res://.godot/character_card_review/judgment.png")
 	print("CHARACTER_CARD_PRESENTATION_%s failures=%d" % ["OK" if _failures == 0 else "FAIL", _failures])
 	get_tree().quit(0 if _failures == 0 else 1)

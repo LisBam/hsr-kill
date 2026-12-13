@@ -13,10 +13,10 @@ extends Control
 @export_range(0.0, 24.0, 1.0) var marker_gap: float = 6.0
 
 ## 判定牌首字的字体尺寸；默认12像素适配22像素菱形，运行时通常无需动态修改。
-@export_range(8, 20, 1) var marker_font_size: int = 12
+@export_range(8, 20, 1) var marker_font_size: int = 11
 
 ## 判定菱形的底色；默认使用暖黑色维持牌桌高对比度，仅影响表现。
-@export var marker_background_color: Color = Color("2d2924f2")
+@export var marker_background_color: Color = Color("17191ff5")
 
 ## 判定菱形的边框颜色；默认使用亮金色标识公开判定牌，仅影响表现。
 @export var marker_border_color: Color = Color("d4aa54")
@@ -68,9 +68,9 @@ func get_marker_rect(card_index: int) -> Rect2:
 
 ## 按当前活动 UI 风格刷新判定菱形配色；牌名数组与公开顺序保持不变。
 func refresh_ui_style() -> void:
-	marker_background_color = BattleUIStyle.get_color("panel", marker_background_color)
+	# 使用导出的深色底，避免浅色主题面板压低字色对比度。
 	marker_border_color = BattleUIStyle.get_color("accent", marker_border_color)
-	marker_text_color = BattleUIStyle.get_color("text_primary", marker_text_color)
+	marker_text_color = Typography.LIGHT
 	_refresh_markers()
 
 
@@ -109,18 +109,20 @@ func _refresh_markers() -> void:
 		add_child(diamond_panel)
 		# 当前判定牌首字标签；文字保持水平，不随背景菱形旋转。
 		var initial_label: Label = Label.new()
-		initial_label.position = Vector2(marker_x, 0.0)
-		initial_label.size = Vector2.ONE * marker_size
 		initial_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		initial_label.text = _first_character(display_names[card_index])
 		initial_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		initial_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		initial_label.add_theme_font_override("font", Typography.SEMIBOLD)
 		initial_label.add_theme_font_size_override("font_size", marker_font_size)
 		initial_label.add_theme_color_override("font_color", BattleUIStyle.get_color("zone_abolished_text") if _abolished else marker_text_color)
-		initial_label.add_theme_color_override("font_shadow_color", BattleUIStyle.get_color("health_shadow"))
+		initial_label.add_theme_color_override("font_shadow_color", Color.TRANSPARENT)
 		initial_label.add_theme_constant_override("shadow_offset_x", 1)
 		initial_label.add_theme_constant_override("shadow_offset_y", 1)
 		add_child(initial_label)
+		# 字体和主题生效后按实际尺寸对齐，避免默认字号撑高标签后向下偏移。
+		initial_label.size = Vector2.ONE * marker_size
+		initial_label.position = diamond_panel.position + diamond_panel.pivot_offset - initial_label.size * 0.5
 	visible = _abolished or not _card_names.is_empty()
 
 

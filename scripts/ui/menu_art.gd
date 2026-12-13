@@ -110,6 +110,7 @@ static func dialog(host: PanelContainer, title: Label, inset: int = 8) -> void:
 static func paper_check(check: CheckBox) -> void:
 	check.add_theme_icon_override("checked", preload("res://assets/ui/menu/checked.svg"))
 	check.add_theme_icon_override("unchecked", preload("res://assets/ui/menu/unchecked.svg"))
+	check.add_theme_icon_override("unchecked_disabled", preload("res://assets/ui/menu/unchecked.svg"))
 	check.add_theme_color_override("font_pressed_color", BRONZE)
 
 

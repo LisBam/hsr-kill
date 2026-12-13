@@ -31,9 +31,10 @@ func _draw() -> void:
 	# 当前是否已启用自动标记；父复选框不存在时安全按未勾选绘制。
 	var is_checked: bool = _check_box != null and _check_box.button_pressed
 	# 已选背景色；保持高不透明度以遮住默认主题的淡色勾选图标，同时不影响右侧文字可读性。
-	var fill_color: Color = Color(BattleUIStyle.get_color("action_button"), 0.96) if is_checked else Color(BattleUIStyle.get_color("panel"), 0.94)
+	var fill_color: Color = Color(BattleUIStyle.get_color("action_button"), 0.96) if is_checked else Color.TRANSPARENT
 	# 指示框样式；窄圆角与主题边框确保两套风格下的未选状态都清晰可见。
 	var indicator_style: StyleBoxFlat = BattleUIStyle.make_panel(fill_color, border_color, int(border_width), 3)
+	indicator_style.draw_center = is_checked
 	indicator_style.shadow_size = 0
 	indicator_style.content_margin_left = 0.0
 	indicator_style.content_margin_top = 0.0
