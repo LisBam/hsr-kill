@@ -30,6 +30,17 @@ func _run() -> void:
 	host.state.players.append(player)
 	# 从牌桌取得真实组件，防止只验证孤立动画却漏接正式信号。
 	var view = table.get("_skill_cut_in")
+	# 用两张实际全幅画覆盖不同视口和动画各阶段，检查屏幕边界与原画比例。
+	for character_id: String in ["jialahe", "yinlang"]:
+		# 以源纹理为准，换图后仍验证实际宽高比。
+		var art := load(GameDatabase.get_full_image_path(character_id)) as Texture2D
+		for ratio: float in [16.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0, 0.75]:
+			for frame in range(61):
+				# 归一化的矩形居中显示，两轴均须在单位视口内。
+				var extent: Vector2 = view._fit_extent(ratio, art.get_size().aspect(), frame / 60.0)
+				if extent.x > 1.0 or extent.y > 1.0 or not is_equal_approx(extent.aspect() * ratio, art.get_size().aspect()):
+					_fail("cut_in_bounds_%s_%d" % [character_id, frame])
+					return
 	host.voice_presentation_requested.connect(func(data: Dictionary) -> void: _events.append(str(data.kind)))
 	# 开启自动演出的技能，公开和提交复用一份凭证。
 	var skill := GameDatabase.create_skill("lunhui")
@@ -59,7 +70,11 @@ func _run() -> void:
 		return
 	# 外部暂停模拟战报，演出自然结束后不能解除战报暂停。
 	var other := host.acquire_gameplay_pause("cut_in_external")
-	await get_tree().create_timer(view.duration_seconds * 2.0 + 0.35, true).timeout
+	await get_tree().create_timer(1.45, true).timeout
+	if not view.visible or view._title != "补缀":
+		_fail("cut_in_hold_too_short")
+		return
+	await get_tree().create_timer(0.55, true).timeout
 	if view.visible or host.gameplay_pause_service.get_active_reasons() != ["cut_in_external"]:
 		_fail("cut_in_queue_release")
 		return

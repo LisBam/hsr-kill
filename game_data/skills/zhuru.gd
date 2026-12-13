@@ -56,6 +56,9 @@ const AI_NEEDS_CHOICE_PENALTY: float = -0.5
 ## 本局是否已经结算过开局组合；防止重开、读档恢复或纯规则测试重复派发 gameStart 时多发一份技能。
 var _applied_game_start: bool = false
 
+## 开局开窗时的单次语音凭证，默认空。确认时复用以免重复起播，取消时丢弃。
+var _opening_voice: Dictionary = {}
+
 
 ## 写入技能静态信息；玩家可见描述严格保持需求提供的原文。
 func _init() -> void:
@@ -89,6 +92,7 @@ func _on_game_start(_event: RuleEvent) -> void:
 	if owner == null or not owner.alive or owner.out_of_game:
 		return
 	_applied_game_start = true
+	_opening_voice = play_skill_audio()
 	_open_compose_window(ZhuruComposePools.KIND_JINCHENG, owner_player_id)
 
 
@@ -120,6 +124,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		return false
 	# 取消：准备阶段取消表示不发动；组合窗口取消表示本次组合作废（不产生任何技能）。
 	if not response.confirmed:
+		if kind == CHOICE_KIND_COMPOSE:
+			_opening_voice = {}
 		return true
 	if kind == CHOICE_KIND_TARGET:
 		_continue_target_step(response)
@@ -136,7 +142,8 @@ func _continue_target_step(response: ChoiceResponse) -> void:
 	var target_id: int = int(response.target_ids[0])
 	# 组合类别；目标为主演时给收益池（进程），否则给代价池（缺陷）。
 	var pool_kind: String = ZhuruComposePools.KIND_JINCHENG if bool(host.call("is_starring_role", target_id)) else ZhuruComposePools.KIND_QUEXIAN
-	_open_compose_window(pool_kind, target_id)
+	announce_activation({"target_id":target_id, "grant_target_id":target_id, "pool_kind":pool_kind})
+	_open_compose_window(pool_kind, target_id, true)
 
 
 ## 组合窗口第二步：解析组合结果并把新技能授予目标角色。
@@ -149,14 +156,14 @@ func _continue_compose_step(context: Dictionary, response: ChoiceResponse) -> vo
 	var segments: PackedStringArray = control_id.split(CONTROL_SEPARATOR)
 	if segments.size() != COMPOSE_CONTROL_FIELD_COUNT:
 		return
-	_grant_composed_skill(int(context.get("grant_target_id", -1)), str(context.get("pool_kind", "")), segments[2], segments[3])
+	_grant_composed_skill(int(context.get("grant_target_id", -1)), str(context.get("pool_kind", "")), segments[2], segments[3], bool(context.get("zhuru_activated", false)))
 
 
 ## 打开组合窗口；每栏按权威随机源抽取 OFFERING_SIZE 个候选，同时把完整池交给界面供「展开全部」使用。
 ##
 ## 【随机为什么必须走控制器】随机提供项会改变玩家可选内容，直接调用 randi() 会让回放与联机无法复现。
 ## `pick_random_distinct_keys` 每次抽取都写入 random_history，读档重放时按同一顺序重放即可得到同一批候选。
-func _open_compose_window(pool_kind: String, grant_target_id: int) -> void:
+func _open_compose_window(pool_kind: String, grant_target_id: int, activated: bool = false) -> void:
 	if pool_kind.is_empty() or grant_target_id < 0:
 		return
 	# 时机池全部键；顺序即数据池声明顺序，界面展开全部时保持同一顺序。
@@ -176,15 +183,16 @@ func _open_compose_window(pool_kind: String, grant_target_id: int) -> void:
 		MatchController.YINLANG_WINDOW_CONTEXT_KEY:MatchController.YINLANG_WINDOW_INJECT,
 		"pool_kind":pool_kind,
 		"grant_target_id":grant_target_id,
+		"zhuru_activated":activated,
 		"timing_offering":timing_offering,
 		"effect_offering":effect_offering,
 		"ai_candidate_control_ids":_build_ai_shortlist(pool_kind, timing_offering, effect_offering),
 	}
-	request_free_control_selection("【注入】组合技能", "左栏选择时机、右栏选择效果，确认后由目标角色获得该技能", MatchController.YINLANG_COMPOSE_CHOICE_TYPE, true, compose_context)
+	request_free_control_selection("【注入】组合技能", "左栏选择时机、右栏选择效果，确认后由目标角色获得该技能", MatchController.YINLANG_COMPOSE_CHOICE_TYPE, not activated, compose_context)
 
 
 ## 组合并授予一项技能实例；写入运行时配置与动态正文，使新实例立刻按组合结果生效。
-func _grant_composed_skill(grant_target_id: int, pool_kind: String, timing_key: String, effect_key: String) -> void:
+func _grant_composed_skill(grant_target_id: int, pool_kind: String, timing_key: String, effect_key: String, activated: bool = false) -> void:
 	if host == null or grant_target_id < 0 or pool_kind.is_empty():
 		return
 	# 双重复核；权威侧已校验过一次，这里再校验是因为本函数也可能被内部调用（例如测试直接构造组合结果）。
@@ -195,7 +203,8 @@ func _grant_composed_skill(grant_target_id: int, pool_kind: String, timing_key: 
 	# 授予前已安装的实例键集合；授予后做差集即可精确定位新实例。
 	var keys_before: Array = host.call("get_installed_skill_keys", grant_target_id) as Array
 	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
-	var presentation: Dictionary = log_skill({"target_id":grant_target_id})
+	var presentation: Dictionary = _opening_voice
+	_opening_voice = {}
 	# 新实例的运行时配置；必须在授予时一并写入，否则安装阶段读不到配置（会订阅不到任何时机）。
 	var runtime_data: Dictionary = {ComposedSkillBase.RUNTIME_KEY_TIMING:timing_key, ComposedSkillBase.RUNTIME_KEY_EFFECT:effect_key}
 	# 实例键；由控制器在同一处完成「分配实例键 → 写配置 → 安装」，因此这里拿到的一定是已生效的实例。
@@ -206,7 +215,9 @@ func _grant_composed_skill(grant_target_id: int, pool_kind: String, timing_key: 
 		return
 	# 动态正文；严格等于「锁定技，<时机>，<效果>。每回合限一次。」，按实例键写入以便多份实例各自显示。
 	host.call("set_skill_display_description", grant_target_id, instance_key, ZhuruComposePools.compose_description(_timing_text(timing_key), _effect_text(pool_kind, effect_key)))
-	announce_activation({"grant_target_id":grant_target_id, "pool_kind":pool_kind, "timing_key":timing_key, "effect_key":effect_key, "instance_key":instance_key}, presentation)
+	# 准备阶段已在目标确认时发动，只有开局分支在此提交。
+	if not activated:
+		announce_activation({"target_id":grant_target_id, "grant_target_id":grant_target_id, "pool_kind":pool_kind, "timing_key":timing_key, "effect_key":effect_key, "instance_key":instance_key}, presentation)
 
 
 ## 返回时机键对应的玩家可见文本；键非法时回落到键本身，保证正文永远可读而不是空字符串。

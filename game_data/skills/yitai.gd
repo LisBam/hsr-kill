@@ -69,6 +69,9 @@ const AI_COPY_TYPE_BONUS: Dictionary = {"trick":2.0, "equipment":1.0, "basic":0.
 ## 当前造牌内容身份；默认-1无请求，只查询宿主的实际内容寿命，取消或换将后不需要独立恢复标志。
 var _mint_sequence_id: int = -1
 
+## 是否有已发动但尚未提交的造牌窗口。默认关闭，权威确认只允许消费一次。
+var _mint_pending: bool = false
+
 
 ## 写入技能静态信息；玩家可见描述严格保持需求提供的原文。
 ## 「限定技」出现在正文开头，SkillDefinition 据此自动标记 limited，无需显式声明。
@@ -119,7 +122,12 @@ func activate(context: Dictionary = {}) -> String:
 		CONTEXT_KEY_COPYABLE_CARDS:_build_copyable_card_options(),
 		"ai_candidate_control_ids":_build_ai_shortlist(),
 	}
-	request_free_control_selection("【以太】创造卡牌", "输入牌名并选择花色、点数与要复制的牌，确认后该牌进入你的手牌", MatchController.YINLANG_MINT_CHOICE_TYPE, true, mint_context)
+	if _mint_pending or not has_available_intrinsic_use():
+		return "【以太】是限定技，本局已经发动过。"
+	# 点击即发动，输入错误由请求层拒绝，保留当前窗口重试。
+	_mint_pending = true
+	announce_activation()
+	request_free_control_selection("【以太】创造卡牌", "输入牌名并选择花色、点数与要复制的牌，确认后该牌进入你的手牌", MatchController.YINLANG_MINT_CHOICE_TYPE, false, mint_context)
 	return ""
 
 
@@ -129,9 +137,10 @@ func activate(context: Dictionary = {}) -> String:
 func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	if str(context.get("kind", "")) != CHOICE_KIND_MINT or response == null:
 		return false
-	if not response.confirmed:
+	if not response.confirmed or not _mint_pending:
 		return true
-	_execute_mint(str(response.control_id))
+	_mint_pending = false
+	_execute_mint(str(response.control_id), true)
 	return true
 
 
@@ -172,8 +181,8 @@ func _on_phase_after(_event: RuleEvent) -> void:
 ## **提交路径**上。同一个出牌阶段里只要第二次收到已确认的造牌响应（窗口被重复提交、网络重放、
 ## 回放重放、事件调度重跑同一步），提交路径就会再执行一次造牌；它不查额度，限定技就会在一个
 ## 出牌阶段里造出第二张牌。因此「一局一次」必须同时由发动入口与效果落地处各自把关。
-func _execute_mint(control_id: String) -> bool:
-	if not has_available_intrinsic_use() or bool(host.call("is_rule_sequence_pending", _mint_sequence_id)):
+func _execute_mint(control_id: String, activated: bool = false) -> bool:
+	if (not activated and not has_available_intrinsic_use()) or bool(host.call("is_rule_sequence_pending", _mint_sequence_id)):
 		host.call("add_log", "【以太】是限定技，本局已经发动过，不能再创造卡牌。")
 		return false
 	if not control_id.begins_with(MINT_CONTROL_PREFIX):
@@ -198,7 +207,9 @@ func _execute_mint(control_id: String) -> bool:
 			if sequence.effect_result == null or not bool(sequence.effect_result.result.get("success", false)):
 				host.call("add_log", "【以太】未能创造卡牌：%s" % str(host.call("get_card_name_rejection_reason", custom_name)))
 				return
-			announce_activation({"minted_card_uid":int(sequence.effect_result.result.card_uid), "custom_name":custom_name, "suit":suit, "rank":rank, "source_definition_id":source_definition_id})
+			# 直接携带参数的动作没有打开窗口，只有该路径需要在此提交。
+			if not activated:
+				announce_activation({"minted_card_uid":int(sequence.effect_result.result.card_uid), "custom_name":custom_name, "suit":suit, "rank":rank, "source_definition_id":source_definition_id})
 	])
 	return _mint_sequence_id >= 0
 

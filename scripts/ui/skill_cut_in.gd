@@ -3,8 +3,25 @@ extends CanvasLayer
 ## 监听公开表现，按顺序播放立绘。没有图时不创建可见遮罩、不申请暂停。
 ## 录屏 30 FPS 下从剪影到标题消失共约 20 帧。秒数支持运行时调整，正值越大动作越慢。
 @export_range(0.1, 5.0, 0.01) var duration_seconds: float = 20.0 / 30.0
+## 停留倍率，默认延长至原来的 1.5 倍。运行时可调，1 恢复原速，不改变入退场速度。
+@export_range(1.0, 4.0, 0.05) var hold_multiplier: float = 1.5
+## 标题完全展开时进入停留段，比例相对于原动画。
+const HOLD_START := 0.25
+## 立绘开始缩回时结束停留段，与着色器的退场起点一致。
+const HOLD_END := 0.68
 ## 立绘在标准画幅中的宽度比例，默认保留两侧光晕。运行时可调，增大会裁掉更多上下边缘。
-@export_range(0.1, 1.5, 0.01) var portrait_width: float = 0.85
+## 实际宽度还受高度和动画峰值约束，运行时增大到上限后也不会裁边。
+@export_range(0.1, 1.0, 0.01) var portrait_width: float = 0.85
+## 最大画幅占比，首帧四周至少留出 1% 的视口空间。
+const FRAME_LIMIT := 0.98
+## 入场额外放大比例，同时用于计算原图需要预留的空间。
+const ENTRY_SCALE := 0.12
+## 入场缓动指数，越大越快落定。
+const ENTRY_POWER := 10.0
+## 停留期间的缓慢推近幅度。
+const PUSH_SCALE := 0.046
+## 退场时收缩的比例，与透明度同步。
+const EXIT_SCALE := 0.27
 ## 叠放在牌桌浮层上方，避免技能选择遮住画面。
 const PRESENTATION_LAYER := 96
 ## 标准设计画布，所有标题像素值按短边等比换算。
@@ -99,7 +116,11 @@ func _start_next() -> void:
 
 
 func _process(delta: float) -> void:
-	_phase += delta / maxf(duration_seconds, 0.1)
+	# 将动画进度换算到拉长后的时间轴，跨越边界的帧只减速落在停留段内的部分。
+	var extra := maxf(hold_multiplier - 1.0, 0.0)
+	# 按基础时长归一化的累计时间，含本帧经过的完整时间。
+	var elapsed := _phase + clampf(_phase - HOLD_START, 0.0, HOLD_END - HOLD_START) * extra + delta / maxf(duration_seconds, 0.1)
+	_phase = elapsed - clampf((elapsed - HOLD_START) / (1.0 + extra), 0.0, HOLD_END - HOLD_START) * extra
 	if _phase < 1.0:
 		_refresh()
 	elif _queue.is_empty():
@@ -110,13 +131,20 @@ func _process(delta: float) -> void:
 
 ## 屏幕可在演出时缩放，宽屏按标准高度限制裁切。
 func _refresh() -> void:
-	# 相对视口的画幅宽高比，非零下限用于最小化窗口。
-	var ratio := maxf(_screen.size.aspect(), 0.01)
-	# 宽画幅不额外放大主体，窄画幅按可用宽度收缩。
-	var width := portrait_width * minf(1.0, DESIGN_SIZE.aspect() / ratio)
-	_effect.set_shader_parameter("extent", Vector2(width, width * ratio / _aspect))
+	if _screen.size.x <= 0 or _screen.size.y <= 0:
+		return
+	_effect.set_shader_parameter("extent", _fit_extent(_screen.size.aspect(), _aspect, _phase))
 	_effect.set_shader_parameter("phase", _phase)
 	_caption.queue_redraw()
+
+
+## 返回当前帧占视口的宽高比例。先按原图两轴中更紧的一轴适配，再在预留范围内缩放。
+func _fit_extent(ratio: float, art_ratio: float, progress: float) -> Vector2:
+	# 归一化宽度上限，同时确保完整高度能容纳在视口中。
+	var width := minf(portrait_width, FRAME_LIMIT * minf(1.0, art_ratio / ratio) / (1.0 + ENTRY_SCALE))
+	# 延续剪影落定、推近、缩回的节奏，限制峰值以免调整参数后超屏。
+	var zoom := 1.0 + ENTRY_SCALE * pow(1.0 - progress, ENTRY_POWER) + PUSH_SCALE * progress - EXIT_SCALE * smoothstep(HOLD_END, 0.82, progress)
+	return Vector2(width, width * ratio / art_ratio) * minf(zoom, 1.0 + ENTRY_SCALE)
 
 
 ## 技能名从左侧滑入并晚于立绘淡出。
@@ -129,7 +157,7 @@ func _draw_caption() -> void:
 	var area := _caption.size / unit
 	_caption.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * unit)
 	# 标题在第 2 帧开始出现，到第 5 帧落定。
-	var enter := smoothstep(0.04, 0.25, _phase)
+	var enter := smoothstep(0.04, HOLD_START, _phase)
 	# 独立退场，立绘收回后仍显示几帧技能名。
 	var alpha := enter * (1.0 - smoothstep(0.87, 1.0, _phase))
 	# 标题相对屏幕左下定位。

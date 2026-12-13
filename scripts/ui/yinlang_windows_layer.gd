@@ -179,6 +179,7 @@ func show_request(choice_data: Dictionary) -> void:
 		_compose_view = YinlangComposeView.new()
 		_view_holder.add_child(_compose_view)
 		_compose_view.configure(context)
+		_compose_view._cancel_button.visible = bool(choice_data.get("allow_cancel", true))
 		_compose_view.submitted.connect(_on_view_submitted)
 		_compose_view.cancelled.connect(_on_view_cancelled)
 	else:
@@ -187,6 +188,7 @@ func show_request(choice_data: Dictionary) -> void:
 		_mint_view = YinlangMintView.new()
 		_view_holder.add_child(_mint_view)
 		_mint_view.configure(context)
+		_mint_view._cancel_button.visible = bool(choice_data.get("allow_cancel", true))
 		_mint_view.submitted.connect(_on_view_submitted)
 		_mint_view.cancelled.connect(_on_view_cancelled)
 	visible = true
@@ -251,6 +253,8 @@ func _on_view_submitted(control_id: String) -> void:
 
 ## 转发视图取消；同样只收起外观，取消被拒绝时可以直接重新显示同一条请求。
 func _on_view_cancelled() -> void:
+	if (_compose_view != null and not _compose_view._cancel_button.visible) or (_mint_view != null and not _mint_view._cancel_button.visible):
+		return
 	# 本次取消对应的请求序号；收起外观不会清空它，仍随信号交给牌桌。
 	var submitted_request_id: int = _request_id
 	_motion.depart(false, _shade.color)

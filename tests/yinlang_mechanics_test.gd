@@ -298,10 +298,19 @@ func _test_free_control_protocol() -> bool:
 ## 开局组合：gameStart 必须开出一个组合窗口，且只给持有者自己组合【进程】。
 func _test_inject_game_start() -> bool:
 	_reset_state(3)
+	# 开局语音必须先于玩家输入，提交与重复派发都不应重播。
+	var voices: Array[String] = []
+	# 仅捕获注入语音，避免将其他表现计入。
+	var capture := func(data: Dictionary) -> void:
+		if data.kind == "skill" and data.skill_id == ZHURU_SKILL_ID:
+			voices.append(data.character_id)
+	_controller.voice_presentation_requested.connect(capture)
 	# 开局前不应存在任何组合技能实例。
 	if not _controller.get_skill_instances(0, JINCHENG_SKILL_ID).is_empty():
 		return _fail("composed_preinstalled")
 	_controller._emit_rule_timing("gameStart", -1, -1, -1)
+	if voices != [YINLANG_CHARACTER_ID]:
+		return _fail("zhuru_opening_voice_missing")
 	# 当前待处理请求；必须是自由控制项类型的组合窗口。
 	var window_error: String = _require_window(MatchController.YINLANG_COMPOSE_CHOICE_TYPE)
 	if not window_error.is_empty():
@@ -347,6 +356,9 @@ func _test_inject_game_start() -> bool:
 	_controller._emit_rule_timing("gameStart", -1, -1, -1)
 	if not _controller._pending_card_choice.is_empty():
 		return _fail("gamestart_not_idempotent")
+	_controller.voice_presentation_requested.disconnect(capture)
+	if voices.size() != 1:
+		return _fail("zhuru_opening_voice_repeated")
 	if _controller.get_skill_instances(0, JINCHENG_SKILL_ID).size() != 1:
 		return _fail("gamestart_duplicate_instances")
 	return true
@@ -354,6 +366,10 @@ func _test_inject_game_start() -> bool:
 
 ## 准备阶段：主演目标拿到【进程】，非主演目标拿到【缺陷】；取消时不产生任何技能。
 func _test_inject_prepare_phase_pools() -> bool:
+	_reset_state(3)
+	_controller._emit_rule_timing("phaseZhunbeiBegin", 0, 0, -1)
+	if not _submit_control("", false) or not _controller.state.get_player(0).skill_history.is_empty():
+		return _fail("prepare_cancel_before_commit")
 	_reset_state(3)
 	# 先把本人设为主演；准备阶段选择自己时必须给出进程池。
 	_controller.set_starring_role(0)
@@ -368,6 +384,8 @@ func _test_inject_prepare_phase_pools() -> bool:
 		return _fail("prepare_targets=%s" % [candidates])
 	if not _submit_targets([0]):
 		return _fail("prepare_target_submit_rejected")
+	if _controller.state.get_player(0).skill_history.size() != 1:
+		return _fail("prepare_not_committed")
 	# 主演目标 → 进程池。
 	if not _require_window(MatchController.YINLANG_COMPOSE_CHOICE_TYPE).is_empty():
 		return _fail("prepare_starring_window_missing")
@@ -376,11 +394,12 @@ func _test_inject_prepare_phase_pools() -> bool:
 	if str(starring_context.get("pool_kind", "")) != ZhuruComposePools.KIND_JINCHENG:
 		return _fail("prepare_starring_pool=%s" % str(starring_context.get("pool_kind", "")))
 	# 取消组合窗口：不得产生任何技能实例。
-	if not _submit_control("", false):
-		return _fail("prepare_compose_cancel_rejected")
+	if _submit_control("", false) or _controller._pending_card_choice.is_empty():
+		return _fail("prepare_compose_cancel_accepted")
 	if not _controller.get_skill_instances(0, JINCHENG_SKILL_ID).is_empty() or not _controller.get_skill_instances(0, QUEXIAN_SKILL_ID).is_empty():
 		return _fail("prepare_cancel_granted_skill")
 	# 清除主演后选择他人：必须给出缺陷池，并把技能授予被选中的角色。
+	_reset_state(3)
 	_controller.starring_role_service.clear_starring()
 	_controller._emit_rule_timing("phaseZhunbeiBegin", 0, 0, -1)
 	if not _submit_targets([1]):
@@ -647,10 +666,21 @@ func _test_aether_mint_window() -> bool:
 	# 以太是限定技；必须处于自己的出牌阶段才可发动。
 	if not _controller.can_activate_skill(0, YITAI_SKILL_ID):
 		return _fail("yitai_not_activatable")
+	# 捕获造牌前的公开表现，重试与成功提交均不应重播。
+	var events: Array[String] = []
+	# 仅统计以太本身的语音和立绘，忽略其他联动。
+	var capture := func(data: Dictionary) -> void:
+		if data.get("skill_id") == YITAI_SKILL_ID:
+			events.append(data.kind)
+	_controller.voice_presentation_requested.connect(capture)
 	if not _controller.activate_skill(0, YITAI_SKILL_ID):
 		return _fail("yitai_activate_rejected")
+	if events != ["skill", "skill_cut_in"]:
+		return _fail("mint_activation_timing")
 	if not _require_window(MatchController.YINLANG_MINT_CHOICE_TYPE).is_empty():
 		return _fail("mint_window_missing")
+	if _submit_control("", false) or _controller.get_skill_instance(0, YITAI_SKILL_ID).has_available_intrinsic_use():
+		return _fail("mint_not_committed")
 	# 请求上下文；必须携带已有牌名快照、长度上限与可复制牌列表。
 	var context: Dictionary = _controller._pending_card_choice.get("context", {}) as Dictionary
 	if (context.get("existing_card_names", []) as Array).is_empty():
@@ -702,6 +732,9 @@ func _test_aether_mint_window() -> bool:
 	# 限定技额度必须已经消耗；再次发动必须失败。
 	if _controller.can_activate_skill(0, YITAI_SKILL_ID):
 		return _fail("yitai_quota_not_consumed")
+	_controller.voice_presentation_requested.disconnect(capture)
+	if events != ["skill", "skill_cut_in"]:
+		return _fail("mint_repeated_presentation")
 	# 同一出牌阶段内的重复落地：即使有人把第二条「已确认」的造牌响应再送进技能一次
 	# （窗口被重复提交、网络重放、回放重放、事件调度重跑同一步），也不得造出第二张牌。
 	# 这条断言覆盖的是**效果落地处自己的额度复核**——发动入口的拦截管不到提交路径。
@@ -908,7 +941,11 @@ func _test_window_layer() -> bool:
 			"effect_offering":effect_offering,
 		},
 	}
+	compose_request["allow_cancel"] = false
 	layer.show_request(compose_request)
+	layer._on_view_cancelled()
+	if not layer.visible or layer._compose_view._cancel_button.visible:
+		return _fail("forced_compose_cancel")
 	if not layer.visible or not layer.is_showing_request(41):
 		return _fail("compose_window_not_shown")
 	# 组合窗口结构：两栏各两个按钮，而不是可滚动的候选列表；副标题必须为空。
