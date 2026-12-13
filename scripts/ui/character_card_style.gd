@@ -6,6 +6,20 @@ extends RefCounted
 ## 纸金卡框使用主框6像素/0.24透明度、小徽记0.20透明度柔影，减轻浅色桌面上的黑晕。
 ## 小型信息面的阴影半径；默认3像素避免窄牌面上的多层阴影糊成黑块。
 const BADGE_SHADOW_SIZE: int = 3
+## 势力徽章与名条共用的灰度底图，按势力上色。
+const SEAL := preload("res://assets/ui/battle/general_seal.svg")
+## 名条末端保留交织纹，拉伸仅作用于竖直段。
+const RIBBON := preload("res://assets/ui/battle/general_ribbon.svg")
+## 名条按逻辑尺寸绘制，显示时保留底端十四个逻辑像素。
+const TAIL := 14.0
+## 贴图采样倍率，影响九宫格切片位置。
+const SOURCE_SCALE := 1.0
+## 牌背覆盖层独立于武将立绘，透明度由牌面控制。
+const REVERSE := preload("res://assets/ui/battle/general_reverse.svg")
+## 左下角手牌数切角框。
+const COUNTER := preload("res://assets/ui/battle/general_counter.svg")
+
+
 ## 主牌框的阴影半径；默认8像素形成清晰悬浮边缘，不扩大输入区域。
 const BODY_SHADOW_SIZE: int = 6
 ## 姓名底色的压暗比例；默认0.42形成深色珐琅，保留不同势力的色相。
@@ -63,3 +77,17 @@ static func refine(style: StyleBoxFlat, role: StringName) -> void:
 			style.border_color = style.border_color.lerp(style.bg_color, BADGE_BORDER_BLEND)
 			style.bg_color.a = 1.0
 			style.border_color.a = 1.0
+
+
+## 清空内容边距，避免贴图切片影响文字最小尺寸。
+static func plate(texture: Texture2D, tint: Color = Color.WHITE) -> StyleBoxTexture:
+	# 每张牌单独持有着色参数，贴图资源共享。
+	var box := StyleBoxTexture.new()
+	box.texture = texture
+	box.modulate_color = tint
+	box.set_content_margin_all(0)
+	if texture == RIBBON:
+		box.texture_margin_bottom = TAIL * SOURCE_SCALE
+		box.expand_margin_top = TAIL
+		box.expand_margin_bottom = TAIL
+	return box

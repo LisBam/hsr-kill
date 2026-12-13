@@ -18,6 +18,10 @@ extends Node2D
 @export_range(0.0, 0.4, 0.01) var hover_seconds: float = 0.18
 ## 渐层绘制分段数；默认20段避免依赖shader及额外纹理资源。
 const SHADE_STEPS: int = 20
+## 常态双层金框与右上星角，交互态让出外沿以显示目标描边。
+const FRAME := preload("res://assets/ui/battle/general_rim.svg")
+## 大于一像素时沿外圈补画状态色，防止金框遮挡目标高亮。
+var state_width: int = 1
 ## 顶底饰线的横向安全区；默认30像素避开姓名、身份、体力与手牌角标。
 const RAIL_SIDE_INSET: float = 30.0
 ## 金属刻线的宽度；默认0.8逻辑像素，在原生牌面尺寸下保持细致。
@@ -110,6 +114,16 @@ func _draw() -> void:
 			# 当前渐层窄条；严格限制在原插画矩形内。
 			var band: Rect2 = Rect2(Vector2(_artwork_bounds.position.x, _artwork_bounds.end.y - shade_height + shade_height * float(step) / float(SHADE_STEPS)), Vector2(_artwork_bounds.size.x, shade_height / float(SHADE_STEPS)))
 			draw_rect(band, Color(_surface_color.darkened(SHADE_DARKENING), shade_alpha * fraction * fraction))
+	draw_texture_rect(FRAME, Rect2(Vector2.ZERO, _card_size), false)
+	if state_width > 1:
+		_rim.set_corner_radius_all(rim_radius)
+		_rim.set_border_width_all(state_width)
+		_rim.border_color = _trim_color
+		draw_style_box(_rim, Rect2(Vector2.ZERO, _card_size))
+		return
+	_rim.set_border_width_all(1)
+	if _hover_amount <= 0.0:
+		return
 	_rim.set_corner_radius_all(rim_radius)
 	_rim.border_color = Color(_trim_color, rim_alpha + _hover_amount * HOVER_RIM_ALPHA)
 	draw_style_box(_rim, Rect2(Vector2.ONE * rim_inset, _card_size - Vector2.ONE * rim_inset * 2.0))

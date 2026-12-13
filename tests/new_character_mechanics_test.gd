@@ -1393,12 +1393,15 @@ func _test_character_name_line_spacing() -> bool:
 		player_view.queue_free()
 		return _fail("long_name_spacing=%d default=%d line=%s/%d column=%s/%s available=%s" % [compact_spacing, default_line_spacing, compact_line_height, name_font_size, compact_column_height, reference_column_height, available_height])
 	# 逐行标签行高必须与该收紧结果一致，证明实际排版使用了同一行距。
+	# 字体最小高度可大于排版步长，使用相邻字形中心测量实际行距。
+	var previous_center := -1.0
 	for compact_line_variant: Variant in player_view._character_name_line_labels:
 		# 当前单字行；五字名每行都必须等于收紧后的行高。
 		var compact_line: Label = compact_line_variant as Label
-		if not is_equal_approx(compact_line.size.y, compact_line_height):
+		if previous_center >= 0 and not is_equal_approx(compact_line.get_rect().get_center().y - previous_center, compact_line_height):
 			player_view.queue_free()
-			return _fail("long_name_line_height=%s expected=%s" % [compact_line.size.y, compact_line_height])
+			return _fail("long_name_line_height=%s expected=%s" % [compact_line.get_rect().get_center().y - previous_center, compact_line_height])
+		previous_center = compact_line.get_rect().get_center().y
 	# 超长名行距；直接按八字查询，确认收紧到下限后仍然保持最小行高。
 	var overflow_spacing: int = player_view._resolve_character_name_line_spacing(8, default_line_spacing)
 	# 超长名单行实际行高；必须仍然不低于字号，保证相邻字不会相互覆盖。
@@ -1407,7 +1410,9 @@ func _test_character_name_line_spacing() -> bool:
 		player_view.queue_free()
 		return _fail("long_name_min_line=%s/%d spacing=%d" % [overflow_line_height, name_font_size, overflow_spacing])
 	# 八字整列高度；收紧到下限后仍不得溢出竖条。
-	if overflow_line_height * 8.0 > available_height:
+	player_view._refresh_character_name_lines("一二三四五六七八")
+	available_height = name_label.size.y
+	if overflow_line_height * 8.0 > available_height or available_height <= player_view.NAME_MIN_HEIGHT:
 		player_view.queue_free()
 		return _fail("long_name_overflow=%s available=%s" % [overflow_line_height * 8.0, available_height])
 	# 带间隔号的武将名；竖排必须把“·”单独排版为更小字号与更矮行高，压缩它与前后字的纵向距离。
@@ -1429,7 +1434,7 @@ func _test_character_name_line_spacing() -> bool:
 			separator_line_height = separator_line.size.y
 		else:
 			normal_line_height = separator_line.size.y
-	if separator_lines.size() != 5 or separator_line_label == null or not is_equal_approx(normal_line_height, natural_line_height + float(player_view._resolve_character_name_line_spacing(5, default_line_spacing))):
+	if separator_lines.size() != 5 or separator_line_label == null or not is_equal_approx(separator_lines[1].get_rect().get_center().y - separator_lines[0].get_rect().get_center().y, compact_line_height):
 		player_view.queue_free()
 		return _fail("separator_lines=%d separator=%s normal_height=%s" % [separator_lines.size(), separator_line_label != null, normal_line_height])
 	if separator_line_label.get_theme_font_size("font_size") != player_view.character_name_separator_font_size or player_view.character_name_separator_font_size >= name_font_size or separator_line_height >= normal_line_height:
@@ -1439,6 +1444,16 @@ func _test_character_name_line_spacing() -> bool:
 	if separator_column_height >= normal_line_height * 5.0:
 		player_view.queue_free()
 		return _fail("separator_column=%s full=%s" % [separator_column_height, normal_line_height * 5.0])
+	for sample: String in ["一二三四五六七八九十一二三四五六七八九十", "白厄"]:
+		player_view._refresh_character_name_lines(sample)
+		# 首尾字形组成实际文字边界，验证极长名和复用后的短名均在净区居中。
+		var bounds: Rect2 = name_label.get_child(0).get_global_rect().merge(name_label.get_child(-1).get_global_rect())
+		if not name_label.get_global_rect().encloses(bounds) or not bounds.get_center().is_equal_approx(name_label.get_global_rect().get_center()):
+			player_view.queue_free()
+			return _fail("name_bounds=%s banner=%s" % [bounds, name_label.get_global_rect()])
+	if name_label.size.y != player_view.NAME_MIN_HEIGHT:
+		player_view.queue_free()
+		return _fail("name_minimum_not_restored")
 	player_view.queue_free()
 	return true
 

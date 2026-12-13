@@ -23,6 +23,8 @@ const GLINT_SEGMENTS: int = 12
 const GLINT_STYLE: Vector2 = Vector2(0.48, 0.65)
 ## 弧光线宽；默认0.8像素，与外圈形成细小高光。
 const GLINT_WIDTH: float = 0.8
+## 四向刻面顶点与腰部的半径比例，保留空体力的暗色圆槽。
+const GEM_WAIST := 0.32
 ## 亮点相对半径的偏移；默认向左0.27、向上0.32，与弧光共用光源。
 const HIGHLIGHT_OFFSET: Vector2 = Vector2(-0.27, -0.32)
 ## 亮点的提亮比例与透明度；默认0.72和0.82，受导出半径控制覆盖面积。
@@ -59,5 +61,13 @@ func _draw() -> void:
 	draw_circle(center, pip_radius, _tint.darkened(BEZEL_DARKENING.x) if _filled else _tint.lightened(EMPTY_EDGE_LIGHTENING), true, -1.0, true)
 	draw_circle(center, maxf(pip_radius - bezel_width, 0.5), _tint if _filled else _tint.darkened(BEZEL_DARKENING.y), true, -1.0, true)
 	if _filled:
+		# 使用当前体力色的明暗面，伤势变色与护盾配色仍由外层决定。
+		var radius := pip_radius - bezel_width
+		for side: int in range(4):
+			# 相邻两顶点围成一片切面，左上方受光最强。
+			var axis := Vector2.RIGHT.rotated(side * PI * 0.5) * radius
+			# 与主轴垂直的下一顶点用于生成内凹星形腰线。
+			var next := axis.rotated(PI * 0.5)
+			draw_colored_polygon(PackedVector2Array([center, center + axis, center + (axis + next) * GEM_WAIST, center + next]), _tint.lightened(0.42) if side == 2 else _tint.darkened(0.24))
 		draw_arc(center, pip_radius - bezel_width, PI * GLINT_ARC.x, PI * GLINT_ARC.y, GLINT_SEGMENTS, Color(_tint.lightened(GLINT_STYLE.x), GLINT_STYLE.y), GLINT_WIDTH, true)
 		draw_circle(center + HIGHLIGHT_OFFSET * pip_radius, highlight_radius, Color(_tint.lightened(HIGHLIGHT_STYLE.x), HIGHLIGHT_STYLE.y), true, -1.0, true)

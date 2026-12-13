@@ -7,6 +7,12 @@ const SELECTION_FEEDBACK: Script = preload("res://scripts/ui/selection_feedback.
 const CARD_STYLE: Script = preload("res://scripts/ui/character_card_style.gd")
 ## 体力珠纯表现组件；原Label继续承担数值语义和字体排版。
 const HEALTH_PIP_FINISH: Script = preload("res://scripts/ui/character_health_pip.gd")
+## 徽章下方净文字区的最小高度，短名共用相同长度的名条。
+const NAME_MIN_HEIGHT := 68.0
+## 长名上下各留四个逻辑像素，避免字形紧贴尾饰。
+const NAME_PADDING := 4.0
+## 牌背副标字号，使用紧凑的英文署名。
+const BACK_CAPTION_SIZE := 7
 ## 独立的牌面饰线与悬停高光；只接收宿主解析后的几何和主题色。
 @onready var _card_finish: Node2D = $CardFinish
 ## 候选归属条高度；默认26像素，只用于只读抓将归属，不影响对局公开区。
@@ -810,6 +816,7 @@ func _refresh_visual_state() -> void:
 	_artwork_placeholder.add_theme_color_override("font_color", BattleUIStyle.readable_ink(background_color))
 	# 原画局部调色不会改变根节点的离场/非法目标透明度，也不会压暗身份与体力；换主题时显式复位。
 	_artwork_rect.self_modulate = BattleUIStyle.get_color("player_artwork_tint", Color.WHITE)
+	_card_finish.state_width = border_width
 	_card_finish.configure(card_size, Rect2(_artwork_rect.position, _artwork_rect.size), border_color, background_color, BattleUIStyle.on_dark(), _artwork_rect.visible, float(UIStyleRegistry.get_value(BattleUIStyle.get_active_style_id(), "player_artwork_edge_shade", 0.0)))
 	_refresh_card_back_style()
 	_refresh_card_back_overlay()
@@ -1099,7 +1106,13 @@ func _refresh_character_name_lines(character_name: String) -> void:
 		line_heights.append(line_height)
 		total_height += line_height
 	# 逐行绘制起点；整列高于竖条时从顶部开始，避免名字被裁掉上半部分。
-	var current_y: float = maxf((_character_name_label.size.y - total_height) * 0.5, 0.0)
+	_character_name_label.position.y = _faction_badge_label.get_rect().end.y
+	# 以手牌数顶部为下界，预留固定尾饰与间隙，不受计数是否显示影响。
+	var available := _hand_count_label.position.y - _character_name_label.position.y - CARD_STYLE.TAIL - NAME_PADDING
+	_character_name_label.size.y = clampf(total_height + NAME_PADDING * 2, NAME_MIN_HEIGHT, available)
+	# 仅极长名触及下界时等比缩放各行，保持姓名完整。
+	var fit := minf(1.0, (available - NAME_PADDING * 2) / total_height)
+	var current_y: float = maxf((_character_name_label.size.y - total_height * fit) * 0.5, 0.0)
 	# 文字配色；与其他覆盖层共用主题主文字色。
 	var name_color: Color = BattleUIStyle.on_dark()
 	# 阴影参数；沿用容器 Label 的主题覆盖，保持与旧版竖排完全一致的描边观感。
@@ -1125,10 +1138,11 @@ func _refresh_character_name_lines(character_name: String) -> void:
 		# 先按最终字体与字号入树，再写入位置与行高：
 		# Control.size 会被“最小尺寸”钳制，而 Label 的最小尺寸由当前字体度量决定，顺序颠倒会得到默认字体的错误行高。
 		_character_name_label.add_child(line_label)
-		line_label.position = Vector2(0.0, current_y)
 		line_label.size = Vector2(_character_name_label.size.x, line_heights[index])
+		line_label.scale = Vector2.ONE * fit
+		line_label.position = Vector2(_character_name_label.size.x * (1.0 - fit) * 0.5, current_y + (line_heights[index] - line_label.size.y) * fit * 0.5)
 		_character_name_line_labels.append(line_label)
-		current_y += line_heights[index]
+		current_y += line_heights[index] * fit
 
 
 ## 根据公开快照更新牌面覆盖文字；缺少角色配置时仍保留稳定玩家名称与体力信息。
@@ -1164,7 +1178,7 @@ func _refresh_decade_overlay(character_definition: Dictionary = {}) -> void:
 	_hover_player_name_label.text = str(_player_snapshot.get("display_name", "玩家"))
 	_hover_player_name_label.add_theme_color_override("font_color", BattleUIStyle.on_dark())
 	_hand_count_label.text = str(int(_player_snapshot.get("hand_count", 0)))
-	_hand_count_label.add_theme_color_override("font_color", BattleUIStyle.on_dark())
+	_hand_count_label.add_theme_color_override("font_color", Typography.GOLD)
 	_identity_badge_label.visible = _match_overlays_visible
 	_hand_count_label.visible = _match_overlays_visible
 	_refresh_auto_managed_label()
@@ -1191,20 +1205,13 @@ func _refresh_decade_overlay(character_definition: Dictionary = {}) -> void:
 	_faction_badge_label.add_theme_color_override("font_color", BattleUIStyle.on_dark())
 	_faction_badge_label.tooltip_text = ""
 	# 势力徽记样式；清空通用面板的大内边距，保证紧凑圆徽中的单字完整显示。
-	var faction_badge_style: StyleBoxFlat = BattleUIStyle.make_panel(faction_color.darkened(0.28), faction_color.lightened(0.36), 1, 14)
-	faction_badge_style.content_margin_left = 0.0
-	faction_badge_style.content_margin_top = 0.0
-	faction_badge_style.content_margin_right = 0.0
-	faction_badge_style.content_margin_bottom = 0.0
-	CARD_STYLE.refine(faction_badge_style, &"faction")
+	# 列车使用暖金，其他势力延续各自的代表色。
+	var trim := Color("dfbd86") if faction_short_name == "列" else faction_color.lightened(0.42)
+	var faction_badge_style: StyleBoxTexture = CARD_STYLE.plate(CARD_STYLE.SEAL, trim)
 	_faction_badge_label.add_theme_stylebox_override("normal", faction_badge_style)
+	_faction_badge_label.add_theme_color_override("font_color", trim.lightened(0.6))
 	# 武将名竖条样式；使用势力色并保留1像素内边距，让二至四字武将名保持居中。
-	var name_banner_style: StyleBoxFlat = BattleUIStyle.make_panel(faction_color.darkened(0.38), faction_color.lightened(0.24), 1, 3)
-	name_banner_style.content_margin_left = 1.0
-	name_banner_style.content_margin_top = 1.0
-	name_banner_style.content_margin_right = 1.0
-	name_banner_style.content_margin_bottom = 1.0
-	CARD_STYLE.refine(name_banner_style, &"name")
+	var name_banner_style: StyleBoxTexture = CARD_STYLE.plate(CARD_STYLE.RIBBON, trim)
 	_character_name_label.add_theme_stylebox_override("normal", name_banner_style)
 	# 身份徽记背景色；从活动主题面板色取得后强制完全不透明，旧场景中的半透明资源不能覆盖运行时规范。
 	var identity_badge_background: Color = BattleUIStyle.get_color("player_identity_background", BattleUIStyle.get_color("panel"))
@@ -1219,14 +1226,10 @@ func _refresh_decade_overlay(character_definition: Dictionary = {}) -> void:
 	identity_badge_style.content_margin_right = 0.0
 	identity_badge_style.content_margin_bottom = 0.0
 	CARD_STYLE.refine(identity_badge_style, &"identity")
+	identity_badge_style.corner_detail = 1
 	_identity_badge_label.add_theme_stylebox_override("normal", identity_badge_style)
 	# 手牌数角标样式；朱红底与金边对应参考图左下角的高对比数字徽记。
-	var hand_badge_style: StyleBoxFlat = BattleUIStyle.make_panel(BattleUIStyle.get_color("hand_badge_background"), BattleUIStyle.get_color("hand_badge_border"), 1, 3)
-	hand_badge_style.content_margin_left = 0.0
-	hand_badge_style.content_margin_top = 0.0
-	hand_badge_style.content_margin_right = 0.0
-	hand_badge_style.content_margin_bottom = 0.0
-	CARD_STYLE.refine(hand_badge_style, &"hand")
+	var hand_badge_style: StyleBoxTexture = CARD_STYLE.plate(CARD_STYLE.COUNTER)
 	_hand_count_label.add_theme_stylebox_override("normal", hand_badge_style)
 	# 体力框样式；背景与描边跟随主题，红黄绿体力圆点继续表达玩法语义。
 	var health_frame_style: StyleBoxFlat = BattleUIStyle.make_panel(BattleUIStyle.get_color("health_frame_background"), BattleUIStyle.get_color("health_frame_border"), 1, roundi(health_frame_bottom_right_radius))
@@ -1235,6 +1238,7 @@ func _refresh_decade_overlay(character_definition: Dictionary = {}) -> void:
 	health_frame_style.content_margin_right = 2.0
 	health_frame_style.content_margin_bottom = 2.0
 	CARD_STYLE.refine(health_frame_style, &"health")
+	health_frame_style.corner_detail = 1
 	_health_frame_background.add_theme_stylebox_override("panel", health_frame_style)
 	_refresh_health_pips(safe_hp, max_hp, shield)
 	_refresh_equipment_rows()
@@ -1598,17 +1602,22 @@ func _refresh_card_back_style() -> void:
 	if not is_node_ready() or _card_back == null:
 		return
 	# 武将牌背外框；与实体卡牌牌背共享主题语义但保持武将牌自身尺寸。
-	var card_back_style: StyleBoxFlat = BattleUIStyle.make_inset_panel(BattleUIStyle.get_color("card_back_background"), BattleUIStyle.get_color("border"), 2, 6)
+	var card_back_style: StyleBoxTexture = CARD_STYLE.plate(CARD_STYLE.REVERSE)
 	_card_back.add_theme_stylebox_override("panel", card_back_style)
 	# 武将牌背中心面板；通过第二层近黑灰色维持太空舷窗式层次。
 	var card_back_center: Panel = _card_back.get_node("Center") as Panel
-	card_back_center.add_theme_stylebox_override("panel", BattleUIStyle.make_panel(BattleUIStyle.get_color("card_back_center"), BattleUIStyle.get_color("border"), 1, 5))
+	card_back_center.hide()
 	# 武将牌背主标题；保持高对比度但不显示任何角色信息。
 	var card_back_title: Label = _card_back.get_node("Title") as Label
 	card_back_title.add_theme_color_override("font_color", BattleUIStyle.get_color("card_back_title"))
 	# 武将牌背副标题；使用次级色维持主次关系。
 	var card_back_subtitle: Label = _card_back.get_node("Subtitle") as Label
-	card_back_subtitle.add_theme_color_override("font_color", BattleUIStyle.get_color("card_back_subtitle"))
+	card_back_subtitle.text = "H S R   K I L L"
+	card_back_subtitle.add_theme_font_size_override("font_size", BACK_CAPTION_SIZE)
+	card_back_subtitle.position.y = card_back_title.get_rect().end.y - NAME_PADDING
+	card_back_subtitle.size.y = card_back_subtitle.get_minimum_size().y
+	card_back_subtitle.show()
+	card_back_subtitle.add_theme_color_override("font_color", card_back_title.get_theme_color("font_color"))
 
 
 ## 刷新翻面牌背覆盖层的显示与不透明度；牌背始终位于武将插画之上、装备与状态UI之下，
