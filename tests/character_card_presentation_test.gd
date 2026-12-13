@@ -92,6 +92,7 @@ func _run() -> void:
 			_check(not (card.get_node("SelectedTargetMarker") as Label).visible, "selection text reappeared")
 			_check(is_equal_approx((card.get_node("IdentityBadge") as Label).get_theme_stylebox("normal").bg_color.a, 1.0), "identity background is transparent")
 			_check((card.get_node("Artwork") as TextureRect).self_modulate.is_equal_approx(Color.WHITE), "artwork must preserve its original brightness")
+			_check((card.get_node("Artwork") as TextureRect).texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, "portrait minification filter missing")
 			_check(is_zero_approx(float(card.get_node("CardFinish").get("_edge_shade"))) and is_zero_approx(float(card.get_node("CardFinish").get("lower_shade_height"))), "artwork shading must remain disabled")
 			if index == 1:
 				_check((card.get_node("IdentityBadge") as Label).get_theme_color("font_color").is_equal_approx(BattleUIStyle.get_color("player_identity_unknown", BattleUIStyle.get_color("text_secondary"))), "unknown identity lost contrast")
