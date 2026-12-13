@@ -107,7 +107,7 @@ func _on_phase_zhunbei_begin(_event: RuleEvent) -> void:
 			target_ids.append(player.player_id)
 	if target_ids.is_empty():
 		return
-	request_target_selection("选择一名角色获得组合技能（可取消）", target_ids, 1, 1, true, {"kind":CHOICE_KIND_TARGET})
+	request_target_selection("选择一名角色获得组合技能", target_ids, 1, 1, true, {"kind":CHOICE_KIND_TARGET})
 
 
 ## 恢复注入的两段式选择；返回 true 表示本请求由注入消费。

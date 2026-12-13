@@ -153,7 +153,7 @@ func _open_gain_choice_after_interval(context: Dictionary) -> void:
 		_draw_turn_player_and_resume(int(context.get("turn_player_id", -1)))
 		return
 	# 可选获得请求；玩家可选一张并确定，也可直接取消。
-	var selected_uids: Array[int] = request_card_selection("投狭", "请选择获得一张与判定结果花色相同的牌，或取消", candidates, 0, 1, true, {
+	var selected_uids: Array[int] = request_card_selection("投狭", "获得一张与判定牌花色相同的牌", candidates, 0, 1, true, {
 		"kind":"touxia_gain",
 		"turn_number":int(context.get("turn_number", -1)),
 		"turn_player_id":int(context.get("turn_player_id", -1)),

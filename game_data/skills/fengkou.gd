@@ -68,9 +68,9 @@ const ACTIVATION_REPEAT_KEY: String = "repeat_total"
 ## 技能被自身效果移除时的原因标记；写入日志便于回溯技能消失的来源。
 const SKILL_LOST_REASON: String = "fengkou_active"
 ## 第二段的请求提示文本；说明本次会连续获得几张牌。
-const CLAUSE2_PROMPT: String = "请选择一名其他角色，你获得其随机一张手牌"
+const CLAUSE2_PROMPT: String = "选择一名其他角色，随机获得其一张手牌"
 ## 第一段的请求提示文本；说明点确认即弃置整批牌、点取消即放弃本次机会。
-const CLAUSE1_PROMPT: String = "确认即弃置这批刚获得的牌（为【风口】积累一次发动次数），取消则本批次不弃置"
+const CLAUSE1_PROMPT: String = "弃置本次获得的所有牌，增加一次【风口】发动次数"
 ## 确认提交的保底分；远高于任何单张牌面收益，使「是否继续」只由真实收益的小数部分决定。
 const AI_STEP_COMMIT_REWARD: float = 100.0
 ## 第一段每积累一次的期望价值；等价于「将来多偷一张牌」的折算收益。

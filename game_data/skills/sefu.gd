@@ -85,7 +85,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 				# 伤害目标当前装备候选；只包含公开装备区实体。
 				var equipment_candidates: Array[Dictionary] = host.get_equipment_candidates(owner_player_id, selected_target_id)
 				if not equipment_candidates.is_empty():
-					request_card_selection("摄伏", "请选择弃置目标装备区内的一张牌", equipment_candidates, 1, 1, false, {"kind":"sefu_discard_equipment", "target_id":selected_target_id}),
+					request_card_selection("摄伏", "弃置目标装备区内的一张牌", equipment_candidates, 1, 1, false, {"kind":"sefu_discard_equipment", "target_id":selected_target_id}),
 		])
 		return true
 	if choice_kind == "sefu_discard_equipment":

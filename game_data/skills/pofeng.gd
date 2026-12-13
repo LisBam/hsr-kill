@@ -70,7 +70,7 @@ func _on_owner_end_phase_begin(_event: RuleEvent) -> void:
 	var hand_candidates: Array[Dictionary] = host.call("get_hand_candidates", owner_player_id, owner_player_id) as Array[Dictionary]
 	if hand_candidates.is_empty():
 		return
-	request_card_selection("破风", "请选择弃置一张手牌并进行额外回合", hand_candidates, 0, 1, true, {"kind":"pofeng_cost"})
+	request_card_selection("破风", "弃置一张手牌，进行额外回合", hand_candidates, 0, 1, true, {"kind":"pofeng_cost"})
 
 
 ## 恢复破风手牌费用；成功弃牌并登记额外回合后才消费每轮额度与保存目标集合。

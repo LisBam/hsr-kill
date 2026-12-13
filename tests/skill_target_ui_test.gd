@@ -173,7 +173,7 @@ func _run() -> void:
 		"chooser_id":0,
 		"choice_type":"card",
 		"title":"投狭",
-		"prompt":"请选择获得一张与判定结果花色相同的牌，或取消",
+		"prompt":"获得一张与判定牌花色相同的牌",
 		"candidates":[{"uid":802, "owner_id":-1, "zone":"discard_pile", "slot":"", "visible":true, "card_data":discard_candidate_card}],
 		"min_select":0,
 		"max_select":1,

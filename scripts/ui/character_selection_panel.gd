@@ -462,19 +462,19 @@ func _render_header() -> void:
 		var identity_name: String = "先手（红）" if str(_snapshot.get("local_identity", "")) == "red" else "后手（蓝）"
 		var wheel_action_text: String = ""
 		if phase == WheelDuelSelectionService.PHASE_DRAFT:
-			wheel_action_text = "请选择候选武将，本批还需选择%d名" % int(_snapshot.get("remaining_picks_in_batch", 0)) if can_select else "请等待对方选择候选武将"
+			wheel_action_text = "本批还需选择%d名" % int(_snapshot.get("remaining_picks_in_batch", 0)) if can_select else "等待对方选将"
 		elif phase == WheelDuelSelectionService.PHASE_LINEUP:
-			wheel_action_text = "请按顺序选择3名出场武将" if can_select else "阵容已确认，请等待对方"
+			wheel_action_text = "按出场顺序选择3名武将" if can_select else "阵容已确认，等待对方"
 		_title_label.clear()
 		_title_label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
-		_title_label.append_text("你的身份为：%s，%s" % [identity_name, wheel_action_text])
+		_title_label.append_text("%s · %s" % [identity_name, wheel_action_text])
 		_title_label.pop()
 		_status_label.text = ""
 		return
 	if selection_kind == "ai_adjustment":
 		_title_label.clear()
 		_title_label.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
-		_title_label.append_text("请为%s选择武将" % str(_snapshot.get("target_display_name", "AI角色")))
+		_title_label.append_text("为%s选将" % str(_snapshot.get("target_display_name", "AI角色")))
 		_title_label.pop()
 		_status_label.text = ""
 		return
@@ -618,7 +618,7 @@ func _render_candidates() -> void:
 		_confirm_button.visible = not _selected_character_id.is_empty() and bool(_snapshot.get("retains_selected_character", false)) and bool(_snapshot.get("can_select", false))
 		return
 	_confirm_button.visible = true
-	_confirm_button.text = "请选择武将牌"
+	_confirm_button.text = "选择武将"
 	# 本人剩余换将卡；按钮只在随机候选视图、次数大于0且候选未锁定时创建。
 	var replacement_cards_remaining: int = int(_snapshot.get("replacement_cards_remaining", 0))
 	# 不可换将候选；领袖技固定武将由权威服务放入该集合，界面不自行识别技能。
@@ -1436,9 +1436,9 @@ func _update_confirm_state() -> void:
 	var assignment_complete: bool = not requires_assignment or (_selected_seat_number >= 1 and not _selected_identity.is_empty())
 	_confirm_button.disabled = _selected_character_id.is_empty() or not assignment_complete
 	if _selected_character_id.is_empty():
-		_confirm_button.text = "请选择武将牌"
+		_confirm_button.text = "选择武将"
 	elif requires_assignment and not assignment_complete:
-		_confirm_button.text = "请选择座次与身份"
+		_confirm_button.text = "选择座次与身份"
 	else:
 		_confirm_button.text = "确认选择：%s" % GameDatabase.resolve_character_name(_selected_character_id)
 	# 长武将名按可用宽度调整字号，保留星形端饰和完整操作词。

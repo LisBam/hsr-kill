@@ -80,7 +80,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		var recast_context: Dictionary = {"kind":"linghang_recast", "source_player_id":source_player_id}
 		if choice_parent_event_id >= 0:
 			recast_context["choice_parent_event_id"] = choice_parent_event_id
-		request_card_selection_for_player(source_player_id, "领航", "你可重铸一张手牌，或直接取消", candidates, 1, 1, true, recast_context)
+		request_card_selection_for_player(source_player_id, "领航", "重铸一张手牌", candidates, 1, 1, true, recast_context)
 		return true
 	if choice_kind == "linghang_recast":
 		if response.confirmed and response.card_ids.size() == 1:

@@ -71,7 +71,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		if candidates.is_empty():
 			_apply_hunt_target(target_id)
 			return true
-		request_card_selection("幽锋", "请选择弃置目标区域内的一张牌", candidates, 1, 1, false, {"kind":"youfeng_discard", "target_id":target_id})
+		request_card_selection("幽锋", "弃置目标区域内的一张牌", candidates, 1, 1, false, {"kind":"youfeng_discard", "target_id":target_id})
 		return true
 	if response.card_ids.size() != 1:
 		return true

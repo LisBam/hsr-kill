@@ -1692,7 +1692,7 @@ func _on_replay_playback_requested(replay_file_name: String) -> void:
 	if _replay_session_active:
 		return
 	if match_controller.network_gateway.mode != NetworkGateway.Mode.OFFLINE:
-		main_menu.show_replay_playback_error("局域网会话中不能播放回放，请先离开房间。")
+		main_menu.show_replay_playback_error("离开房间后才能播放回放")
 		return
 	# 实际读取目录；测试覆盖优先，正式运行使用存储层默认目录。
 	var replay_directory: String = replay_playback_directory_override if not replay_playback_directory_override.is_empty() else MatchReplayStore.REPLAY_DIRECTORY
@@ -6065,7 +6065,7 @@ func _refresh_ai_character_adjustment_text() -> void:
 	interaction_panel.visible = true
 	selection_label.visible = false
 	selection_label.text = ""
-	interaction_guide_label.text = "请选择需要修改武将的角色" if is_authority_player else "房主调整武将中..."
+	interaction_guide_label.text = "选择要更换武将的角色" if is_authority_player else "房主调整武将中..."
 	use_button.visible = is_authority_player
 	use_button.text = "结束修改"
 	use_button.disabled = not is_authority_player
@@ -6223,7 +6223,7 @@ func _refresh_equipment_action_text() -> void:
 		target_name = _snapshot_character_name(target, "玩家%d" % _selected_target_ids[0])
 	if _active_equipment_action == "equipment_response":
 		selection_label.text = "%s｜已选择%d/%d张手牌" % [equipment_name, _equipment_action_material_uids.size(), required_material_count]
-		interaction_guide_label.text = "请选择装备响应所需的手牌材料"
+		interaction_guide_label.text = "选择用于响应的手牌"
 		use_button.disabled = _equipment_action_material_uids.size() != required_material_count
 		_refresh_component_states()
 		return

@@ -181,7 +181,7 @@ func _on_shanqing_targeted(event: RuleEvent) -> void:
 	var candidates: Array[Dictionary] = host.call("get_opportunity_discard_candidates", owner_player_id, event.target_id) as Array[Dictionary]
 	if candidates.is_empty():
 		return
-	request_card_selection("山倾", "请选择弃置目标区域内的一张牌", candidates, CLUB_DISCARD_COUNT, CLUB_DISCARD_COUNT, false, {"kind":"shanqing_club_discard", "target_id":event.target_id, "parent_card_uid":int(event.data.get("card_uid", -1))})
+	request_card_selection("山倾", "弃置目标区域内的一张牌", candidates, CLUB_DISCARD_COUNT, CLUB_DISCARD_COUNT, false, {"kind":"shanqing_club_discard", "target_id":event.target_id, "parent_card_uid":int(event.data.get("card_uid", -1))})
 
 
 ## 红桃效果：山倾【杀】每次完成正数伤害后，持有者回复与该次最终伤害值相同的体力。

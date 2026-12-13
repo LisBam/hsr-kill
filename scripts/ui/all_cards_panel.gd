@@ -997,7 +997,7 @@ func _resolve_opportunity_information(card_id: String) -> Dictionary:
 			]
 	return {
 		"title":"%s · 机缘" % OpportunityCatalog.get_quality_name(quality_id),
-		"subtitle":"机缘卡｜点击遮罩空白处或关闭按钮返回",
+		"subtitle":"机缘卡",
 		"description":description,
 	}
 
