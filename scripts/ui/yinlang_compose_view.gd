@@ -3,6 +3,10 @@ extends VBoxContainer
 
 ## 局内外壳样式；只组织面板与按钮层次，不改变规则语义色和内容尺寸。
 const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
+## 专属排版与交互外观，按钮仍使用原生 ButtonGroup。
+const STYLE := preload("res://scripts/ui/yinlang/style.gd")
+## 视觉动画仅作用于按钮内部显示面。
+const CHIP := preload("res://scripts/ui/yinlang/chip.gd")
 
 ## 银狼【注入】的组合窗口内容视图。纯 UI 组件：只读取请求上下文里已经准备好的键列表与静态数据池，
 ## 不读取对局状态、不提交规则动作，也不认识「银狼」「注入」以外的任何技能。
@@ -30,7 +34,7 @@ const TIMING_COLUMN_TITLE: String = "时机"
 const EFFECT_COLUMN_TITLE: String = "效果"
 
 ## 候选按钮的最小高度；固定值让两个候选在视觉上等重，不因文本长短而参差不齐。
-const OPTION_BUTTON_HEIGHT: float = 48.0
+const OPTION_BUTTON_HEIGHT: float = 52.0
 
 ## 确定与取消按钮文本。
 const CONFIRM_TEXT: String = "确定"
@@ -111,17 +115,13 @@ func configure(context: Dictionary) -> void:
 ## 按当前活动 UI 风格刷新全部控件配色；科技黑蓝语义只用于本窗口，不污染其他界面。
 func refresh_ui_style() -> void:
 	# 候选按钮的统一底色与描边；选中态在下方单独覆盖，因此这里只处理未选中时的常规外观。
-	for button: Button in _timing_buttons + _effect_buttons:
-		BATTLE_STYLE.apply_interaction_button(button, BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), false)
+	# 常规态由 CHIP 底片负责，主题刷新时沿用当前的动画进度。
 	# 选中态样式；亮青描边 + 网格底，让「已选中的那一个」在四个按钮里一眼可辨。
-	var selected_style: StyleBoxFlat = BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_grid"), BATTLE_STYLE.get_color("tech_accent"), 2, 6)
+	var selected_style := STYLE.ICE
 	for button: Button in _timing_buttons + _effect_buttons:
-		button.add_theme_stylebox_override("pressed", selected_style)
-		button.add_theme_color_override("font_pressed_color", BATTLE_STYLE.get_color("tech_accent"))
-	_preview_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
-	for button: Button in [_confirm_button, _cancel_button]:
-		BATTLE_STYLE.apply_interaction_button(button, BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), button == _confirm_button)
-	_confirm_button.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
+		button.add_theme_color_override("font_pressed_color", selected_style)
+		button.queue_redraw()
+	_preview_label.add_theme_color_override("font_color", STYLE.ICE)
 
 
 ## 建立左右两栏；每栏由标题与纵向排列的候选按钮组成。
@@ -155,8 +155,7 @@ func _build_column(title: String) -> VBoxContainer:
 	var title_label: Label = Label.new()
 	title_label.text = title
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_label.add_theme_font_size_override("font_size", 20)
-	column.add_child(title_label)
+	column.add_child(STYLE.heading(title_label, "TRIGGER" if title == TIMING_COLUMN_TITLE else "PAYLOAD", 18))
 	return column
 
 
@@ -165,8 +164,15 @@ func _build_preview() -> void:
 	_preview_label = Label.new()
 	_preview_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_preview_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_preview_label.add_theme_font_size_override("font_size", 17)
-	add_child(_preview_label)
+	_preview_label.add_theme_font_size_override("font_size", 16)
+	_preview_label.custom_minimum_size.y = 60
+	_preview_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# 预览适当收窄，最长组合的末尾限制语可连续阅读。
+	var preview_margin := MarginContainer.new()
+	preview_margin.add_theme_constant_override("margin_left", 46)
+	preview_margin.add_theme_constant_override("margin_right", 46)
+	preview_margin.add_child(_preview_label)
+	add_child(preview_margin)
 
 
 ## 建立底部操作区；确定在两项都选中前保持禁用。
@@ -176,12 +182,12 @@ func _build_actions() -> void:
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	actions.add_theme_constant_override("separation", 18)
 	add_child(actions)
-	_confirm_button = Button.new()
+	_confirm_button = CHIP.new("confirm", 2, "EXECUTE_INJECTION")
 	_confirm_button.text = CONFIRM_TEXT
 	_confirm_button.disabled = true
 	_confirm_button.pressed.connect(_on_confirm_pressed)
 	actions.add_child(_confirm_button)
-	_cancel_button = Button.new()
+	_cancel_button = CHIP.new("cancel", 3)
 	_cancel_button.text = CANCEL_TEXT
 	_cancel_button.pressed.connect(_on_cancel_pressed)
 	actions.add_child(_cancel_button)
@@ -209,7 +215,9 @@ func _fill_option_buttons(container: VBoxContainer, group: ButtonGroup, keys: Ar
 	var buttons: Array[Button] = []
 	for key: String in keys:
 		# 当前候选按钮；文本取池内原文，缺失时回落到稳定键本身，保证按钮文本永不为空。
-		var button: Button = Button.new()
+		# 按照左右、上下的阅读顺序错峰显现。
+		var is_timing := container == _timing_options_box
+		var button: Button = CHIP.new("timing" if is_timing else "effect", buttons.size() * 2 + (0 if is_timing else 1), key)
 		button.text = _resolve_entry_text(entries, key)
 		button.toggle_mode = true
 		button.button_group = group

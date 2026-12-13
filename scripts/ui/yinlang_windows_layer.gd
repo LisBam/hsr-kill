@@ -2,7 +2,19 @@ class_name YinlangWindowsLayer
 extends Control
 
 ## 可取消的面板入场；只订阅显隐，不延迟关闭、提交或权威状态更新。
-const SURFACE_MOTION: Script = preload("res://scripts/ui/ui_surface_motion.gd")
+const SURFACE_MOTION := preload("res://scripts/ui/yinlang/motion.gd")
+## 专属边框与背景图元。
+const TERMINAL := preload("res://scripts/ui/yinlang/terminal.gd")
+## 两种弹窗共用标题排版。
+const STYLE := preload("res://scripts/ui/yinlang/style.gd")
+## 以 1280×720 为基准，四行表单额外预留列表空间。
+const COMPOSE_SIZE := Vector2(768, 432)
+## 以太固定最小尺寸，列表滚动不撑大窗口。
+const MINT_SIZE := Vector2(768, 554)
+## 独立的展开和退场时钟，不改变逻辑请求的生命周期。
+var _motion := SURFACE_MOTION.new()
+## 面板背景，仅可见时刷新氛围。
+var _terminal := TERMINAL.new()
 
 ## 局内外壳样式；只组织面板与按钮层次，不改变规则语义色和内容尺寸。
 const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
@@ -65,7 +77,7 @@ func _ready() -> void:
 	visible = false
 	_build_nodes()
 	refresh_ui_style()
-	SURFACE_MOTION.attach(_frame, "modal")
+	_motion.returned.connect(_on_frame_returned)
 
 
 ## 建立遮罩、外框与内容骨架；节点结构在代码中一次性建立，避免为纯代码层维护场景文件。
@@ -82,14 +94,16 @@ func _build_nodes() -> void:
 	add_child(_center)
 	_frame = PanelContainer.new()
 	_frame.name = "Frame"
-	_frame.custom_minimum_size = Vector2(760.0, 420.0)
+	_frame.set_meta("custom_battle_presentation", true)
+	_frame.custom_minimum_size = COMPOSE_SIZE
 	_center.add_child(_frame)
+	_frame.add_child(_terminal)
 	# 外框内容边距；与其它弹窗保持相近的呼吸空间。
 	var margin: MarginContainer = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_left", 42)
+	margin.add_theme_constant_override("margin_top", 36)
+	margin.add_theme_constant_override("margin_right", 42)
+	margin.add_theme_constant_override("margin_bottom", 30)
 	_frame.add_child(margin)
 	# 纵向内容；标题、副标题与视图依次排列。
 	var content: VBoxContainer = VBoxContainer.new()
@@ -97,8 +111,7 @@ func _build_nodes() -> void:
 	margin.add_child(content)
 	_title_label = Label.new()
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title_label.add_theme_font_size_override("font_size", 30)
-	content.add_child(_title_label)
+	content.add_child(STYLE.heading(_title_label, "CODE_INJECTION", 25))
 	_subtitle_label = Label.new()
 	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -107,21 +120,21 @@ func _build_nodes() -> void:
 	_view_holder = MarginContainer.new()
 	_view_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	content.add_child(_view_holder)
+	add_child(_motion)
+	_motion.setup(self, _center, _frame, _terminal, margin)
 
 
 ## 按当前活动 UI 风格刷新遮罩、外框与标题配色；科技黑蓝语义只用于本层。
 func refresh_ui_style() -> void:
 	if not is_node_ready():
 		return
-	_shade.color = BATTLE_STYLE.get_color("shade")
+	_shade.color = Color("031025a8")
 	# 外框样式；黑蓝底 + 亮青描边，形成「高科技面板」的第一层观感。
-	var frame_style: StyleBoxFlat = BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_accent"), 2, 10)
-	frame_style.shadow_color = Color(0.0, 0.0, 0.0, 0.78)
-	frame_style.shadow_size = 16
-	frame_style.shadow_offset = Vector2(0.0, 6.0)
+	# 由底板绘制双层切角与辉光，容器背景留空以免圆角穿帮。
+	var frame_style := StyleBoxEmpty.new()
 	_frame.add_theme_stylebox_override("panel", frame_style)
-	_title_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
-	_subtitle_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("on_dark_muted", Color("c2b8a5")))
+	_title_label.add_theme_color_override("font_color", STYLE.WHITE)
+	_subtitle_label.add_theme_color_override("font_color", STYLE.WHITE)
 	if _compose_view != null:
 		_compose_view.refresh_ui_style()
 	if _mint_view != null:
@@ -143,12 +156,23 @@ func show_request(choice_data: Dictionary) -> void:
 		return
 	# 本次请求序号；与已装载视图的序号一致时说明只是重新显示，不应丢弃玩家已输入的内容。
 	var requested_id: int = int(choice_data.get("request_id", -1))
+	if is_showing_request(requested_id):
+		move_to_front()
+		return
+	_motion.finish()
 	if is_loaded_request(requested_id):
 		visible = true
+		_motion.open(_mint_view != null)
 		move_to_front()
 		return
 	_request_id = requested_id
 	_clear_view()
+	# 副标题与字段顶距按窗口切换，正文保持原样。
+	var mint := window_kind == MatchController.YINLANG_WINDOW_AETHER
+	_frame.custom_minimum_size = MINT_SIZE if mint else COMPOSE_SIZE
+	_subtitle_label.visible = mint
+	_view_holder.add_theme_constant_override("margin_top", 7 if mint else 34)
+	_title_label.get_parent().get_node("Suffix").text = "// AETHER_SYNTHESIS" if mint else "// CODE_INJECTION"
 	if window_kind == MatchController.YINLANG_WINDOW_INJECT:
 		_title_label.text = COMPOSE_TITLE
 		_subtitle_label.text = ""
@@ -168,6 +192,7 @@ func show_request(choice_data: Dictionary) -> void:
 	visible = true
 	move_to_front()
 	refresh_ui_style()
+	_motion.open(mint)
 
 
 ## 收起窗口外观但保留当前视图与请求序号；用于「已提交、等待权威判定」的中间态。
@@ -175,13 +200,22 @@ func show_request(choice_data: Dictionary) -> void:
 ## 名字必须避开 `CanvasItem.hide()`：同名覆盖原生方法在本项目里被当作错误（警告即错误）而无法加载。
 func hide_view() -> void:
 	visible = false
+	if not _motion.leaving():
+		_motion.finish()
 
 
 ## 关闭窗口并释放当前视图；下一次请求会用全新视图重建。
 func close() -> void:
-	visible = false
+	hide_view()
 	_request_id = -1
-	_clear_view()
+	if not _motion.leaving():
+		_clear_view()
+
+
+## 权威端已经结算时，等待最后一帧归还可视子树再释放；未结算则继续保留输入。
+func _on_frame_returned() -> void:
+	if _request_id < 0:
+		_clear_view()
 
 
 ## 判断当前是否已为某个请求装载了视图；与 `is_showing_request` 的区别是不要求窗口可见。
@@ -210,6 +244,7 @@ func _clear_view() -> void:
 func _on_view_submitted(control_id: String) -> void:
 	# 本次提交对应的请求序号；收起外观不会清空它，仍随信号交给牌桌。
 	var submitted_request_id: int = _request_id
+	_motion.depart(true, _shade.color)
 	hide_view()
 	choice_submitted.emit(submitted_request_id, control_id, true)
 
@@ -218,5 +253,6 @@ func _on_view_submitted(control_id: String) -> void:
 func _on_view_cancelled() -> void:
 	# 本次取消对应的请求序号；收起外观不会清空它，仍随信号交给牌桌。
 	var submitted_request_id: int = _request_id
+	_motion.depart(false, _shade.color)
 	hide_view()
 	choice_submitted.emit(submitted_request_id, "", false)

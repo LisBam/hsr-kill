@@ -3,6 +3,10 @@ extends VBoxContainer
 
 ## 局内外壳样式；只组织面板与按钮层次，不改变规则语义色和内容尺寸。
 const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
+## 专属排版与交互外观，按钮仍使用原生 ButtonGroup。
+const STYLE := preload("res://scripts/ui/yinlang/style.gd")
+## 视觉动画仅作用于按钮内部显示面。
+const CHIP := preload("res://scripts/ui/yinlang/chip.gd")
 
 ## 银狼【以太】的造牌窗口内容视图。纯 UI 组件：只读取请求上下文里准备好的只读快照，
 ## 不读取对局状态、不调用规则层判据，最终唯一性与格式仍由造牌端口权威复核。
@@ -152,23 +156,16 @@ func configure(context: Dictionary) -> void:
 ## 按当前活动 UI 风格刷新全部控件配色；科技黑蓝语义只用于本窗口，不污染其他界面。
 func refresh_ui_style() -> void:
 	# 候选按钮的统一底色与描边；选中态在下方单独覆盖，因此这里只处理未选中时的常规外观。
-	for button: Button in _suit_buttons + _rank_buttons + _card_buttons:
-		BATTLE_STYLE.apply_interaction_button(button, BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), false)
+	# 常规态由 CHIP 底片负责，主题刷新时沿用当前的动画进度。
 	# 选中态样式；亮青描边 + 网格底，让「已选中的那一个」在一排按钮里一眼可辨。
-	var selected_style: StyleBoxFlat = BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_grid"), BATTLE_STYLE.get_color("tech_accent"), 2, 6)
+	var selected_style := STYLE.ICE
 	for button: Button in _suit_buttons + _rank_buttons + _card_buttons:
-		button.add_theme_stylebox_override("pressed", selected_style)
-		button.add_theme_color_override("font_pressed_color", BATTLE_STYLE.get_color("tech_accent"))
+		button.add_theme_color_override("font_pressed_color", selected_style)
+		button.queue_redraw()
 	# 可复制牌区域背景；与候选按钮的底色一致，形成一块「牌名池」面板。
-	_card_scroll.add_theme_stylebox_override("panel", BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), 1, 6))
+	_card_scroll.queue_redraw()
 	# 输入框样式；深蓝底与蓝青描边，聚焦时描边换成强调色。
-	_name_edit.add_theme_stylebox_override("normal", BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), 1, 4))
-	_name_edit.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
-	_name_edit.add_theme_color_override("caret_color", BATTLE_STYLE.get_color("tech_accent"))
-	_name_edit.add_theme_color_override("font_placeholder_color", BATTLE_STYLE.get_color("text_muted"))
-	for button: Button in [_confirm_button, _cancel_button]:
-		BATTLE_STYLE.apply_interaction_button(button, BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), button == _confirm_button)
-	_confirm_button.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
+	_name_edit.queue_redraw()
 	_refresh_name_hint()
 
 
@@ -177,6 +174,7 @@ func _build_name_row() -> void:
 	# 行容器；标签在左、输入框在右。
 	var row: HBoxContainer = _build_row("牌名")
 	_name_edit = LineEdit.new()
+	STYLE.setup_input(_name_edit)
 	_name_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# 输入框上限先按默认口径设好；configure() 会用上下文里的上限再覆盖一次。
 	# 之所以在构建时就设：即使将来有调用方忘记调 configure()，输入框也不会退化成「不限长度」，
@@ -200,7 +198,7 @@ func _build_suit_row() -> void:
 	_suit_group = ButtonGroup.new()
 	for suit: String in SUIT_OPTIONS:
 		# 当前花色按钮；文本同时给出符号与中文名，避免只靠符号区分红黑。
-		var button: Button = Button.new()
+		var button: Button = CHIP.new("suit", _suit_buttons.size(), suit)
 		button.text = "%s %s" % [str(SUIT_SYMBOLS.get(suit, "?")), str(SUIT_NAMES.get(suit, suit))]
 		button.toggle_mode = true
 		button.button_group = _suit_group
@@ -218,7 +216,7 @@ func _build_rank_row() -> void:
 	_rank_group = ButtonGroup.new()
 	for rank: int in range(MIN_RANK, MAX_RANK + 1):
 		# 当前点数按钮；文本用牌面字符，13 个按钮共享一行，因此字号小于其它行。
-		var button: Button = Button.new()
+		var button: Button = CHIP.new("rank", floori(float(rank - MIN_RANK) / 4.0))
 		button.text = _rank_text(rank)
 		button.toggle_mode = true
 		button.button_group = _rank_group
@@ -234,7 +232,9 @@ func _build_rank_row() -> void:
 func _build_card_row() -> void:
 	# 行容器；标签在左、牌名按钮区在右。
 	var row: HBoxContainer = _build_row("效果")
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_card_scroll = ScrollContainer.new()
+	STYLE.setup_scroll(_card_scroll)
 	_card_scroll.custom_minimum_size = Vector2(0.0, CARD_AREA_HEIGHT)
 	_card_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_card_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -254,12 +254,12 @@ func _build_actions() -> void:
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	actions.add_theme_constant_override("separation", 18)
 	add_child(actions)
-	_confirm_button = Button.new()
+	_confirm_button = CHIP.new("confirm", 2, "EXECUTE_SYNTH")
 	_confirm_button.text = CONFIRM_TEXT
 	_confirm_button.disabled = true
 	_confirm_button.pressed.connect(_on_confirm_pressed)
 	actions.add_child(_confirm_button)
-	_cancel_button = Button.new()
+	_cancel_button = CHIP.new("cancel", 3)
 	_cancel_button.text = CANCEL_TEXT
 	_cancel_button.pressed.connect(_on_cancel_pressed)
 	actions.add_child(_cancel_button)
@@ -276,7 +276,7 @@ func _build_row(title: String) -> HBoxContainer:
 	title_label.text = title
 	title_label.custom_minimum_size = Vector2(64.0, 0.0)
 	title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	row.add_child(title_label)
+	row.add_child(STYLE.field(title_label))
 	return row
 
 
@@ -298,9 +298,8 @@ func _rebuild_card_options() -> void:
 			continue
 		# 分组标题标签；只做分组提示，不参与交互。
 		var group_label: Label = Label.new()
-		group_label.text = "— %s —" % str(TYPE_GROUP_TITLES.get(type_key, type_key))
-		group_label.add_theme_font_size_override("font_size", 15)
-		_card_groups_box.add_child(group_label)
+		group_label.text = str(TYPE_GROUP_TITLES.get(type_key, type_key))
+		_card_groups_box.add_child(STYLE.heading(group_label, STYLE.TYPES[type_key], 15, true))
 		# 流式按钮容器；牌名按钮自动换行铺开，窗口宽度变化时不需要改动这里的代码。
 		var flow: HFlowContainer = HFlowContainer.new()
 		flow.add_theme_constant_override("h_separation", 6)
@@ -309,7 +308,7 @@ func _rebuild_card_options() -> void:
 		for card: Dictionary in type_cards:
 			# 当前被复制牌按钮；点击即在「效果」一栏里选中这张牌。
 			var card_id: String = str(card.get("id", ""))
-			var button: Button = Button.new()
+			var button: Button = CHIP.new("card", mini(3, _card_buttons.size()))
 			button.text = str(card.get("name", card_id))
 			button.toggle_mode = true
 			button.button_group = _card_group
@@ -342,7 +341,7 @@ func _refresh_name_hint() -> void:
 	var rejection_reason: String = _name_rejection_reason()
 	if rejection_reason.is_empty():
 		_name_hint_label.text = "牌名可用。" if not _is_using_default_name() else "不输入牌名时使用默认牌名「%s」。" % DEFAULT_NAME_TEXT
-		_name_hint_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
+		_name_hint_label.add_theme_color_override("font_color", Color("94bdd9"))
 		return
 	# 空输入不再是错误状态：牌名有默认值，此时提示的是「默认牌名为什么不可用」，用危险色。
 	_name_hint_label.text = rejection_reason

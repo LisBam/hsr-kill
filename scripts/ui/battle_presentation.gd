@@ -67,7 +67,8 @@ func _excluded(node: Node) -> bool:
 	# 祖先游标；遇到本装配器、菜单或实体牌即停止。
 	var cursor: Node = node
 	while cursor != null and cursor != _scope:
-		if cursor == self or cursor == _menu or cursor is Node2D or cursor is OpportunityCardView:
+		# 专属面板自管按钮动效与滚动条；标记跟随面板，临时借给退场层时同样生效。
+		if cursor == self or cursor == _menu or cursor is Node2D or cursor is OpportunityCardView or cursor.has_meta("custom_battle_presentation"):
 			return true
 		cursor = cursor.get_parent()
 	return cursor != _scope
