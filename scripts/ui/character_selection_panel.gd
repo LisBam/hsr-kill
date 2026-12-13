@@ -73,7 +73,7 @@ const SEAT_BUTTONS_PATH: NodePath = NodePath("SelectionFrame/SeatButtons")
 const IDENTITY_BUTTONS_PATH: NodePath = NodePath("SelectionFrame/IdentityButtons")
 
 ## 自选模式候选区域矩形；为多行全部武将与下方座次、身份按钮预留空间。
-const CUSTOM_CANDIDATE_RECT: Rect2 = Rect2(24.0, 68.0, 992.0, 332.0)
+const CUSTOM_CANDIDATE_RECT: Rect2 = Rect2(24.0, 68.0, 992.0, 424.0)
 
 ## 非自选模式候选区与确认按钮之间的垂直安全间距；默认18像素，使隐藏控件不再保留空白区。
 const NON_CUSTOM_CANDIDATE_CONFIRM_GAP: float = 18.0
@@ -124,7 +124,7 @@ const IDENTITY_OPTIONS: Array[Dictionary] = [
 @export_range(4.0, 48.0, 1.0) var candidate_blank_drag_tolerance: float = 18.0
 
 ## 已公开领袖武将牌的显示缩放；默认0.78使其弱于可选候选并保留分隔层级，运行时无需动态修改。
-@export_range(0.5, 1.0, 0.01) var leader_character_scale: float = 0.78
+@export_range(0.5, 1.0, 0.01) var leader_character_scale: float = 1.0
 
 ## 选将标题；根据领袖先选、其他玩家同时选和等待公开三个状态显示明确说明。
 ## 使用富文本只为身份名称应用阵营色，其余提示保持主题主文字色。
@@ -307,9 +307,10 @@ func refresh_ui_style() -> void:
 	if selection_frame != null:
 		selection_frame.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("selection_panel"), BATTLE_STYLE.get_color("border"), 2, 6))
 	_title_label.add_theme_color_override("default_color", BATTLE_STYLE.get_color("text_primary"))
-	_title_label.add_theme_font_size_override("normal_font_size", 24)
+	_title_label.add_theme_font_size_override("normal_font_size", 23)
+	_title_label.add_theme_font_override("normal_font", Typography.SEMIBOLD)
 	_status_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
-	_leader_character_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
+	_leader_character_label.add_theme_color_override("font_color", Color("ffe6ac"))
 	_leader_divider.color = Color(BATTLE_STYLE.get_color("border"), 0.72)
 	BATTLE_STYLE.apply_interaction_button(_confirm_button)
 	BATTLE_STYLE.apply_interaction_button(_all_characters_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), _showing_all_characters)
@@ -569,6 +570,9 @@ func _render_leader_character() -> void:
 	_leader_character_view.position = (_leader_character_area.size - _leader_character_view.card_size * leader_character_scale) * 0.5
 	_leader_character_area.visible = true
 	_leader_character_label.visible = true
+	_leader_character_label.position = Vector2(28, 65)
+	_leader_character_label.size = Vector2(148, 46)
+	_leader_character_area.position = Vector2(28, 132)
 	_update_leader_partition(true)
 
 
@@ -848,8 +852,14 @@ func _render_custom_assignment_controls() -> void:
 	_all_characters_button.text = "返回" if _showing_all_characters else "所有武将"
 	# 是否允许选择座次与身份；AI 调整阶段明确关闭这两组控件。
 	var allow_custom_assignment: bool = bool(_snapshot.get("allow_custom_assignment", false)) and bool(_snapshot.get("can_select", false)) and not _showing_all_characters
+	if allow_custom_assignment:
+		_restore_control_rect(_confirm_button, Rect2(796, 528, 218, 46))
+	elif not _showing_all_characters and _default_layout_rects.has("confirm_button"):
+		_restore_control_rect(_confirm_button, _default_layout_rects["confirm_button"])
 	_seat_buttons.visible = allow_custom_assignment
 	_identity_buttons.visible = allow_custom_assignment
+	_seat_selection_label.text = "座次"
+	_identity_selection_label.text = "身份"
 	_seat_selection_label.visible = allow_custom_assignment
 	_identity_selection_label.visible = allow_custom_assignment
 	if not allow_custom_assignment:
@@ -1327,12 +1337,12 @@ func _apply_assignment_button_style(button: Button, border_color: Color, selecte
 		button.set_pressed_no_signal(selected)
 		# 当前座次使用完整主题强调色，避免暗金主按钮样式覆盖选中反馈。
 		if selected:
-			background_color = border_color
-	BATTLE_STYLE.apply_interaction_button(button, background_color, border_color, selected)
+			background_color = BATTLE_STYLE.get_color("primary_button")
+	BATTLE_STYLE.apply_interaction_button(button, background_color if selected else BATTLE_STYLE.get_color("action_button"), BATTLE_STYLE.get_color("accent"), selected)
 	if selected:
 		# 已选按钮的底色承载座次或身份语义；各态文字固定白色，悬停按下也不能回退到同色字体。
 		# 金色座次实底使用工厂计算的对比字色，身份语义色继续沿用白字。
-		var selected_font_color: Color = button.get_theme_color("font_color") if button.has_meta("seat_number") else SELECTED_ASSIGNMENT_FONT_COLOR
+		var selected_font_color: Color = Typography.INK
 		button.add_theme_color_override("font_color", selected_font_color)
 		button.add_theme_color_override("font_hover_color", selected_font_color)
 		button.add_theme_color_override("font_pressed_color", selected_font_color)

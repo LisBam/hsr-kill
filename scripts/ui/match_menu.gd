@@ -321,6 +321,13 @@ func is_menu_open() -> bool:
 
 ## 设置局内菜单面板显隐；统一复用按钮切换后的焦点规则，避免平台层直接访问内部节点。
 func set_menu_open(open: bool) -> void:
+	if open:
+		# 在常规窗口下避让聊天按钮；小屏优先容纳全部可见选项。
+		_menu_panel.offset_top = minf(106.0, maxf(0.0, size.y - _menu_panel.get_combined_minimum_size().y - 8.0))
+		_menu_panel.offset_bottom = -8.0
+		# 局外设置同步结束后，恢复深色菜单复选标记。
+		for check: CheckBox in _menu_panel.find_children("*", "CheckBox", true, false):
+			preload("res://scripts/ui/battle_art.gd").bind(check)
 	_menu_panel.visible = open
 	# 后台菜单可能被模态暂停焦点；仅可见且仍可聚焦的按钮可以接收键盘输入。
 	var target: Button = (_restart_button if _authority_controls_visible else _main_menu_button) if open else _menu_button
@@ -450,7 +457,7 @@ func refresh_ui_style() -> void:
 	# 开发者入口使用强调色边框；它是离线调试特权表面，需要与普通玩家设置形成可识别的视觉区分。
 	if _developer_settings_button != null:
 		BATTLE_STYLE.apply_interaction_button(_developer_settings_button, BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), false)
-	(_menu_panel.get_node("MenuVBox/MenuTitle") as Label).add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
+	(_menu_panel.get_node("MenuVBox/MenuTitle") as Label).add_theme_color_override("font_color", Typography.GOLD)
 	_ai_response_delay_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_game_speed_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))
 	_auto_identity_marking_checkbox.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_secondary"))

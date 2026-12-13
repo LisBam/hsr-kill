@@ -99,4 +99,13 @@ static func apply_interaction_button(button: Button, background_color: Color = U
 	var focus: StyleBoxFlat = make_decade_button(Color.TRANSPARENT, get_color("accent"), true)
 	focus.set_border_width_all(2)
 	button.add_theme_stylebox_override("focus", focus)
+	if button.get_parent() != null and button.get_parent().name == &"ActionRow":
+		button.add_theme_font_override("font", Typography.SEMIBOLD)
+		for state: String in ["normal", "pressed", "hover", "hover_pressed", "disabled", "focus"]:
+			# 只修改本次新建的按钮材质，不改变场景资源和其他按钮的圆角。
+			var pill := button.get_theme_stylebox(state) as StyleBoxFlat
+			pill.set_corner_radius_all(21)
+			if emphasized and state in ["normal", "hover"]:
+				pill.shadow_color = Color("eac06d66")
+				pill.shadow_size = 6
 	button.end_bulk_theme_override()

@@ -2087,7 +2087,7 @@ func _render_header() -> void:
 		conquest_level_label.visible = match_mode == IdentityRules.MODE_CONQUEST
 		if conquest_level_label.visible:
 			conquest_level_label.text = "第%d关" % int(conquest_state.get("level", 1))
-	center_turn_label.text = "牌堆剩余：%d" % int(_snapshot.get("draw_pile_count", 0))
+	center_turn_label.text = "牌堆 %d" % int(_snapshot.get("draw_pile_count", 0))
 	_refresh_match_duration_label(true)
 
 
@@ -2115,7 +2115,7 @@ func _refresh_match_duration_label(force_refresh: bool = false) -> void:
 	if center_phase_label == null:
 		return
 	if _match_started_msec < 0:
-		center_phase_label.text = "对局时长：00:00"
+		center_phase_label.text = "00:00"
 		return
 	# 计时终点；对局进行中读取当前单调时间，终局后使用冻结时间保持结果稳定。
 	var end_msec: int = _match_finished_msec if _match_finished_msec >= 0 else Time.get_ticks_msec()
@@ -2128,7 +2128,7 @@ func _refresh_match_duration_label(force_refresh: bool = false) -> void:
 	var elapsed_minutes: int = elapsed_seconds / SECONDS_PER_MINUTE
 	# 当前分钟内秒数；固定补足两位保持左上角宽度稳定。
 	var remaining_seconds: int = elapsed_seconds % SECONDS_PER_MINUTE
-	center_phase_label.text = "对局时长：%02d:%02d" % [elapsed_minutes, remaining_seconds]
+	center_phase_label.text = "%02d:%02d" % [elapsed_minutes, remaining_seconds]
 
 
 ## 渲染全部玩家状态卡，并为存活角色提供按顺序选择目标的按钮。
@@ -4023,7 +4023,7 @@ func _apply_top_info_primary_label_style() -> void:
 		center_turn_label.add_theme_font_override("font", Typography.MEDIUM)
 		center_turn_label.add_theme_font_size_override("font_size", TOP_INFO_PRIMARY_FONT_SIZE)
 	if center_phase_label != null:
-		center_phase_label.add_theme_font_override("font", Typography.MEDIUM)
+		center_phase_label.add_theme_font_override("font", Typography.SEMIBOLD)
 		center_phase_label.add_theme_font_size_override("font_size", TOP_INFO_PRIMARY_FONT_SIZE)
 
 

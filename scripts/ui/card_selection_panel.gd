@@ -187,6 +187,7 @@ func _ready() -> void:
 	_shade.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(_shade)
 	_frame = PanelContainer.new()
+	_frame.name = "CardChoiceFrame"
 	_set_frame_size(Vector2(panel_max_width, panel_max_height))
 	_frame.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("selection_panel"), BATTLE_STYLE.get_color("border"), 2, 6))
 	add_child(_frame)
@@ -195,6 +196,7 @@ func _ready() -> void:
 	content.add_theme_constant_override("separation", 10)
 	_frame.add_child(content)
 	_title_label = Label.new()
+	_title_label.name = "CardChoiceTitle"
 	_title_label.add_theme_font_size_override("font_size", 22)
 	_title_label.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

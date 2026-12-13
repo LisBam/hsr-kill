@@ -79,6 +79,14 @@ func _run() -> void:
 	var snapshot: Dictionary = _make_snapshot()
 	# 快照副本；专门检测纯表现层是否意外修改业务数据。
 	var snapshot_before: Dictionary = snapshot.duplicate(true)
+	# 独立的手气卡快照用于验证操作区主次按钮与牌桌装饰。
+	var opening := snapshot.duplicate(true)
+	opening["current_phase"] = "starting_hand_mulligan"
+	opening["starting_hand_mulligan"] = {"remaining":5, "can_choose":true, "can_refresh":true}
+	controller.state_changed.emit(opening)
+	await _settle()
+	_check(main.get_node("%UseButton").has_meta("battle_trim") and main.get_node("%UseButton").visible, "手气卡入口缺少局内装饰")
+	await _capture("00_mulligan")
 	controller.state_changed.emit(snapshot)
 	await _settle()
 	# 对局时长每秒更新；不应挂载文字位移动画，牌堆文字仍保留反馈。
@@ -174,6 +182,9 @@ func _run() -> void:
 	# 实际面板；不得残留半透明或偏移。
 	var menu_surface: Control = menu.get("_menu_panel") as Control
 	_check(is_equal_approx(menu_surface.modulate.a, 1.0) and menu_surface.offset_transform_position.is_zero_approx(), "暂停中菜单动画未完成")
+	# 局内和主菜单的复选框使用不同底色，检查实际渲染资源。
+	var check_icon := (main.get_node("%AutoIdentityMarkingCheckBox") as CheckBox).get_theme_icon("checked")
+	_check(check_icon.resource_path == "res://assets/ui/battle/tick.svg", "战斗复选图标不匹配 " + check_icon.resource_path)
 	await _capture("02_match_menu")
 	menu.set_menu_open(false)
 	menu.set_menu_open(true)
@@ -303,7 +314,7 @@ func _run() -> void:
 			var classic: bool = style_id == UIStyleRegistry.STYLE_CLASSIC
 			_check(BATTLE_STYLE.get_color("selection_panel").get_luminance() < 0.3, "派生主题战斗表面明度错误: " + style_id)
 			if classic:
-				_check(BATTLE_STYLE.get_color("table_surface").is_equal_approx(Color("282725")) and BATTLE_STYLE.get_color("table_inner").is_equal_approx(Color("34322e")), "经典战斗未应用统一暖色桌面")
+				_check(BATTLE_STYLE.get_color("table_surface").is_equal_approx(Color("282725")) and BATTLE_STYLE.get_color("table_inner").is_equal_approx(Color("343942")), "经典战斗未应用星轨石墨桌面")
 			_check(BATTLE_STYLE.get_color("text_secondary").get_luminance() > 0.6, "派生主题战斗文字明度错误: " + style_id)
 			_check(BattleUIStyle.get_color("identity_leader").is_equal_approx(Color("ef4f55")), "派生主题改变身份语义色")
 			_check((card.get_node("CardBody/ArtworkPlaceholder") as Label).get_theme_color("font_color").is_equal_approx(BattleUIStyle.get_color("card_placeholder")), "牌面占位文字未使用主题颜色: " + style_id)

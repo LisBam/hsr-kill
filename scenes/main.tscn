@@ -1014,7 +1014,7 @@ layout_mode = 0
 offset_left = 200.0
 offset_top = 82.0
 offset_right = 202.0
-offset_bottom = 400.0
+offset_bottom = 492.0
 mouse_filter = 2
 color = Color(0.78, 0.63, 0.34, 0.72)
 
@@ -1024,7 +1024,7 @@ layout_mode = 0
 offset_left = 214.0
 offset_top = 68.0
 offset_right = 1016.0
-offset_bottom = 400.0
+offset_bottom = 492.0
 horizontal_scroll_mode = 0
 vertical_scroll_mode = 2
 
@@ -1039,9 +1039,9 @@ unique_name_in_owner = true
 visible = false
 layout_mode = 0
 offset_left = 24.0
-offset_top = 414.0
-offset_right = 106.0
-offset_bottom = 448.0
+offset_top = 510.0
+offset_right = 74.0
+offset_bottom = 544.0
 text = "选择座次"
 vertical_alignment = 1
 
@@ -1049,10 +1049,10 @@ vertical_alignment = 1
 unique_name_in_owner = true
 visible = false
 layout_mode = 0
-offset_left = 112.0
-offset_top = 414.0
-offset_right = 1016.0
-offset_bottom = 448.0
+offset_left = 76.0
+offset_top = 510.0
+offset_right = 778.0
+offset_bottom = 544.0
 theme_override_constants/separation = 6
 
 [node name="IdentitySelectionLabel" type="Label" parent="CharacterSelectionPanel/SelectionFrame" unique_id=190310004]
@@ -1060,9 +1060,9 @@ unique_name_in_owner = true
 visible = false
 layout_mode = 0
 offset_left = 24.0
-offset_top = 458.0
-offset_right = 106.0
-offset_bottom = 492.0
+offset_top = 552.0
+offset_right = 74.0
+offset_bottom = 586.0
 text = "选择身份"
 vertical_alignment = 1
 
@@ -1070,10 +1070,10 @@ vertical_alignment = 1
 unique_name_in_owner = true
 visible = false
 layout_mode = 0
-offset_left = 112.0
-offset_top = 458.0
-offset_right = 1016.0
-offset_bottom = 492.0
+offset_left = 76.0
+offset_top = 552.0
+offset_right = 778.0
+offset_bottom = 586.0
 theme_override_constants/separation = 8
 
 [node name="ConfirmCharacterButton" type="Button" parent="CharacterSelectionPanel/SelectionFrame" unique_id=1555114007]

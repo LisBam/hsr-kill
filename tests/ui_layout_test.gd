@@ -108,7 +108,7 @@ func _run() -> void:
 	var draw_pile_label: Label = main_instance.get_node("%CenterTurnLabel") as Label
 	# 左上角时长标签；按“对局时长：分:秒”格式持续刷新。
 	var match_duration_label: Label = main_instance.get_node("%CenterPhaseLabel") as Label
-	if round_label.text != "第3轮" or conquest_level_label.visible or draw_pile_label.text != "牌堆剩余：121" or not match_duration_label.text.begins_with("对局时长：") or round_label.text.contains("玩家") or draw_pile_label.text.contains("阶段"):
+	if round_label.text != "第3轮" or conquest_level_label.visible or draw_pile_label.text != "牌堆 121" or not match_duration_label.text.match("??:??") or round_label.text.contains("玩家") or draw_pile_label.text.contains("阶段"):
 		_fail("top_info:%s/%s/%s/%s" % [round_label.text, conquest_level_label.text, str(conquest_level_label.visible), draw_pile_label.text])
 		return
 	# 过关斩将顶栏；关卡必须与轮次同排显示，不允许覆盖轮次标签，并继承相同字体尺寸。
@@ -121,7 +121,7 @@ func _run() -> void:
 	var round_info_row: HBoxContainer = conquest_level_label.get_parent() as HBoxContainer
 	# 顶栏共享标签样式；直接验证最终绘制资源的字体、字号和当前主题色，避免两个标签同时回退到错误默认值仍通过测试。
 	var top_info_label_settings: LabelSettings = round_label.label_settings
-	if round_label.text != "第3轮" or not conquest_level_label.visible or conquest_level_label.text != "第7关" or round_info_row == null or round_label.get_parent() != round_info_row or conquest_level_label.get_index() >= round_label.get_index() or top_info_label_settings == null or conquest_level_label.label_settings != top_info_label_settings or top_info_label_settings.font != Typography.MEDIUM or top_info_label_settings.font_size != 16 or draw_pile_label.get_theme_font("font") != Typography.MEDIUM or match_duration_label.get_theme_font("font") != Typography.MEDIUM or draw_pile_label.get_theme_font_size("font_size") != 16 or match_duration_label.get_theme_font_size("font_size") != 16 or not top_info_label_settings.font_color.is_equal_approx(BattleUIStyle.get_color("battle_table_text", BattleUIStyle.get_color("text_secondary"))) or not top_info_label_settings.font_color.is_equal_approx(draw_pile_label.get_theme_color("font_color")) or not top_info_label_settings.font_color.is_equal_approx(match_duration_label.get_theme_color("font_color")):
+	if round_label.text != "第3轮" or not conquest_level_label.visible or conquest_level_label.text != "第7关" or round_info_row == null or round_label.get_parent() != round_info_row or conquest_level_label.get_index() >= round_label.get_index() or top_info_label_settings == null or conquest_level_label.label_settings != top_info_label_settings or top_info_label_settings.font != Typography.MEDIUM or top_info_label_settings.font_size != 16 or draw_pile_label.get_theme_font("font") != Typography.MEDIUM or match_duration_label.get_theme_font("font") != Typography.SEMIBOLD or draw_pile_label.get_theme_font_size("font_size") != 16 or match_duration_label.get_theme_font_size("font_size") != 16 or not top_info_label_settings.font_color.is_equal_approx(BattleUIStyle.get_color("battle_table_text", BattleUIStyle.get_color("text_secondary"))) or not top_info_label_settings.font_color.is_equal_approx(draw_pile_label.get_theme_color("font_color")) or not top_info_label_settings.font_color.is_equal_approx(match_duration_label.get_theme_color("font_color")):
 		_fail("conquest_top_info:%s/%s/%s" % [round_label.text, conquest_level_label.text, str(conquest_level_label.visible)])
 		return
 	# 后续布局断言继续使用身份局快照，避免模式专属菜单与资料逻辑影响既有十人桌测试。
@@ -2224,8 +2224,8 @@ func _fail(reason: String) -> void:
 ## 因此这里把数字位统一替换为占位符：仍能验证“标签依旧是 对局时长：分:秒 形态”，但不受秒数跳动影响。
 func _stable_duration_text(label: Label) -> String:
 	# 时长标签固定前缀；与 _refresh_match_duration_label 写入的格式保持一致。
-	var prefix: String = "对局时长："
-	if label == null or not label.text.begins_with(prefix):
+	var prefix: String = ""
+	if label == null or not label.text.contains(":"):
 		return "" if label == null else label.text
 	# 秒数掩码结果；逐位替换数字，使 “对局时长：01:23” 归一化为 “对局时长：··:··”。
 	var masked: String = label.text.substr(prefix.length())

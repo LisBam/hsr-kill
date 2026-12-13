@@ -1,6 +1,13 @@
 class_name ReferenceBackdrop
 extends TextureRect
 
+## 固定星轨与独立正方形徽记均使用导入贴图，避免宽屏下徽记变形。
+const ORBITS := preload("res://assets/ui/battle/orbits.svg")
+## 星徽尺寸取视口短边的比例，保持中心操作区可读。
+const EMBLEM := preload("res://assets/ui/battle/emblem.svg")
+## 徽记占用桌面短边的比例。
+const EMBLEM_RATIO := 0.4
+
 ## 十周年风格牌桌背景组件。组件只绘制可缩放的桌面、木质包边与金色装饰，不读取对局状态，也不依赖参考扩展目录中的外部资源。
 
 ## 纸面装饰环的相对半径；默认0.48倍高度，仅绘制角落纹样，不改变牌桌座位几何。
@@ -119,14 +126,16 @@ func apply_ui_style(style_id: String) -> void:
 	table_inner_color = UIStyleRegistry.get_color(style_id, "battle_table_inner", table_inner_color)
 	ornament_opacity = float(UIStyleRegistry.get_value(style_id, "battle_ornament_opacity", ornament_opacity))
 	# 径向色阶；中心到外缘逐渐压暗，保持中央出牌区域的可读性与留白。
-	var gradient: Gradient = Gradient.new()
-	gradient.colors = PackedColorArray([table_inner_color, table_surface_color])
-	_table_gradient.gradient = gradient
-	_table_gradient.fill = GradientTexture2D.FILL_RADIAL
-	_table_gradient.fill_from = TABLE_LIGHT_CENTER
-	_table_gradient.fill_to = TABLE_LIGHT_EXTENT
-	_table_gradient.width = 1024
-	_table_gradient.height = 512
+	# 静态星轨已包含径向底色，只有旧版预览需要生成渐变资源。
+	if not bool(UIStyleRegistry.get_value(style_id, "paper_theme", false)):
+		var gradient: Gradient = Gradient.new()
+		gradient.colors = PackedColorArray([table_inner_color, table_surface_color])
+		_table_gradient.gradient = gradient
+		_table_gradient.fill = GradientTexture2D.FILL_RADIAL
+		_table_gradient.fill_from = TABLE_LIGHT_CENTER
+		_table_gradient.fill_to = TABLE_LIGHT_EXTENT
+		_table_gradient.width = 1024
+		_table_gradient.height = 512
 	wood_color = UIStyleRegistry.get_color(style_id, "rail", wood_color)
 	wood_highlight_color = UIStyleRegistry.get_color(style_id, "rail_highlight", wood_highlight_color)
 	gold_color = UIStyleRegistry.get_color(style_id, "ornament", gold_color)
@@ -159,7 +168,10 @@ func _draw() -> void:
 	if backdrop_size.x <= 0.0 or backdrop_size.y <= 0.0:
 		return
 	if bool(UIStyleRegistry.get_value(BattleUIStyle.get_active_style_id(), "paper_theme", false)):
-		_draw_paper_table(backdrop_size)
+		draw_texture_rect(ORBITS, Rect2(Vector2.ZERO, backdrop_size), false)
+		# 徽记独立居中，不参与任何鼠标输入。
+		var side := minf(backdrop_size.x, backdrop_size.y) * EMBLEM_RATIO
+		draw_texture_rect(EMBLEM, Rect2((backdrop_size - Vector2.ONE * side) * 0.5, Vector2.ONE * side), false, Color(1, 1, 1, 0.12))
 		return
 	_draw_vertical_background_gradient(backdrop_size)
 	# 外层木质框矩形；覆盖全屏并作为桌面主体的包边底色。

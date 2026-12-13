@@ -4,6 +4,8 @@ extends Node
 ## 排除MainMenu及Node2D实体牌；牌面和选中态由各自组件管理，避免争抢拖牌、飞牌与悬停缩放。
 
 ## 复用原生按钮反馈；只有视觉偏移，不更改容器几何或发射pressed。
+const ART := preload("res://scripts/ui/battle_art.gd")
+## 保留原生按钮交互反馈。
 const BUTTON_MOTION: Script = preload("res://scripts/ui/menu_button_motion.gd")
 ## 状态文字反馈；按实际正文变化触发，没有逐帧扫描。
 const TEXT_MOTION: Script = preload("res://scripts/ui/ui_text_motion.gd")
@@ -73,6 +75,8 @@ func _excluded(node: Node) -> bool:
 
 ## 装配单个原生按钮；重复调用不创建第二套反馈，不覆盖业务主题。
 func _bind_node(node: Node) -> void:
+	if node is Control:
+		ART.bind(node)
 	if (node is Slider or node is ScrollBar) and not node.has_meta("battle_range_style"):
 		node.set_meta("battle_range_style", true)
 		_ranges.append(weakref(node))
@@ -86,7 +90,7 @@ func _bind_node(node: Node) -> void:
 
 ## 新节点只登记弱引用；不在node_added阶段修改尚未ready的控件。
 func _on_node_added(node: Node) -> void:
-	if not (node is Button or node is Slider or node is ScrollBar) or _excluded(node):
+	if not (node is Button or node is Slider or node is ScrollBar or node is Panel or node is PanelContainer or (node is Label and node.name in [&"Seat", &"Title", &"CardChoiceTitle", &"TitleLabel"])) or _excluded(node):
 		return
 	_pending.append(weakref(node))
 	if not _flush_queued:

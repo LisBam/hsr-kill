@@ -57,6 +57,14 @@ const EQUIPMENT_SLOT_NAMES: Dictionary = {
 }
 
 ## 装备槽类型图标；使用项目字体可稳定渲染的符号表达武器、防具、进攻坐骑、防御坐骑和宝物。
+const SLOT_ART := {
+	"weapon":preload("res://assets/ui/battle/weapon.svg"),
+	"armor":preload("res://assets/ui/battle/armor.svg"),
+	"defensive_mount":preload("res://assets/ui/battle/defensive_mount.svg"),
+	"offensive_mount":preload("res://assets/ui/battle/offensive_mount.svg"),
+	"treasure":preload("res://assets/ui/battle/treasure.svg"),
+}
+## 非标准扩展槽保留文字回退。
 const EQUIPMENT_SLOT_ICONS: Dictionary = {
 	"weapon":"⚔",
 	"armor":"▣",
@@ -265,6 +273,17 @@ func _create_equipment_row(slot: String, equipment_card: Dictionary, card_defini
 	slot_icon.add_theme_font_size_override("font_size", 13)
 	slot_icon.add_theme_color_override("font_color", BattleUIStyle.get_color("zone_abolished_text") if is_abolished else (BattleUIStyle.get_color("equipment_text") if is_equipped else BattleUIStyle.get_color("equipment_empty_text")))
 	equipment_row.add_child(slot_icon)
+	if SLOT_ART.has(slot):
+		slot_icon.text = ""
+		# 贴图与原标签共用命中范围；已装备、空槽和废除状态分别继承对应的文字色。
+		var glyph := TextureRect.new()
+		glyph.texture = SLOT_ART[slot]
+		glyph.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glyph.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		glyph.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		glyph.modulate = slot_icon.get_theme_color("font_color") if is_equipped or is_abolished else Typography.GOLD
+		slot_icon.add_child(glyph)
+		glyph.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 3)
 	# 装备横条富文本；花色点数保留红黑色，槽位和牌名使用深褐色并居中显示。
 	var equipment_text: RichTextLabel = RichTextLabel.new()
 	equipment_text.position = Vector2(slot_icon_width, 0.0)
