@@ -248,7 +248,7 @@ func get_play_phase_action_preview(match_host: Object, owner_id: int, equipment_
 		"card_found":not material_card_uids.is_empty(),
 		"can_submit":validation_error.is_empty(),
 		"validation_error":validation_error,
-		"confirm_prompt":"确定后将这张手牌扣置为“粮”",
+		"confirm_prompt":"将这张手牌扣置为“粮”",
 		"legal_target_ids":[],
 		"normalized_target_ids":[],
 		"target_mode":"none",

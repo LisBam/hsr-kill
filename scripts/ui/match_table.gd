@@ -6046,7 +6046,7 @@ func _refresh_selection_text() -> void:
 	# 当前是否可用“确定”执行重铸；允许重铸的普通手牌在没有选择目标时直接走重铸动作。
 	var can_confirm_recast: bool = _selected_target_ids.is_empty() and bool(selected_definition.get("recast", false)) and _can_recast_selected_card()
 	if can_confirm_recast:
-		interaction_guide_label.text = "确定后重铸并摸一张牌"
+		interaction_guide_label.text = "重铸并摸一张牌"
 	elif bool(_card_use_preview.get("can_submit", false)):
 		interaction_guide_label.text = "请确认当前操作"
 	else:

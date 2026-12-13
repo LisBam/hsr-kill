@@ -73,7 +73,7 @@ const CHARACTER_BUTTON_WIDTH: float = 150.0
 const SUB_VIEW_SCROLL_HEIGHT: float = 316.0
 
 ## 状态行默认文案；无执行结果时显示，明确提示效果会在「当前结算完毕后的空闲时间」执行。
-const DEFAULT_STATUS_TEXT: String = "选择目标与数值后按下效果按钮；效果将在当前结算完毕后的空闲时间执行。"
+const DEFAULT_STATUS_TEXT: String = "效果将在当前结算结束后执行"
 
 ## 花色稳定 ID 到显示符号的映射；仅用于开发者界面的牌面标注，未知花色原样回退。
 const SUIT_SYMBOLS: Dictionary = {
@@ -469,7 +469,7 @@ func _build_draw_pile_view() -> VBoxContainer:
 	var view: VBoxContainer = VBoxContainer.new()
 	view.name = "DrawPileView"
 	view.add_theme_constant_override("separation", 6)
-	view.add_child(_make_label("从摸牌堆获得指定牌（可多选，按确定后获得）", "DrawPileTitle"))
+	view.add_child(_make_label("从摸牌堆获得指定牌（可多选）", "DrawPileTitle"))
 	# 类别标签页；标签项完全由声明表驱动，选中项只影响显示范围而不清理已勾选状态。
 	_draw_pile_category_tabs = TabBar.new()
 	_draw_pile_category_tabs.name = "DrawPileCategoryTabs"

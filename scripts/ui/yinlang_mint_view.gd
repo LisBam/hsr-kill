@@ -340,7 +340,7 @@ func _refresh_name_hint() -> void:
 	# 本地判据给出的拒绝原因；空字符串表示当前牌名可用。
 	var rejection_reason: String = _name_rejection_reason()
 	if rejection_reason.is_empty():
-		_name_hint_label.text = "牌名可用。" if not _is_using_default_name() else "不输入牌名时使用默认牌名「%s」。" % DEFAULT_NAME_TEXT
+		_name_hint_label.text = ""
 		_name_hint_label.add_theme_color_override("font_color", Color("94bdd9"))
 		return
 	# 空输入不再是错误状态：牌名有默认值，此时提示的是「默认牌名为什么不可用」，用危险色。
@@ -368,9 +368,9 @@ func _name_rejection_reason() -> String:
 	# 本次实际会提交的牌名；空输入已经回落到默认牌名，因此这里不再需要「不能为空」分支。
 	var normalized_name: String = _effective_name()
 	if normalized_name.length() > _name_max_length:
-		return "牌名最多 %d 个字。" % _name_max_length
+		return "牌名最多%d个字" % _name_max_length
 	if _existing_names.has(normalized_name):
-		return "已有同名卡牌，请换一个牌名。"
+		return "牌名已存在"
 	return ""
 
 

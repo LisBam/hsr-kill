@@ -242,7 +242,7 @@ func _resolve_entry_text(entries: Array, key: String) -> String:
 ## 刷新预览与确定按钮可用状态。
 func _refresh_preview() -> void:
 	if _selected_timing_key.is_empty() or _selected_effect_key.is_empty():
-		_preview_label.text = "请分别选择时机与效果。"
+		_preview_label.text = "选择时机与效果"
 		_confirm_button.disabled = true
 		return
 	_preview_label.text = ZhuruComposePools.compose_description(_resolve_entry_text(ZhuruComposePools.get_timing_entries(), _selected_timing_key), _resolve_entry_text(ZhuruComposePools.get_effects(_pool_kind), _selected_effect_key))

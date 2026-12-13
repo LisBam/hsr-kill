@@ -434,7 +434,7 @@ func _get_remote_equipment_action_preview(player_id: int, equipment_uid: int, pa
 		result["card_found"] = material_card_uids.size() == required_material_count
 		result["can_submit"] = bool(result["card_found"])
 		result["validation_error"] = "" if bool(result["can_submit"]) else "请选择一张要存入木牛流马的手牌。"
-		result["confirm_prompt"] = "确定后将这张手牌扣置为“粮”"
+		result["confirm_prompt"] = "将这张手牌扣置为“粮”"
 		result["legal_target_ids"] = []
 		result["target_mode"] = "none"
 		result["min_targets"] = 0

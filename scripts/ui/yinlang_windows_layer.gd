@@ -40,7 +40,7 @@ const COMPOSE_TITLE: String = "注入"
 
 ## 造牌窗口的标题与副标题。
 const MINT_TITLE: String = "以太"
-const MINT_SUBTITLE: String = "创造一张卡牌：牌名不可与已有牌相同"
+const MINT_SUBTITLE: String = "创造一张卡牌"
 
 ## 全屏遮罩；阻止窗口显示期间误触牌桌其他交互。
 var _shade: ColorRect
