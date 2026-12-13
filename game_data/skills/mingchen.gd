@@ -36,7 +36,7 @@ func _init() -> void:
 ## 订阅持有者失去牌后与回合结束时机；只处理来源为普通手牌区且结算后手牌数为0的移动，并在回合结束后解除临时失效。
 func install() -> void:
 	subscribe_timing("loseAfter", _on_owner_lose_after, "player")
-	subscribe_timing("phaseAfter", _on_owner_phase_after, "player")
+	subscribe_silent_timing("phaseAfter", _on_owner_phase_after, "player")
 
 
 ## 自己的回合内失去最后手牌后创建不可取消的目标选择；装备、判定区、木牛“粮”、回合外离区与临时失效期间均不会触发。

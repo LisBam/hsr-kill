@@ -64,10 +64,6 @@ var _host_restarted_match_id: String = ""
 ## 房主是否已经发起过一次同房重开；防止确认链在重开后重复触发新的权威对局。
 var _host_restart_requested: bool = false
 
-## 流程测试超时节点；随场景树释放，不保留等待中的异步函数状态。
-var _timeout_timer: Timer
-
-
 ## 初始化控制器测试速度、连接信号和进程角色；所有组件先完成子节点 _ready 后再启动网络。
 func _ready() -> void:
 	_parse_user_arguments()
@@ -83,7 +79,7 @@ func _ready() -> void:
 	_controller.character_selection_changed.connect(_on_character_selection_changed)
 	_controller.card_choice_requested.connect(_on_card_choice_requested)
 	_controller.state_changed.connect(_on_state_changed)
-	_install_timeout_guard()
+	preload("res://tests/lan_test_deadline.gd").new().arm(self, _is_client_process, _protocol_timeout_seconds(), _on_timeout)
 	if _is_client_process:
 		_start_client()
 	else:
@@ -99,7 +95,7 @@ func _parse_user_arguments() -> void:
 			_port = argument.trim_prefix("--lan-flow-port=").to_int()
 
 
-## 房主创建大厅并派生同版本客户端进程；客户端日志写入 .godot 缓存用于失败诊断。
+## 房主创建大厅并派生同版本客户端进程，客户端日志按测试与端口隔离。
 func _start_host() -> void:
 	_port = 29000 + (OS.get_process_id() % 9000)
 	# ENet 建房结果；失败时不启动客户端，避免后续超时掩盖实际端口错误。
@@ -112,7 +108,7 @@ func _start_host() -> void:
 	# 当前项目绝对路径；由 Godot 统一处理 Windows 盘符和目录分隔符。
 	var project_path: String = ProjectSettings.globalize_path("res://")
 	# 客户端缓存日志；不会进入 Git，失败时可独立检查远端控制器信号。
-	var client_log_path: String = project_path.path_join(".godot/lan_match_flow_client.log")
+	var client_log_path: String = ProjectSettings.globalize_path("user://%s_client_%d.log" % [scene_file_path.get_file().get_basename(), _port])
 	# 派生客户端参数；用户参数位于 `--` 后，避免与引擎参数冲突。
 	var client_arguments: PackedStringArray = PackedStringArray([
 		"--headless",
@@ -127,6 +123,7 @@ func _start_host() -> void:
 	])
 	# 客户端进程 ID；负值表示系统未能创建进程。
 	var client_process_id: int = OS.create_process(executable_path, client_arguments, false)
+	print("LAN_FLOW_SPAWN port=%d pid=%d log=%s" % [_port, client_process_id, client_log_path])
 	if client_process_id < 0:
 		_fail("client_process_create_failed")
 
@@ -210,11 +207,24 @@ func _on_character_selection_changed(selection_snapshot: Dictionary) -> void:
 	_controller.submit_action(action)
 
 
-## 自动取消测试中由随机武将触发的可选技能询问；该流程测试只验证联网状态，不测试具体技能收益选择。
+## 本地真人按候选顺序处理强制排序，再分别拒绝可选发动，始终从正式动作入口提交。
 func _on_card_choice_requested(choice_data: Dictionary) -> void:
 	# 当前选择者；房主和客户端只处理属于各自本地真人的请求，其他真人请求由对应网络进程处理。
 	var chooser_id: int = int(choice_data.get("chooser_id", choice_data.get("actor_id", -1)))
-	if chooser_id != _controller.local_human_player_id or not bool(choice_data.get("allow_cancel", choice_data.get("can_cancel", false))):
+	if chooser_id != _controller.local_human_player_id:
+		return
+	if str((choice_data.get("context", {}) as Dictionary).get("kind", "")) == "trigger_order":
+		# 仅从本人的控制项中选择首个真实技能，不越过排序窗口或代替他人作答。
+		var options: Array = choice_data.get("control_options", []) as Array
+		if options.is_empty() or str(options[0].get("id", "")).is_empty():
+			_fail("trigger_order_missing_options")
+			return
+		# 与界面操作一样携带请求编号，在信号分发结束后再交回权威流程。
+		var order_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
+		order_action.payload = {"request_id":int(choice_data.get("request_id", -1)), "confirmed":true, "selected_control_id":str(options[0].id)}
+		_submit_trigger_order.call_deferred(order_action)
+		return
+	if not bool(choice_data.get("allow_cancel", choice_data.get("can_cancel", false))):
 		return
 	# 取消选择动作；空候选与 confirmed=false 表示不发动当前可选技能，不改变测试的网络关注点。
 	var cancel_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
@@ -227,6 +237,12 @@ func _on_card_choice_requested(choice_data: Dictionary) -> void:
 		"confirmed":false,
 	}
 	_submit_optional_choice_cancel.call_deferred(cancel_action)
+
+
+## 排序请求拒绝立即失败，避免未提交行动最终只表现为联机超时。
+func _submit_trigger_order(action: PlayerAction) -> void:
+	if not _controller.submit_action(action):
+		_fail("trigger_order_rejected request=%s" % action.payload.get("request_id"))
 
 
 ## 在选择信号分发结束后提交取消动作；避免同一规则回调栈内重入当前选择请求。
@@ -380,14 +396,9 @@ func _on_session_closed(message: String) -> void:
 	_fail("session_closed=%s" % message)
 
 
-## 安装固定超时节点；选择等待、快照缺失或客户端崩溃都会稳定返回非零退出码。
-func _install_timeout_guard() -> void:
-	_timeout_timer = Timer.new()
-	_timeout_timer.one_shot = true
-	_timeout_timer.wait_time = TEST_TIMEOUT_SECONDS
-	_timeout_timer.timeout.connect(_on_timeout)
-	add_child(_timeout_timer)
-	_timeout_timer.start()
+## 普通选将与重开共用一次协议时限，持续对局子类仅需替换秒数。
+func _protocol_timeout_seconds() -> float:
+	return TEST_TIMEOUT_SECONDS
 
 
 ## 流程测试超时回调；输出当前进程角色后终止。

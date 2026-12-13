@@ -113,6 +113,10 @@ func create_event(event_name: String, event_type: String = "rule", steps: Array[
 	event.parent_queue = queue
 	event.event_type = event_type
 	_events[event.event_id] = event
+	if queue not in ["next", "after"]:
+		event.abort("invalid_parent_queue")
+		_finalize_event(event, false)
+		return event
 	if parent_id >= 0:
 		# 父事件对象；未知父事件表示调用顺序错误，事件不会静默脱离事件树。
 		var parent: GameEvent = _events.get(parent_id) as GameEvent
@@ -227,12 +231,8 @@ func drain() -> void:
 			# 内容等待只阻止父主体；已经声明的子事件仍可进入自己的内容。
 			var child_id: int = _runnable_child_during_pause(event)
 			if child_id >= 0:
-				event.next_event_ids.pop_front()
 				# 取消后的失效队列项也占一次预算，不在同帧无限清理。
-				var child: GameEvent = _events.get(child_id) as GameEvent
-				if child != null and not child.finalized:
-					event.status = GameEvent.Status.WAITING_CHILDREN
-					_event_stack.append(child_id)
+				_enter_queued_child(event, "next")
 				operation_count += 1
 				continue
 			if not event.body_finished:
@@ -257,6 +257,19 @@ func tick() -> void:
 	drain()
 
 
+## 普通推进与内容级暂停共用同一归属校验。丢弃非法队列引用时，不结束其他分支的合法事件。
+func _enter_queued_child(event: GameEvent, queue: String) -> void:
+	# 每次只取一个队首，保证大量过期条目也服从单帧预算。
+	var child_id: int = event.next_event_ids.pop_front() if queue == "next" else event.after_event_ids.pop_front()
+	# 子事件只能从创建它的父级及指定队列入栈，after 期间父主体仍保持终态。
+	var child: GameEvent = _events.get(child_id) as GameEvent
+	if child == null or child.finalized or child.parent_id != event.event_id or child.parent_queue != queue:
+		return
+	if not event.body_finished:
+		event.status = GameEvent.Status.WAITING_CHILDREN
+	_event_stack.append(child_id)
+
+
 ## 执行栈顶事件的一小步；子事件、步骤和 after 队列的优先顺序固定在这里。
 func _process_event(event: GameEvent) -> void:
 	if event.status == GameEvent.Status.CREATED:
@@ -271,14 +284,7 @@ func _process_event(event: GameEvent) -> void:
 		return
 	# 主体期间插入的子事件优先于后续内容步骤。
 	if not event.next_event_ids.is_empty():
-		# 当前子事件 ID；弹出后压入栈顶，父事件保持 WAITING_CHILDREN 状态。
-		var child_id: int = event.next_event_ids.pop_front()
-		var child: GameEvent = _events.get(child_id) as GameEvent
-		if child == null or child.finalized:
-			return
-		if not event.body_finished:
-			event.status = GameEvent.Status.WAITING_CHILDREN
-		_event_stack.append(child_id)
+		_enter_queued_child(event, "next")
 		return
 	# 主体未结束时执行一个步骤；超出长度会自动 finish。
 	if not event.body_finished:
@@ -303,12 +309,7 @@ func _process_event(event: GameEvent) -> void:
 			return
 	# 事件主体已终止，after 队列仍按声明顺序运行。
 	if not event.after_event_ids.is_empty() and event.status != GameEvent.Status.ABORTED:
-		# 当前后置事件 ID；父事件保持终态，子事件完成后才最终出栈。
-		var after_id: int = event.after_event_ids.pop_front()
-		var after_event: GameEvent = _events.get(after_id) as GameEvent
-		if after_event == null or after_event.finalized:
-			return
-		_event_stack.append(after_id)
+		_enter_queued_child(event, "after")
 		return
 	_finalize_event(event)
 
@@ -447,7 +448,7 @@ func _finalize_event(event: GameEvent, propagate_result: bool = true) -> void:
 			parent.next_event_ids.erase(event.event_id)
 			parent.after_event_ids.erase(event.event_id)
 			if propagate_result:
-				parent.result = event.result.duplicate(true)
+				parent.receive_child_result(event)
 			if not parent.body_finished and parent.status == GameEvent.Status.WAITING_CHILDREN:
 				parent.status = GameEvent.Status.RUNNING
 		if _children_by_parent.has(event.parent_id):

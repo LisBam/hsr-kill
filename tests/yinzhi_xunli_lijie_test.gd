@@ -183,7 +183,7 @@ func _test_face_down_lock() -> bool:
 	game_state.players[0].face_down = false
 	_controller._start_turn(0)
 	# 翻面跳过的是**整个回合**（回合开始到回合结束），因此被跳过的回合没有回合开始，也就不得出现【巡礼】窗口。
-	# 巡礼的询问在 phaseBefore 派发过程中同步创建，所以回合开始调用一返回就能判定该时机是否被派发过；
+	# 巡礼的询问在 phaseBegin 派发过程中同步创建，所以回合开始调用一返回就能判定该时机是否被派发过；
 	# 此时可能已经轮到下家的真实回合并合法打开窗口，因此按请求里的回合角色（turn_player_id）区分来源。
 	if not _local_choice_request.is_empty() and int((_local_choice_request.get("context", {}) as Dictionary).get("turn_player_id", -1)) == 0:
 		return _fail("face_down_turn_offered_choice=%s | %s" % [str(_local_choice_request.get("context", {})), _diagnostics()])

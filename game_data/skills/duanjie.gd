@@ -74,7 +74,7 @@ func _init() -> void:
 ## 订阅出牌阶段开始与武将牌技能变更；后者用于让「复原武将牌上的技能」清零已删除的选项。
 ## 安装时同步刷新一次显示描述：读档恢复的进度也必须立刻反映到资料里的删除线，而不是等到下次发动。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_play_phase_begin, "player", 100)
+	subscribe_silent_timing("phaseUseBegin", _on_play_phase_begin, "player", 100)
 	subscribe_timing("changeSkillsAfter", _on_change_skills_after, "player")
 	_refresh_display_description()
 

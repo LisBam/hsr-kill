@@ -1121,7 +1121,7 @@ func _test_turn_start_nested_skill_continuation() -> bool:
 	# 另一名贝洛伯格角色；作为【振旗】与【加护】都可选择的稳定目标。
 	var support_target: PlayerState = _controller.state.get_player(2)
 	support_target.character_id = "natasha"
-	# 真实【振旗】实例；由领袖全局监听新回合角色的phaseBefore时机。
+	# 真实【振旗】实例；由领袖全局监听新回合角色的phaseBegin时机。
 	var zhenqi: SkillDefinition = _install_single_skill(0, "zhenqi")
 	# 真实【加护】实例；只有回合前选择完成并进入phaseZhunbeiBegin后才允许创建其请求。
 	var jiahu: SkillDefinition = _install_single_skill(1, "jiahu")
@@ -3394,7 +3394,7 @@ func _test_zhuijian_damage_and_corner_text() -> bool:
 	_controller._emit_rule_timing("phaseZhunbeiBegin", 0, 0, 0, {"turn_number":_controller.state.turn_number})
 	if not _submit_pending_choice(0, [third_cost.uid], [1], true):
 		return false
-	_controller._emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":_controller.state.turn_number + 1})
+	_controller._emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":_controller.state.turn_number + 1})
 	if first_target.character_corner_text != "安可：♠" or first_target.character_corner_text_entries.size() != 1:
 		return _fail("zhuijian_turn_expire text=%s entries=%s" % [first_target.character_corner_text, first_target.character_corner_text_entries])
 	return true
@@ -3573,7 +3573,7 @@ func _test_mice_kancha_qixi_settlement_liveness() -> bool:
 ## 与 `_test_mice_kancha_qixi_settlement_liveness` 的区别（后者为单元级假阴性）：该用例直接调用秘策的
 ## phaseEnd 回调，外层不存在规则序列，`_top_sequence_waits_for_child_phase()` 恒为假，因此“子阶段屏障”
 ## 从未成立，卡死根因不会被覆盖。本用例必须让额外出牌阶段产生于**真实回合开始序列内部**
-## （`_start_turn` → `turn_start_service` → phaseBefore 派发【咬它】），使屏障真实成立后再提交堪杀③。
+## （`_start_turn` → `turn_start_service` → phaseBegin 派发【咬它】），使屏障真实成立后再提交堪杀③。
 ##
 ## 断言链：①延后结算队列在有限帧内排空；②`has_pending_play_interaction()` 最终为假；③出牌窗口被重建
 ## （`_has_active_play_choice()` 为真，可用真实 end_play 动作结束额外阶段）；④轮回节/军功有明确推进即
@@ -3598,7 +3598,7 @@ func _test_yaota_extra_phase_kansha_qixi_real_timing() -> bool:
 		# 回合角色星/穹持有【咬它】；受益人刻律德菈持有【堪杀】与【奇袭】。
 		_controller.state.get_player(0).character_id = "qiong_huanyv"
 		_controller.state.get_player(1).character_id = "kelvdela"
-		# 【咬它】实例；由真实 phaseBefore 时机派发，不使用直接回调。
+		# 【咬它】实例；由真实 phaseBegin 时机派发，不使用直接回调。
 		var yaota: SkillDefinition = _install_single_skill(0, "yaota")
 		# 军功来源技能；奇袭据此识别“拥有军功的角色视为拥有奇袭”。
 		_install_single_skill(1, "shengbian")
@@ -3617,7 +3617,7 @@ func _test_yaota_extra_phase_kansha_qixi_real_timing() -> bool:
 			return _fail("yaota_real_timing_section_setup scenario=%d state=%s" % [scenario_index, kansha.get_reincarnation_state()])
 		# 军功初始数量；标记来源与授予方一致，奇袭才能读取到该标记。
 		_controller.change_player_mark_count(1, "jungong", merit_before, {"icon":"军", "name":"军功", "description":"回归用军功", "source_skill_id":"shengbian"})
-		# 真实回合开始入口：先走机缘/阿哈时刻前置，再由 turn_start_service 建立回合开始规则序列并派发 phaseBefore。
+		# 真实回合开始入口：先走机缘/阿哈时刻前置，再由 turn_start_service 建立回合开始规则序列并派发 phaseBegin。
 		_controller._start_turn(0)
 		# 第一层请求上下文；必须是【咬它】的费用+目标组合选择。
 		var yaota_request_context: Dictionary = _controller._pending_card_choice.get("context", {}) as Dictionary

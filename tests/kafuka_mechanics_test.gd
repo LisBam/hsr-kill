@@ -5,7 +5,7 @@ extends Node
 ## 【游丝】两段（秘密置牌与私有事实、回合结束时观看并获得一张牌）、以及配套 AI（救援判定区、敌方回放低价值牌、被发动者的出牌压力）。
 ##
 ## 全部断言都通过正式公开端口完成：不直接改写牌堆顺序、不直接移动牌，也不读取技能实例字段。
-## 唯一使用内部接口的地方是「驱动时机」：专项场景不经过完整开局与回合轮转，因此需要显式派发 gameStart / phaseBefore / phaseAfter。
+## 唯一使用内部接口的地方是「驱动时机」：专项场景不经过完整开局与回合轮转，因此需要显式派发 gameStart / phaseBegin / phaseAfter。
 ## 最后一个场景例外：它必须验证「游戏开始时」相对手气卡的先后位置，因此真的跑一遍完整开局流程。
 
 ## 专属锦囊牌【言灵】的稳定定义 ID；与卡牌源码 id 字段逐字一致。
@@ -608,11 +608,11 @@ func _test_yousi_placement_private_fact() -> bool:
 	var kept: CardInstance = _add_hand_card(0, "shan", "heart", 4)
 	_add_draw_pile_card("tao", "heart", 9)
 	# 持有者自己的回合不询问；【游丝】只作用于其他角色。
-	_controller._emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":1})
 	if not _controller._pending_card_choice.is_empty():
 		return _fail("yousi_asked_on_own_turn")
 	# 其他角色回合开始时创建位次询问；窗口必须是"card_position"且恰好三个选项。
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 	if _controller._pending_card_choice.is_empty():
 		return _fail("yousi_request_missing")
 	var pending: Dictionary = _controller._pending_card_choice.duplicate(true)
@@ -625,7 +625,7 @@ func _test_yousi_placement_private_fact() -> bool:
 		return _fail("yousi_cancel_wrote_state")
 	# 合法提交：换到另一名角色的回合开始，把【杀】置于牌堆顶第二张；牌离开手牌，且对方看不到它。
 	var pile_top_before: int = _controller.state.draw_pile.back().uid
-	_controller._emit_rule_timing("phaseBefore", 2, 2, 2, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 2, 2, 2, {"turn_number":1})
 	if _controller._pending_card_choice.is_empty():
 		return _fail("yousi_second_request_missing")
 	if not _submit_pending_choice(0, [placed.uid], [], true, OPTION_SECOND_ID):
@@ -688,7 +688,7 @@ func _test_yousi_zone_placement() -> bool:
 		else:
 			owner.judgment_area.append(card)
 		_add_draw_pile_card("tao", "heart", 9)
-		_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+		_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 		if not _submit_pending_choice(0, [card.uid], [], true, OPTION_TOP_ID):
 			return false
 		if _controller.state.draw_pile.back().uid != card.uid or owner.judgment_area.has(card) or owner.equipment.values().has(card):
@@ -708,7 +708,7 @@ func _test_yousi_gain_on_turn_end() -> bool:
 	var placed: CardInstance = _add_hand_card(0, "sha", "spade", 5)
 	_add_draw_pile_card("tao", "heart", 9)
 	_controller.state.turn_number = 4
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":4})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":4})
 	if not _submit_pending_choice(0, [placed.uid], [], true, OPTION_TOP_ID):
 		return false
 	if _controller.get_private_pile_placement(0).is_empty():
@@ -724,7 +724,7 @@ func _test_yousi_gain_on_turn_end() -> bool:
 		return _fail("yousi_skill_install")
 	var second_placed: CardInstance = _add_hand_card(0, "sha", "spade", 6)
 	_add_draw_pile_card("tao", "heart", 10)
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 	if not _submit_pending_choice(0, [second_placed.uid], [], true, OPTION_TOP_ID):
 		return false
 	_controller._emit_rule_timing("phaseAfter", 2, 2, 2, {"turn_number":1})

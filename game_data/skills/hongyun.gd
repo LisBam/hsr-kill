@@ -51,7 +51,7 @@ func _init() -> void:
 
 ## 订阅回合开始时询问与每轮额度重置；回合开始时机的口径与项目内其他“回合开始时”技能一致。
 func install() -> void:
-	subscribe_timing("roundStart", _on_round_start, "global")
+	subscribe_silent_timing("roundStart", _on_round_start, "global")
 	subscribe_timing("phaseBefore", _on_owner_turn_before, "player")
 
 

@@ -109,15 +109,37 @@ func _complete_begin(sequence: RuleStepSequence) -> void:
 	lifecycle_context["status"] = "body"
 	lifecycle_context["event_data"] = (sequence.context.event_data as Dictionary).duplicate(true)
 	_host.log_phase_begin(str(sequence.context.base_name), bool(sequence.context.event_data.get("extra_phase", false)))
+	if str(sequence.context.base_name) == "phaseDiscard":
+		# 先计算上限，再发布主体窗口。零张也要结算时机。
+		var player: PlayerState = _host.state.get_player(int(sequence.context.player_id))
+		if player != null and player.alive and not player.out_of_game:
+			sequence.context.event_data["discard_count"] = maxi(player.hand.size() - _host.count_hand_limit_exempt_cards(player.player_id) - player.get_hand_limit(), 0)
+			_emit(sequence, "")
 
 
 ## 开始后继只执行一次；旧同步bool接口仍可用于无需等待的查询和兼容测试。
 func _invoke_begin_callback(sequence: RuleStepSequence) -> void:
+	if not bool(sequence.context.cancelled) and str(sequence.context.base_name) == "phaseDiscard":
+		if not _owns_lifecycle(sequence):
+			return
+		# 主体取消只阻止询问，已开始的阶段仍需正常收尾。
+		var window: RuleEvent = sequence.waiting_event
+		_read_window(sequence, false)
+		if window != null and (window.cancelled or window.neutralized):
+			sequence.context.event_data["discard_count"] = 0
+		_host._started_phase_lifecycles[str(sequence.context.lifecycle_key)]["event_data"] = sequence.context.event_data.duplicate(true)
 	if bool(sequence.context.cancelled):
 		if _on_cancelled.is_valid():
 			_on_cancelled.call()
 	elif _owns_lifecycle(sequence) and _on_completed.is_valid():
 		_on_completed.call()
+
+
+## 使用该实例最终数量。等待期间手牌可能移走，不能要求选择不存在的材料。
+static func discard_count_for(lifecycles: Dictionary, player: PlayerState, scope: String = "") -> int:
+	# 额外阶段以独立作用域和主阶段区分。
+	var lifecycle: Dictionary = lifecycles.get("%d:phaseDiscard%s" % [player.player_id, scope], {})
+	return clampi(int(lifecycle.get("event_data", {}).get("discard_count", 0)), 0, player.hand.size())
 
 
 ## 结束窗口保留最终扩展数据；一个窗口的所有技能完成后才能发布下一个。

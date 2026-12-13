@@ -43,8 +43,8 @@ func _init() -> void:
 
 ## 订阅每个回合的开始、全局弃牌移动与持有者自己的回合结束；只有持有者自己的回合会开启统计与文本显示。
 func install() -> void:
-	subscribe_timing("phaseBefore", _on_turn_before, "global")
-	subscribe_timing("cardsDiscardAfter", _on_cards_discarded, "global")
+	subscribe_silent_timing("phaseBefore", _on_turn_before, "global")
+	subscribe_silent_timing("cardsDiscardAfter", _on_cards_discarded, "global")
 	subscribe_timing("phaseEnd", _on_turn_end, "player")
 
 

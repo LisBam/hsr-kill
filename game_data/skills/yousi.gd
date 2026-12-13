@@ -53,8 +53,8 @@ const PRIVATE_KEY_TURN_NUMBER: String = MatchController.PRIVATE_PLACEMENT_KEY_TU
 ## 第二段“本回合结束时”的订阅时机；phaseAfter 的 player_id 是唯一权威回合来源。
 const TURN_END_TIMING: String = "phaseAfter"
 
-## 第一段“其他角色的回合开始时”的订阅时机；phaseBefore 的 player_id 同样是唯一权威回合来源。
-const TURN_START_TIMING: String = "phaseBefore"
+## 第一段“其他角色的回合开始时”的订阅时机；phaseBegin 的 player_id 同样是唯一权威回合来源。
+const TURN_START_TIMING: String = "phaseBegin"
 
 ## 承载“被【游丝】放置过牌的角色本回合更急于出牌”的持续效果 ID；
 ## 必须与 game_data/effects/yousi_pressure.gd 的 EFFECT_ID 完全一致。
@@ -110,7 +110,7 @@ func _init() -> void:
 	super({
 		"id":"yousi",
 		"name":"游丝",
-		"trigger":"phaseBefore",
+		"trigger":"phaseBegin",
 		"lock":false,
 		"ui_enabled":false,
 		"description":"其他角色的回合开始时，你可以将区域内的一张牌置于牌堆顶的第一张或第二张（其他角色不可知）。若如此做，本回合结束时，若弃牌堆中有此牌，你观看并获得其一张牌。",
@@ -128,7 +128,7 @@ func install() -> void:
 ## 其他角色的回合开始时询问是否放置一张手牌；持有者自己回合与不可用状态一律不询问。
 ## 没有任何手牌时不创建请求：位次请求要求恰好选中一张手牌，无牌时创建只会得到必然取消的空窗口。
 func _on_turn_started(event: RuleEvent) -> void:
-	# 本回合角色 ID；phaseBefore 的 player_id 是唯一权威回合来源。
+	# 本回合角色 ID；phaseBegin 的 player_id 是唯一权威回合来源。
 	var turn_player_id: int = event.player_id
 	if turn_player_id < 0 or turn_player_id == owner_player_id:
 		return

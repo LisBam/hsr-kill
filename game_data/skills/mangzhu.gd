@@ -89,8 +89,8 @@ func install() -> void:
 	subscribe_timing("phaseDrawBegin", _on_phase_draw_begin, "player")
 	subscribe_timing("gainAfter", _on_gain_after, "player")
 	subscribe_timing("phaseDrawEnd", _on_phase_draw_end, "player")
-	subscribe_timing("phaseDrawSkipped", _on_phase_draw_aborted, "player")
-	subscribe_timing("phaseDrawCancelled", _on_phase_draw_aborted, "player")
+	subscribe_silent_timing("phaseDrawSkipped", _on_phase_draw_aborted, "player")
+	subscribe_silent_timing("phaseDrawCancelled", _on_phase_draw_aborted, "player")
 
 
 ## 摸牌阶段开始：重置本次记录，然后在存在可弃置牌时开放选择窗口。

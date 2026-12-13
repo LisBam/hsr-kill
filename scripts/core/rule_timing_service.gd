@@ -9,7 +9,7 @@ var event_bus: RuleEventBus
 ## 当前有序触发器管理器；未配置时跳过 firstDo、lastDo、优先级和座次派发。
 var trigger_manager: TriggerManager
 
-## 当前权威对局状态；用于读取存活座次和当前回合起点，不直接修改玩家或卡牌数据。
+## 当前权威对局状态；用于读取桌面座次和当前回合起点，不直接修改玩家或卡牌数据。
 var state: GameState
 
 ## 当前触发器是否因刚创建的选择请求而必须暂停；由控制器注入，空 Callable 时保持同步派发兼容行为。
@@ -47,10 +47,10 @@ func dispatch(event: RuleEvent) -> RuleEvent:
 	if event_bus != null:
 		event_bus.dispatch(event)
 	if trigger_manager != null and not event.is_terminal():
-		# 当前存活玩家座次；死亡与离场角色不参与普通触发排序。
-		var seat_order: Array[int] = _get_alive_seat_order()
-		# 当前排序起点；优先使用当前回合角色，无有效回合时依次回退 player、source 和 target。
-		var start_player_id: int = _resolve_start_player_id(event)
+		# 死亡清理、离场技依旧有原座位，触发资格由具体技能的条件决定。
+		var seat_order: Array[int] = _get_seat_order()
+		# 无本地视角的权威端以首座兜底，避免联机各端从不同视角起算。
+		var start_player_id: int = _resolve_start_player_id(event, seat_order)
 		trigger_manager.dispatch(event, start_player_id, seat_order, trigger_pause_condition)
 	if not event.is_terminal() and (trigger_manager == null or not trigger_manager.is_dispatch_deferred(event)):
 		event.finish()
@@ -71,23 +71,23 @@ func resume_next_deferred_dispatch() -> bool:
 	return trigger_manager.resume_next_deferred(trigger_pause_condition)
 
 
-## 返回当前存活角色的稳定玩家 ID 座次；状态为空时返回空数组并保持注册顺序。
-func _get_alive_seat_order() -> Array[int]:
+## 只快照稳定角色 ID，后续死亡、复活或额外回合均不重排已打开的窗口。
+func _get_seat_order() -> Array[int]:
 	# 座次结果；只保存稳定 ID，不向触发器暴露 PlayerState 可变引用。
 	var result: Array[int] = []
 	if state == null:
 		return result
-	for player: PlayerState in state.get_alive_players():
+	for player: PlayerState in state.players:
 		result.append(player.player_id)
 	return result
 
 
-## 决定同一时机多角色触发的环形排序起点；全部无效时返回-1并按注册顺序处理全局项。
-func _resolve_start_player_id(event: RuleEvent) -> int:
-	if state != null and state.current_player_id >= 0:
+## 对应 gameEvent.trigger 的 currentPhase、source、player 回退顺序；已被移出桌面的 ID 不参与。
+func _resolve_start_player_id(event: RuleEvent, seats: Array[int]) -> int:
+	if state != null and seats.has(state.current_player_id):
 		return state.current_player_id
-	if event.player_id >= 0:
-		return event.player_id
-	if event.source_id >= 0:
+	if seats.has(event.source_id):
 		return event.source_id
-	return event.target_id
+	if seats.has(event.player_id):
+		return event.player_id
+	return -1 if seats.is_empty() else seats[0]

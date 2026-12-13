@@ -1,6 +1,6 @@
 extends Node
 
-## 无名杀兼容时机回归测试。验证237个目录名称、四主动入口、四角色过滤及核心生命周期的真实派发顺序。
+## 无名杀兼容时机回归测试。验证243个目录名称、四主动入口、四角色过滤及核心生命周期的真实派发顺序。
 
 ## 测试使用的权威控制器；按正式依赖结构装配，规则调用不会绕过统一时机服务。
 var _controller: MatchController
@@ -36,7 +36,7 @@ func _run() -> void:
 		return
 	if not _test_card_use_lifecycle_order():
 		return
-	print("RULE_TIMING_PASS catalog=242 active=4 roles=4 generation_snapshot=1 damage=16 move=20 card=12")
+	print("RULE_TIMING_PASS catalog=243 active=4 roles=4 generation_snapshot=1 damage=16 move=20 card=12")
 	get_tree().quit(0)
 
 
@@ -115,7 +115,7 @@ func _test_catalog_and_active_entries() -> bool:
 		if unique_names.has(timing_name):
 			return _fail("duplicate_timing=%s" % timing_name)
 		unique_names[timing_name] = true
-	if timing_names.size() != 242 or unique_names.size() != 242:
+	if timing_names.size() != 243 or unique_names.size() != 243:
 		return _fail("catalog_count=%d/%d" % [timing_names.size(), unique_names.size()])
 	# 各分类实际数量；严格对应制作指南逐项列出的名称。
 	var category_sizes: Array[int] = [
@@ -130,9 +130,8 @@ func _test_catalog_and_active_entries() -> bool:
 		RuleTimingCatalog.REINCARNATION_TIMINGS.size(),
 		RuleTimingCatalog.MODE_TIMINGS.size(),
 	]
-	# 各分类预期数量；新增批量获得时机 cardsGainedBatchAfter 后，牌移动分类由37增至38，总和固定为237。
-	# 重铸专属5个窗口纳入移牌分类，实际目录为242项、移牌分类43项。
-	var expected_category_sizes: Array[int] = [58, 48, 16, 35, 43, 10, 14, 8, 4, 6]
+	# 阶段类含 phaseDiscard 主体，移牌类含批量获得及五个重铸窗口，按类别独立断言。
+	var expected_category_sizes: Array[int] = [59, 48, 16, 35, 43, 10, 14, 8, 4, 6]
 	if category_sizes != expected_category_sizes:
 		return _fail("category_sizes=%s" % [category_sizes])
 	# 标准主动入口顺序；内容协议按出牌、使用、响应和选牌顺序保持稳定。
@@ -281,8 +280,14 @@ func _test_phase_lifecycle_order() -> bool:
 	if _captured_timings != expected_use_phase_order:
 		return _fail("phase_use_order=%s" % [_captured_timings])
 	# 被取消弃牌阶段的可观察名称；Begin、End、After 均不得被补造。
-	var discard_phase_names: Array[String] = ["phaseDiscardBefore", "phaseDiscardBegin", "phaseDiscardEnd", "phaseDiscardAfter"]
+	var discard_phase_names: Array[String] = ["phaseDiscardBefore", "phaseDiscardBegin", "phaseDiscard", "phaseDiscardEnd", "phaseDiscardAfter"]
 	_subscribe_capture(discard_phase_names)
+	if not _controller._begin_phase_lifecycle("phaseDiscard", 0, {"turn_number":1}, _root_event_id):
+		return _fail("phase_discard_begin_cancelled")
+	_controller._finish_phase_lifecycle("phaseDiscard", 0, {"turn_number":1}, _root_event_id)
+	if _captured_timings != discard_phase_names:
+		return _fail("phase_discard_order=%s" % [_captured_timings])
+	_captured_timings.clear()
 	_controller.event_bus.subscribe("phaseDiscardBefore", self, _cancel_rule_event, 100)
 	# 取消后的阶段开始结果；false 表示调用方应走 Cancelled 或 Skipped 分支。
 	var discard_started: bool = _controller._begin_phase_lifecycle("phaseDiscard", 0, {"turn_number":1}, _root_event_id)

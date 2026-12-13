@@ -57,7 +57,7 @@ func _init() -> void:
 
 ## 订阅出牌阶段开始以复原阶段额度。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_phase_use_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_phase_use_begin, "player")
 
 
 ## 每个出牌阶段复原“限两次”额度；普通与额外出牌阶段一视同仁。

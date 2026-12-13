@@ -31,6 +31,8 @@ func _run() -> void:
 		return
 	if not _test_fuhuo_independent_limits():
 		return
+	if not _test_baie_damage_order():
+		return
 	if not _test_lunhui_and_yongjie_return():
 		return
 	if not _test_yongjie_wheel_and_tiancai():
@@ -242,7 +244,7 @@ func _test_shengbian_qixi_and_kansha() -> bool:
 	if scoring_shengbian.score_ai_choice(shengbian_snapshot, shengbian_ai_request, {"payload":{"confirmed":true, "selected_target_ids":[2]}}, evaluator) <= scoring_shengbian.score_ai_choice(shengbian_snapshot, shengbian_ai_request, {"payload":{"confirmed":true, "selected_target_ids":[1]}}, evaluator):
 		return _fail("shengbian_ai_target")
 	# 回合开始时时机；升变必须创建可选择任意在场角色的目标询问。
-	_controller._emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":1})
 	if str(_controller._pending_card_choice.get("choice_type", "")) != "target" or int(_controller._pending_card_choice.get("chooser_id", -1)) != 0:
 		return _fail("shengbian_turn_prompt=%s" % [_controller._pending_card_choice])
 	# 取消询问不授予任何军功；下一次回合开始会重新询问。
@@ -251,7 +253,7 @@ func _test_shengbian_qixi_and_kansha() -> bool:
 	# ①无军功目标进入清场分支；先给1号反贼3枚军功并让其动态拥有奇袭，验证清场会连标记与奇袭一起移除。
 	var enemy: PlayerState = _controller.state.get_player(1)
 	var ally: PlayerState = _controller.state.get_player(2)
-	_controller.emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":2})
+	_controller.emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":2})
 	if not _submit_pending_choice(0, [], [1], "", true):
 		return _fail("shengbian_target=%s" % [_controller._pending_card_choice])
 	if int(_controller.get_player_mark(1, "jungong").get("count", 0)) != 2 or _controller.get_skill_instance(1, "qixi") == null or str((enemy.acquired_skills.get("qixi", {}) as Dictionary).get("source", "")) != "shengbian_jungong":
@@ -261,7 +263,7 @@ func _test_shengbian_qixi_and_kansha() -> bool:
 	if int(_controller.get_player_mark(1, "jungong").get("count", 0)) != 3:
 		return _fail("shengbian_prepare_field=%s" % _controller.get_player_mark(1, "jungong"))
 	# ②清场分支：新目标2号友方没有军功，因此先移除场上所有军功（1号3枚归零并撤销奇袭），再令其获得2枚。
-	_controller.emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":3})
+	_controller.emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":3})
 	if not _submit_pending_choice(0, [], [2], "", true):
 		return _fail("shengbian_reset_target=%s" % [_controller._pending_card_choice])
 	if not _controller.get_player_mark(1, "jungong").is_empty() or _controller.get_skill_instance(1, "qixi") != null:
@@ -270,16 +272,16 @@ func _test_shengbian_qixi_and_kansha() -> bool:
 		return _fail("shengbian_reset_grant=%s/%s" % [_controller.get_player_mark(2, "jungong"), ally.acquired_skills])
 	# ③已有军功目标不清场，只继续给予：2号已有3枚时获得2枚到5枚，反贼仍保持0枚。
 	_controller.change_player_mark_count(2, "jungong", 1, {"icon":"军", "name":"军功", "description":"测试军功"})
-	_controller.emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":4})
+	_controller.emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":4})
 	if not _submit_pending_choice(0, [], [2], "", true) or int(_controller.get_player_mark(2, "jungong").get("count", 0)) != 5 or not _controller.get_player_mark(1, "jungong").is_empty():
 		return _fail("shengbian_growth=%s/%s" % [_controller.get_player_mark(2, "jungong"), _controller.get_player_mark(1, "jungong")])
 	# ④“至多获得至8枚”截断持有总数：已有7枚时本次只给1枚。
 	_controller.change_player_mark_count(2, "jungong", 2, {"icon":"军", "name":"军功", "description":"测试军功"})
-	_controller.emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":5})
+	_controller.emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":5})
 	if not _submit_pending_choice(0, [], [2], "", true) or int(_controller.get_player_mark(2, "jungong").get("count", 0)) != 8:
 		return _fail("shengbian_cap_partial=%s" % _controller.get_player_mark(2, "jungong"))
 	# ⑤已满8枚时本次给予0枚，但仍算合法发动：标记数量与动态奇袭都不发生任何变化。
-	_controller.emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":6})
+	_controller.emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":6})
 	if not _submit_pending_choice(0, [], [2], "", true) or int(_controller.get_player_mark(2, "jungong").get("count", 0)) != 8 or _controller.get_skill_instance(2, "qixi") == null:
 		return _fail("shengbian_cap_full=%s/%s" % [_controller.get_player_mark(2, "jungong"), ally.acquired_skills])
 	# ⑥升变不再是轮回技，因此它的发动不再推进持有者的军功；先降到5枚以避开奇袭的重置阈值。
@@ -332,7 +334,7 @@ func _test_shengbian_qixi_and_kansha() -> bool:
 		return _fail("qixi_reset_threshold=%s" % _controller.get_player_mark(2, "jungong"))
 	# 军功被“移除场上所有的军功”整体清空时，持有者不再视为拥有奇袭，动态授予记录必须同步撤销。
 	_controller.change_player_mark_count(2, "jungong", 3, {"icon":"军", "name":"军功", "description":"测试军功"})
-	_controller.emit_rule_timing("phaseBefore", 0, 0, 0, {"turn_number":7})
+	_controller.emit_rule_timing("phaseBegin", 0, 0, 0, {"turn_number":7})
 	if not _submit_pending_choice(0, [], [1], "", true) or not _controller.get_player_mark(2, "jungong").is_empty() or _controller.get_skill_instance(2, "qixi") != null:
 		return _fail("qixi_revoke=%s/%s" % [_controller.get_player_mark(2, "jungong"), ally.acquired_skills])
 	# 回到刻律德菈出牌阶段并准备一红一黑费用牌；堪杀应依次执行①②③。
@@ -952,6 +954,44 @@ func _submit_pending_choice(actor_id: int, card_ids: Array[int], target_ids: Arr
 	action.payload = {"request_id":request_id, "selected_card_uids":card_ids.duplicate(), "selected_target_ids":target_ids.duplicate(), "selected_control_id":control_id, "confirmed":confirmed}
 	if not _controller.submit_action(action):
 		return _fail("choice_rejected actor=%d request=%d payload=%s" % [actor_id, request_id, action.payload])
+	return true
+
+
+## 领袖同时拥有两个伤害后技能时，只允许当前确实能发动的项目参与选序。
+func _test_baie_damage_order() -> bool:
+	_reset_state(4)
+	_add_draw_cards(8)
+	# 白厄的造成伤害额度与每名其他角色的首次受伤机会相互独立。
+	var owner: PlayerState = _controller.state.get_player(0)
+	owner.character_id = "baie"
+	_controller.state.get_player(1).character_id = "bronya"
+	_controller.state.get_player(2).character_id = "kelvdela"
+	_controller.state.get_player(3).character_id = "kelvdela"
+	if _install_skill(0, "fuhuo") == null or _install_skill(0, "xinji") == null:
+		return _fail("baie_order_install")
+	_controller.emit_rule_timing("damageAfter", 1, 0, 1, {"amount":1})
+	if _controller.has_pending_card_choice() or int(_controller.get_player_mark(0, "huozhong").get("count", 0)) != 1:
+		return _fail("baie_foreign_target_offered_order")
+	_controller.emit_rule_timing("damageAfter", 2, 0, 2, {"amount":1})
+	if int(_controller._pending_card_choice.get("chooser_id", -1)) != 2 or not _submit_pending_choice(2, [], [], "", false):
+		return _fail("baie_spent_damage_offered_order")
+	_controller.state.turn_number += 1
+	_controller.emit_rule_timing("damageAfter", 3, 0, 3, {"amount":1})
+	# 可见候选恰好为两项，派发期间不得提前写入首次机会、标记或手牌。
+	var request: Dictionary = _controller._pending_card_choice
+	if int(request.get("chooser_id", -1)) != 0 or request.get("context", {}).get("kind") != "trigger_order" or request.get("control_options", []).size() != 2:
+		return _fail("baie_order_missing=%s" % [request])
+	if owner.character_form_state.get("xinji_triggered_player_ids", []).has(3) or owner.hand.size() != 1:
+		return _fail("baie_order_committed_early")
+	if not _submit_pending_choice(0, [], [], "xinji", true):
+		return false
+	if int(_controller._pending_card_choice.get("chooser_id", -1)) != 3 or owner.hand.size() != 1:
+		return _fail("baie_order_lost_victim_choice")
+	if not _submit_pending_choice(3, [], [], "", false):
+		return false
+	_controller.emit_rule_timing("damageAfter", 3, 0, 3, {"amount":1})
+	if _controller.has_pending_card_choice() or _controller.trigger_manager.has_deferred_dispatches() or owner.hand.size() != 2 or int(_controller.get_player_mark(0, "huozhong").get("count", 0)) != 2:
+		return _fail("baie_order_duplicate_or_stalled")
 	return true
 
 

@@ -46,7 +46,7 @@ func _init() -> void:
 
 ## 订阅每个自身出牌阶段的开始时机，用于重置独立的阶段次数。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_phase_use_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_phase_use_begin, "player")
 
 
 ## 仅在自己的出牌阶段、尚未发动且同时存在费用与横置目标时允许点击技能按钮。

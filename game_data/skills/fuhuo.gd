@@ -41,10 +41,21 @@ func _init() -> void:
 
 ## 分别订阅四项触发关系；受到与造成同一次自伤会命中两个独立额度，符合“每项限一次”。
 func install() -> void:
-	subscribe_timing("useCard", _on_use_card, "source")
-	subscribe_timing("useCardToTargeted", _on_become_card_target, "target")
-	subscribe_timing("damageAfter", _on_damage_taken, "target")
-	subscribe_timing("damageAfter", _on_damage_dealt, "source")
+	subscribe_timing("useCard", _on_use_card, "source", 0, false, false, _can_apply_item.bind("use_card"))
+	subscribe_timing("useCardToTargeted", _on_become_card_target, "target", 0, false, false, _can_apply_item.bind("targeted"))
+	subscribe_timing("damageAfter", _on_damage_taken, "target", 0, false, false, _can_apply_item.bind("damaged"))
+	subscribe_timing("damageAfter", _on_damage_dealt, "source", 0, false, false, _can_apply_item.bind("damage_dealt"))
+
+
+## 选序只读本回合额度。新回合的第一次筛选不清空旧记录，实际发动才切换额度归属。
+func _can_apply_item(event: RuleEvent, item_id: String) -> bool:
+	if event == null or item_id.is_empty() or host == null or host.get("state") == null:
+		return false
+	if event.name == "damageAfter" and int(event.data.get("amount", 0)) <= 0:
+		return false
+	if _tracked_turn_number == host.state.turn_number and bool(_used_items_this_turn.get(item_id, false)):
+		return false
+	return _get_fire_seed_count() < MAX_FIRE_SEED_COUNT
 
 
 ## 持有者使用一张牌时消费第1项本回合额度。
@@ -71,13 +82,13 @@ func _on_damage_dealt(event: RuleEvent) -> void:
 
 ## 统一执行一项首次触发；火种已达12时原文条件不成立，因此既不消费额度也不摸牌。
 func _apply_item(item_id: String, event: RuleEvent) -> void:
-	_sync_turn_usage()
-	if item_id.is_empty() or bool(_used_items_this_turn.get(item_id, false)) or _get_fire_seed_count() >= MAX_FIRE_SEED_COUNT:
+	if not _can_apply_item(event, item_id):
 		return
 	# 技能持有者；事件派发期间仍需复核其存活在场与手牌数量。
 	var owner: PlayerState = get_owner_skill_player().get_state()
 	if owner == null or not owner.alive or owner.out_of_game:
 		return
+	_sync_turn_usage()
 	_used_items_this_turn[item_id] = true
 	host.call("change_player_mark_count", owner_player_id, FIRE_SEED_MARK_ID, FIRE_SEED_GAIN, FIRE_SEED_MARK_DATA)
 	# 补牌数量；先增加火种，再按当前手牌是否小于5执行固定摸1张。

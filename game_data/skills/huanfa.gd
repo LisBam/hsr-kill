@@ -40,7 +40,7 @@ func _init() -> void:
 
 ## 安装每轮次数重置与全局回合结束监听；额外回合的结束同样属于合法触发时机。
 func install() -> void:
-	subscribe_timing("roundStart", _on_round_start, "global")
+	subscribe_silent_timing("roundStart", _on_round_start, "global")
 	subscribe_timing("phaseEnd", _on_any_phase_end, "global")
 
 

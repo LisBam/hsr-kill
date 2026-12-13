@@ -16,6 +16,8 @@ func _run() -> void:
 	await _test_real_material_cancellation()
 	await _test_ordering_discard_wait()
 	_test_unsubscribed_snapshot()
+	_test_trigger_order_choice()
+	_test_ineligible_trigger_does_not_prompt()
 	_test_skill_child_wait()
 	if _controller != null:
 		_controller.free()
@@ -218,6 +220,80 @@ func _test_unsubscribed_snapshot() -> void:
 	_controller.damage(0, 1, 1)
 	_check(invocations == [0, 1], "new event failed to collect new subscription")
 	_check_clean("subscription")
+
+
+## 通过正式技能、规则序列和动作入口选择同一座的触发顺序，等待时获得的新技能只进入尚未结束的座位。
+func _test_trigger_order_choice() -> void:
+	_reset_controller()
+	# 顺序断言覆盖询问前、选择后和补入其他座的三个边界。
+	var order: Array[String] = []
+	# 两个普通可见技能，允许选择后注册项先执行。
+	var first: SkillDefinition = SkillDefinition.new({"id":"first", "name":"先登记"})
+	# 选择的技能执行时重新安装，已完成集合必须阻止其重复参与。
+	var second: SkillDefinition = SkillDefinition.new({"id":"second", "name":"后登记"})
+	# 纯维护项不要求持有人排序，和可见项同级时先执行。
+	var maintenance: SkillDefinition = SkillDefinition.new({"id":"maintenance", "name":"维护"})
+	for skill: SkillDefinition in [first, second, maintenance]:
+		skill.bind(_controller, 0)
+	_controller.skill_instances_by_player[0] = {"first":first, "second":second, "maintenance":maintenance}
+	first.subscribe_timing("phaseZhunbeiBegin", func(_event: RuleEvent) -> void: order.append("first"))
+	second.subscribe_timing("phaseZhunbeiBegin", func(_event: RuleEvent) -> void:
+		order.append("second")
+		_controller.trigger_manager.unsubscribe_owner(second)
+		second.subscribe_timing("phaseZhunbeiBegin", func(_next: RuleEvent) -> void: order.append("duplicate"))
+	)
+	maintenance.subscribe_timing("phaseZhunbeiBegin", func(_event: RuleEvent) -> void: order.append("maintenance"), "player", 0, false, false, Callable(), false, true)
+	# 原时机在选择前挂起；任何可见技能都不得抢跑。
+	var window: RuleEvent = _controller._emit_rule_timing("phaseZhunbeiBegin", 0, 0, -1)
+	# 从真实请求构造提交，刻意反转原始登记顺序。
+	var request: Dictionary = _controller._pending_card_choice.duplicate(true)
+	_check(order == ["maintenance"] and not request.is_empty() and _controller.trigger_manager.is_dispatch_deferred(window), "trigger order did not pause: %s" % [order])
+	if request.is_empty():
+		_controller.trigger_manager.unsubscribe_owner(second)
+		return
+	_check(request.context.kind == "trigger_order" and request.chooser_id == 0 and request.control_options.size() == 2, "trigger order request not scoped to owner")
+	# 1号座位未轮到，获得的新技能仍应进入同一个时机，不能越过0号的询问。
+	var added: SkillDefinition = SkillDefinition.new({"id":"new", "name":"后获得"})
+	added.bind(_controller, 1)
+	_controller.skill_instances_by_player[1] = {"new":added}
+	added.subscribe_timing("phaseZhunbeiBegin", func(_event: RuleEvent) -> void: order.append("new"), "global", 100)
+	# 走真实选择校验与回复提交，不直接修改任何窗口数据。
+	var action: PlayerAction = PlayerAction.new("choose_cards", 0)
+	action.payload = {"request_id":request.request_id, "selected_control_id":"second", "confirmed":true}
+	_check(_controller._submit_card_choice(action), "trigger order selection rejected")
+	_controller._resume_settlement_pipeline()
+	_check(order == ["maintenance", "second", "first", "new"] and window.is_terminal(), "trigger order selection interrupted %s" % [order])
+	_check(not _controller._submit_card_choice(action), "duplicate trigger order accepted")
+	_check_clean("trigger order")
+	_controller.trigger_manager.unsubscribe_owner(second)
+
+
+## 飞扬缺少判定牌或两张手牌时不应和弦奏争抢顺序，弦奏自己的选择照常保留。
+func _test_ineligible_trigger_does_not_prompt() -> void:
+	for no_judgment: bool in [true, false]:
+		_reset_controller()
+		# 第一组有手牌无判定牌，第二组有判定牌但仅一张手牌。
+		var player: PlayerState = _controller.state.get_player(0)
+		_add_material()
+		if no_judgment:
+			_add_material()
+		else:
+			# 判定区占位只检测实体所在区域与持有者关联。
+			var delayed: CardInstance = CardInstance.new("lebu", "heart", 6)
+			delayed.zone = "judgment"
+			delayed.owner_id = 0
+			player.judgment_area.append(delayed)
+		_controller.skill_instances_by_player[0] = {}
+		for skill_id: String in ["feiyang", "xianzou"]:
+			# 同一套正式定义同时覆盖安装和动态条件检查。
+			var skill: SkillDefinition = GameDatabase.create_skill(skill_id)
+			skill.bind(_controller, 0)
+			_controller.skill_instances_by_player[0][skill_id] = skill
+			skill.install()
+		_controller._emit_rule_timing("phaseJudgeBegin", 0, 0, -1)
+		_check(_controller._pending_card_choice.get("context", {}).get("kind", "") == "xianzou_recast", "ineligible feiyang offered for ordering")
+		_submit_choice()
+		_check_clean("ineligible feiyang")
 
 
 ## 正式加护技能使用通用步骤接口；横置的子时机尚未完成时不能抢先授予护盾。

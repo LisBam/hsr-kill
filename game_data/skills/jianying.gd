@@ -83,7 +83,7 @@ func _init() -> void:
 
 ## 订阅出牌阶段开始时机；额外出牌阶段同样拥有独立的一次发动额度。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_play_phase_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_play_phase_begin, "player")
 
 
 ## 新出牌阶段开始时恢复本阶段发动次数与本次发动缓存。

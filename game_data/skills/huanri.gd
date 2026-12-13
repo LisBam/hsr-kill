@@ -26,7 +26,7 @@ func _init() -> void:
 
 ## 订阅自身每个出牌阶段开始时机；普通、额外与转换出牌阶段均恢复一次额度。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_phase_use_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_phase_use_begin, "player")
 
 
 ## 仅在自身出牌阶段、尚未发动、至少有一枚“币”且存在其他存活目标时开放技能。

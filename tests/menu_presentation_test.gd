@@ -6,6 +6,8 @@ extends Node
 const SETTLE_SECONDS: float = 0.36
 ## 测试主场景；复用正式资源验证组件路径和调用关系。
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
+## 只由切页中断用例请求的纹理，路径字符串避免加载测试脚本时就命中引擎缓存。
+const PENDING_ART_PATH: String = "res://tests/fixtures/menu_pending_art.tres"
 
 
 ## 等数据库与场景构建完成后开始，避免把资源异步加载误判为过渡问题。
@@ -193,6 +195,10 @@ func _run() -> void:
 		await _settle(0.10)
 	if not _check((gallery.get("_entries") as Array).size() > 0, "图鉴子页必须保留内容"):
 		return
+	# 在图鉴仍可见时提交未缓存插画，随后立即切页，避免硬件速度决定是否覆盖最后一张预取。
+	ArtworkLoader.prepare_from_definition({"art_path": PENDING_ART_PATH})
+	if not _check(ArtworkLoader.has_pending(), "切换页面前应有尚未领取的图鉴插画任务"):
+		return
 	menu.call("_open_match_replay")
 	await _settle()
 	# 回放共享模态；验证动态创建的输入和按钮也已接入表现服务。
@@ -245,7 +251,13 @@ func _run() -> void:
 	await get_tree().process_frame
 	if not _check((presentation.get_node("Motion").get("_active") as Dictionary).is_empty(), "离开首页必须回收全部过渡"):
 		return
+	if not _check(not ArtworkLoader.has_pending(), "隐藏图鉴后仍有未领取的插画任务"):
+		return
+	if not _check(not get_tree().process_frame.is_connected(ArtworkLoader.poll_pending), "没有插画任务时应停止逐帧轮询"):
+		return
 	main.queue_free()
 	await get_tree().process_frame
+	if not _check(not is_instance_valid(main) and not ArtworkLoader.has_pending(), "卸载首页后仍有未回收的图鉴插画请求或场景节点"):
+		return
 	print("MENU_PRESENTATION_PASS: pages, modes, all themes, input geometry, modal cancellation, gallery, replay, lobby reuse, battle isolation")
 	get_tree().quit(0)

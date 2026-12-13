@@ -28,9 +28,10 @@ func _init() -> void:
 
 ## 订阅阶段重置、【杀】指定目标、伤害来源与【杀】结算结束时机。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_phase_use_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_phase_use_begin, "player")
 	subscribe_timing("useCardToTargeted", _on_owner_slash_targeted, "source")
-	subscribe_timing("damageSource", _on_owner_damage_source, "source")
+	# 此处只记录结算事实，不是第二次发动【再现】，不能和【摄伏】等实际发动项一起要求排序。
+	subscribe_silent_timing("damageSource", _on_owner_damage_source, "source")
 	subscribe_timing("shaAfter", _on_owner_slash_after, "source")
 
 

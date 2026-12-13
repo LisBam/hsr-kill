@@ -29,6 +29,11 @@ func _create_controller() -> MatchController:
 
 ## 所有失败聚合为非零退出；没有看门狗替测试推进状态。
 func _run() -> void:
+	_test_turn_entry_windows()
+	_test_turn_cancellation()
+	_test_stale_turn_entry()
+	_test_discard_window()
+	_test_waiting_skip()
 	_test_turn_chain()
 	_test_stale_transition()
 	_test_last_step_trigger()
@@ -42,6 +47,122 @@ func _run() -> void:
 	if not _failed:
 		print("PHASE_SEQUENCE_PASS lifecycle_cancel draw_windows finish_windows phase_change")
 	get_tree().quit(1 if _failed else 0)
+
+
+## 主动跳过阶段时，后继切换必须晚于 Skipped 窗口中最后一次应答。
+func _test_waiting_skip() -> void:
+	for phase_name: String in ["judgment", "draw", "play", "discard"]:
+		_reset_controller()
+		_controller.state.current_player_id = 0
+		_controller.state.current_phase = phase_name
+		# 使用实际目录查询，以便验证四类阶段共享的名称契约。
+		var timing: String = RuleTimingCatalog.get_main_phase_timing_name(phase_name, "Skipped")
+		# 永久跳过和预先标记可以同时存在，窗口内再次请求必须拒绝。
+		_controller.mark_player_phase_skipped(0, phase_name)
+		_controller.trigger_manager.subscribe(timing, self, _reject_nested_skip.bind(phase_name), 5)
+		_controller.trigger_manager.subscribe(timing, self, _pause_window)
+		_check(_controller.skip_current_main_phase(0, phase_name, "test"), timing + " rejected")
+		_check(_controller.has_pending_card_choice() and (_controller as PhaseController).next_phase_method.is_empty(), timing + " advanced early")
+		_check(not _controller.skip_current_main_phase(0, phase_name, "duplicate"), timing + " duplicate skip accepted")
+		_submit_choice()
+		_check(_controller.state.current_phase == phase_name + "_skipped" and not (_controller as PhaseController).next_phase_method.is_empty(), timing + " missing successor")
+		_check_clean(timing)
+
+
+## 在询问改变公开阶段前尝试重入，确保由窗口本身拒绝重复提交。
+func _reject_nested_skip(event: RuleEvent, phase_name: String) -> void:
+	_check(not _controller.skip_current_main_phase(event.player_id, phase_name, "nested"), event.name + " nested skip accepted")
+
+
+## 普通及独立弃牌阶段都应先读手牌上限，等待修改窗口，再向主体交付最终数量。
+func _test_discard_window() -> void:
+	for scope: String in ["", ":extra:4"]:
+		_reset_controller()
+		# 两张手牌、上限一张，等到应答后改为无需弃牌。
+		var player: PlayerState = _controller.state.get_player(0)
+		player.hp = 1
+		player.hand.clear()
+		player.hand.append(CardInstance.new("sha", "heart", 3))
+		player.hand.append(CardInstance.new("shan", "club", 4))
+		# 只记录主体真实收到的数量，等待中必须为空。
+		var received: Array[int] = []
+		# 每个作用域有独立的生命周期，完成后检查无残留。
+		var lifecycle := preload("res://scripts/core/phase_lifecycle_service.gd").new(_controller)
+		_controller.trigger_manager.subscribe("phaseDiscard", self, _pause_window)
+		lifecycle.begin("phaseDiscard", 0, {"extra_phase":not scope.is_empty()}, -1, func() -> void: received.append(preload("res://scripts/core/phase_lifecycle_service.gd").discard_count_for(_controller._started_phase_lifecycles, player, scope)), Callable(), scope)
+		_check(received.is_empty() and _controller.has_pending_card_choice(), "discard opened before reply")
+		_check(int(_paused_event.data.get("discard_count", -1)) == 1, "phaseDiscard initial count")
+		_paused_event.data["discard_count"] = 0
+		_submit_choice()
+		_check(received == [0], "discard count after reply %s" % [received])
+		lifecycle.complete("phaseDiscard", 0, {}, -1, Callable(), scope)
+		_check(_controller._started_phase_lifecycles.is_empty(), "discard lifecycle leaked")
+		_check_clean("phaseDiscard")
+
+
+## 首次切换也允许插入交互，任何前置窗口未完成都不得创建准备阶段。
+func _test_turn_entry_windows() -> void:
+	for timing: String in ["phaseBefore", "roundStart", "phaseBeforeStart", "phaseBeforeEnd", "phaseBeginStart", "phaseBegin", "phaseChange"]:
+		_reset_controller()
+		_controller.state.current_player_id = 0
+		# 准备阶段进入及退出次数，排除恢复时重复调度。
+		var trace: Array[String] = []
+		_controller.trigger_manager.subscribe(timing, self, _pause_window)
+		for phase_window: String in ["phaseZhunbeiBefore", "phaseZhunbeiBegin", "phaseZhunbeiEnd", "phaseZhunbeiAfter"]:
+			_controller.trigger_manager.subscribe(phase_window, self, _record_preparation.bind(trace))
+		_controller._continue_turn_start({"player_id":0, "starts_new_round":true})
+		_check(_controller.has_pending_card_choice() and trace.is_empty(), timing + " preparation entered before reply")
+		_submit_choice()
+		_check(trace == ["phaseZhunbeiBefore", "phaseZhunbeiBegin", "phaseZhunbeiEnd", "phaseZhunbeiAfter"], timing + " preparation order %s" % [trace])
+		_check_clean(timing)
+
+
+## 每一个可取消的回合前置窗口都要等待取消通知和终止通知，再且仅再轮转一次。
+func _test_turn_cancellation() -> void:
+	for timing: String in ["phaseBefore", "phaseBeforeStart", "phaseBeforeEnd", "phaseBeginStart", "phaseBegin"]:
+		_reset_controller()
+		_controller.state.current_player_id = 0
+		# 只跟踪原玩家的通知，避免把后继回合的准备阶段计入取消分支。
+		var trace: Array[String] = []
+		_controller.trigger_manager.subscribe(timing, self, _pause_window, 0, 0, "player")
+		for ending: String in ["phaseCancelled", "phaseOver", "phaseZhunbeiBefore", "phaseEnd", "phaseAfter"]:
+			_controller.trigger_manager.subscribe(ending, self, _record_preparation.bind(trace), 5, 0, "player")
+		for ending: String in ["phaseCancelled", "phaseOver"]:
+			_controller.trigger_manager.subscribe(ending, self, _pause_window, 0, 0, "player")
+		_controller._continue_turn_start({"player_id":0, "starts_new_round":true})
+		_check(_paused_event != null and _paused_event.name == timing, timing + " missing cancellation window")
+		_paused_event.cancel("test_cancel")
+		_submit_choice()
+		_check(trace == ["phaseCancelled"] and _controller.state.current_phase == "choice" and _controller._pending_card_choice.get("resume_phase") == "start" and _paused_event.name == "phaseCancelled", timing + " cancellation raced ahead")
+		_submit_choice()
+		_check(trace == ["phaseCancelled", "phaseOver"] and _controller.state.current_phase == "choice" and _controller._pending_card_choice.get("resume_phase") == "start" and _paused_event.name == "phaseOver", timing + " over raced ahead")
+		_submit_choice()
+		_check(trace == ["phaseCancelled", "phaseOver"] and _controller.state.current_phase != "start", timing + " cancelled turn resumed")
+		_check_clean(timing + " cancellation")
+
+
+## 原角色仍在场时，任何一项边界变化均使旧的首次切换失效。
+func _test_stale_turn_entry() -> void:
+	for boundary: String in ["turn_number", "turn_event_id", "phase"]:
+		_reset_controller()
+		_controller.state.current_player_id = 0
+		# 旧回调不得再创建准备阶段或提交其后继。
+		var trace: Array[String] = []
+		_controller.trigger_manager.subscribe("phaseChange", self, _pause_window)
+		_controller.trigger_manager.subscribe("phaseZhunbeiBefore", self, _record_preparation.bind(trace))
+		_controller._continue_turn_start({"player_id":0, "starts_new_round":false})
+		match boundary:
+			"turn_number": _controller.state.turn_number += 1
+			"turn_event_id": _controller._current_turn_event_id += 1
+			"phase": _controller.state.current_phase = "draw"
+		_submit_choice()
+		_check(trace.is_empty() and (_controller as PhaseController).next_phase_method.is_empty(), boundary + " resumed stale turn")
+		_check_clean(boundary)
+
+
+## 由实际发布顺序收集窗口，不在测试端模拟阶段。
+func _record_preparation(event: RuleEvent, trace: Array[String]) -> void:
+	trace.append(event.name)
 
 
 ## 六阶段的Before和Begin异步取消均不得开放主体，也不得伪造End或After。

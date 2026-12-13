@@ -341,7 +341,7 @@ func _test_buzhui_grants_and_expires_shields() -> bool:
 	_controller.state.turn_number += 1
 	_controller.state.current_player_id = 0
 	_controller.state.get_player(0).face_down = true
-	_controller._complete_face_down_skipped_turn(0)
+	_controller._complete_skipped_turn(0)
 	if int(_face_down_skip_timing_counts.get("phaseJieshu", 0)) != 0:
 		return _fail("buzhui_face_down_skip_end_phase_dispatched %s" % [_face_down_skip_timing_counts])
 	# 统一规则：跳过一整个回合既没有开始阶段也没有结束阶段，因此回合尾 phaseAfter 同样不得派发。

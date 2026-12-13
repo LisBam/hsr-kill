@@ -35,12 +35,12 @@ func _init() -> void:
 ## 订阅准备阶段、回合开始、伤害修改与伤害结果时机；持续标记由本技能实例独立维护。
 func install() -> void:
 	subscribe_timing("phaseZhunbeiBegin", _on_preparation_phase_begin, "player")
-	subscribe_timing("phaseBefore", _on_owner_turn_before, "player")
+	subscribe_silent_timing("phaseBegin", _on_owner_turn_before, "player")
 	subscribe_timing("damageBegin3", _on_damage_begin_three, "global")
-	subscribe_timing("damage", _on_damage_happened, "global")
-	subscribe_timing("damageCancelled", _on_damage_not_happened, "global")
-	subscribe_timing("damageZero", _on_damage_not_happened, "global")
-	subscribe_timing("dieAfter", _on_player_died, "global")
+	subscribe_silent_timing("damage", _on_damage_happened, "global")
+	subscribe_silent_timing("damageCancelled", _on_damage_not_happened, "global")
+	subscribe_silent_timing("damageZero", _on_damage_not_happened, "global")
+	subscribe_silent_timing("dieAfter", _on_player_died, "global")
 	# 补充：追歼的持续目标只由本实例私有字段和武将牌左上角提示表达，不再创建或依赖公开标记数据。
 
 

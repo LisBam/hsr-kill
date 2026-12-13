@@ -426,6 +426,57 @@ const PHASE_LOG_NAMES: Dictionary = {
 const OPPORTUNITY_PERMANENT_SKIP_EFFECT_BY_PHASE: Dictionary = {"judgment":"skip_judgment_phase", "discard":"skip_discard_phase"}
 
 
+## 本地、AI 和联机动作的授权、分派与托管切换，结算仅调用规则入口。
+var _action_submission_service = preload("res://scripts/core/action_submission_service.gd").new(self)
+
+## 构造和发布选择请求，选择身份由事件调度器分配，界面和 AI 共享候选协议。
+var _choice_request_service = preload("res://scripts/core/choice_request_service.gd").new(self)
+
+## 选择应答的合法性、事件身份校验与消耗，等待结束窗口后向原结算交付一次结果。
+var _choice_submission_service = preload("res://scripts/core/choice_submission_service.gd").new(self)
+
+## 处理远端命令和只读快照，转发战斗表现与远程候选预览。
+var _replication_service = preload("res://scripts/core/replication_service.gd").new(self)
+
+## 对局输入委托、授权与视角切换。对局状态仍以权威端为准。
+var _input_delegation_service = preload("res://scripts/core/input_delegation_service.gd").new(self)
+
+## 仅在满足停滞判定时检查并回收孤立令牌，不直接执行业务结算。
+var _stall_recovery_service = preload("res://scripts/core/stall_recovery_service.gd").new(self)
+
+## 技能对手牌、距离、次数和目标限制的聚合查询。
+var _skill_rule_query_service = preload("res://scripts/core/skill_rule_query_service.gd").new(self)
+
+## 战斗语音请求、去重和角色身份解析，不持有音频节点。
+var _voice_event_service = preload("res://scripts/core/voice_event_service.gd").new(self)
+
+## 无懈响应轮次。统一维护本轮候选的发布、应答归属、失效回收与下一轮交接。
+var _negation_round_service = preload("res://scripts/core/negation_round_service.gd").new(self)
+
+## 响应材料与装备响应。统一选择候选、响应身份及消耗后续接。
+var _card_response_service = preload("res://scripts/core/card_response_service.gd").new(self)
+
+## 征战敌人替换、复活、入场及奖励。所有选择和牌移动走对局的规则序列。
+var _conquest_encounter_service = preload("res://scripts/core/conquest_encounter_service.gd").new(self)
+
+## 征战安全退出与存档恢复。只在规则静止时捕获快照，恢复后交还对局入口。
+var _conquest_checkpoint_service = preload("res://scripts/core/conquest_checkpoint_service.gd").new(self)
+
+## 选将后的座次、候选调整和起手牌流程。进入首回合后不再持有任何后继任务。
+var _pregame_service = preload("res://scripts/core/pregame_service.gd").new(self)
+
+## 单次用牌的声明、动态目标、内容与材料收尾。所有子任务只经权威调度器推进。
+var _card_use_resolution_service = preload("res://scripts/core/card_use_resolution_service.gd").new(self)
+
+## 额外出牌、摸牌与弃牌阶段的请求、插入及回到原阶段的规则。复用标准阶段生命周期。
+var _extra_phase_service = preload("res://scripts/core/extra_phase_service.gd").new(self)
+
+## 牌堆搜索、插入、暗置与获得操作。实体归属由移动服务提交。
+var _pile_operation_service = preload("res://scripts/core/pile_operation_service.gd").new(self)
+
+## 角色技能实例的安装、移除、限次和临时技能生命周期。身份键由对局统一维护。
+var _skill_roster_service = preload("res://scripts/core/skill_roster_service.gd").new(self)
+
 ## 当前权威对局状态；开局前为 null，外部模块应优先读取快照。
 var state: GameState
 
@@ -1064,390 +1115,37 @@ func _redrive_pre_game_ai_progress() -> bool:
 ## 返回对局停滞诊断快照；看门狗只依赖本端口判断“是否可监控、是否有人类待办、对局是否仍在推进”。
 ## 指纹覆盖事件历史、动作序号、待办请求、暂停令牌、阶段与机缘进度，任何真实推进都会改变指纹。
 func get_stall_diagnostics() -> Dictionary:
-	# 当前是否具备监控条件；无对局、终局或非权威端（局域网客户端）不做任何检测与修复。
-	var monitorable: bool = state != null and not state.game_over
-	if network_gateway != null and network_gateway.is_lan_client():
-		monitorable = false
-	# 用户主动打开日志或武将详情造成的对局暂停属于正常浏览；只有机缘选择暂停仍需继续监控。
-	if monitorable and gameplay_pause_service != null and gameplay_pause_service.is_paused():
-		for pause_reason: String in gameplay_pause_service.get_active_reasons():
-			if pause_reason != "opportunity_selection":
-				monitorable = false
-				break
-	if not monitorable:
-		return {"monitorable": false, "waiting_for_human": false, "fingerprint": ""}
-	# 活动独立额外出牌阶段实例号；无独立阶段时为 -1，用于区分“屏障由哪个子阶段持有”。
-	var diagnostics_active_play_phase_id: int = int(_active_independent_play_phase.get("phase_id", -1))
-	# 续接栈顶规则序列记录的外层阶段身份；-1表示该序列不属于任何独立额外出牌阶段。
-	# 只有“屏障成立 + 阶段归属延后条目数量大于0”同时出现才是本次修复针对的活锁前兆，因此三个值必须一起暴露。
-	var diagnostics_top_sequence_phase_id: int = -1
-	# 只读栈顶对应的活动内容，无序列或已经结束时为 null，不从快照恢复执行。
-	var diagnostics_sequence: RuleStepSequence = _rule_sequences.get(_rule_continuations.top_sequence_id()) as RuleStepSequence
-	if diagnostics_sequence != null:
-		diagnostics_top_sequence_phase_id = diagnostics_sequence.enclosing_play_phase_id
-	return {
-		"monitorable": true,
-		"sequence": diagnostics_sequence.describe_wait() if diagnostics_sequence != null else {},
-		"waiting_for_human": is_waiting_for_human_input(),
-		"fingerprint": _compose_stall_fingerprint(),
-		# 屏障与阶段归属延后结算的只读诊断三元组；本函数只读，绝不写入故障计数或修改任何队列。
-		"active_independent_play_phase_id": diagnostics_active_play_phase_id,
-		"top_sequence_enclosing_play_phase_id": diagnostics_top_sequence_phase_id,
-		"phase_scoped_deferred_settlement_count": _count_phase_scoped_deferred_settlements(diagnostics_active_play_phase_id),
-	}
+	return _stall_recovery_service.get_stall_diagnostics()
 
 
 ## 返回当前是否存在人类可以实际操作的待办；只要该函数为真，看门狗永远不会执行强制修复。
 ## 死亡角色的待办没有任何人能应答，因此不计入人类等待；离场但存活的角色仍可作答（机缘规则允许）。
 func is_waiting_for_human_input() -> bool:
-	if state == null:
-		return false
-	# 机缘全体选择阶段；投票可能同时存在多名待提交者，只要其中任一为可应答人类就属于正常等待。
-	if opportunity_system != null and opportunity_system.is_active() and str(state.opportunity_state.get("stage", "")) == "choosing":
-		# 当前待提交玩家集合；旧快照缺失集合时回退单一current_chooser_id，保持各自选择与存档兼容。
-		var opportunity_pending_actor_ids: Array = state.opportunity_state.get("pending_chooser_ids", []) as Array
-		if opportunity_pending_actor_ids.is_empty():
-			opportunity_pending_actor_ids = [int(state.opportunity_state.get("current_chooser_id", -1))]
-		for opportunity_pending_actor_id_variant: Variant in opportunity_pending_actor_ids:
-			if _is_answerable_human_actor(int(opportunity_pending_actor_id_variant)):
-				return true
-		return false
-	# 开局配置阶段（选将、车轮战抓将、手气卡、房主调整AI）；存在真人参与即视为人类等待，AI部分有独立驱动。
-	if state.current_phase in ["character_selection", "wheel_duel_selection", "starting_hand_mulligan", "ai_character_adjustment"]:
-		if local_human_player_id >= 0:
-			return true
-		return network_gateway != null and network_gateway.is_lan_host() and not network_gateway.get_remote_player_assignments().is_empty()
-	# 事件运行时待办请求；任意一条属于可应答人类即表示人类可以操作。
-	if event_scheduler != null:
-		for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-			if _is_answerable_human_actor(int(request_data.get("actor_id", -1))):
-				return true
-	# 兼容层普通选择与同时无懈窗口；正常情况与运行时请求一一对应，此处作为一致性兜底再查一遍。
-	if not _pending_card_choice.is_empty() and _is_answerable_human_actor(int(_pending_card_choice.get("chooser_id", -1))):
-		return true
-	for negation_choice_variant: Variant in _pending_negation_choices.values():
-		if _is_answerable_human_actor(int((negation_choice_variant as Dictionary).get("chooser_id", -1))):
-			return true
-	return false
+	return _stall_recovery_service.is_waiting_for_human_input()
 
 
 ## 返回指定玩家是否是“可以实际作答的人类”；AI、托管、死亡、无效ID与无人认领的座位都返回false。
 ## 离场但存活的角色不排除：机缘选择与部分效果允许离场角色继续作答，其界面待办仍然有效。
 func _is_answerable_human_actor(player_id: int) -> bool:
-	if player_id < 0 or state == null:
-		return false
-	if ai_coordinator != null and ai_coordinator.is_ai_controlled(player_id):
-		return false
-	# 当前玩家状态；未登记ID无法作答，死亡角色的待办永远不可能被回应。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive:
-		return false
-	if player.auto_managed:
-		return false
-	# 回合操控代理：被操控者的操作由操控者提供，因此该座位是否“可作答”取决于操控者座位。
-	# 这里与正式动作提交、房主授权复核共用同一个代理解析入口，避免“能提交却被判无人认领而强制托管”。
-	var submitter_id: int = _resolve_turn_input_submitter(player_id)
-	if submitter_id != player_id:
-		if ai_coordinator != null and ai_coordinator.is_ai_controlled(submitter_id):
-			return false
-		# 操控者座位；操控者自身死亡或离场时代理不成立，回落到被操控者本人的可作答判定。
-		var submitter_player: PlayerState = state.get_player(submitter_id)
-		if submitter_player == null or not submitter_player.alive or submitter_player.out_of_game or submitter_player.auto_managed:
-			return false
-	# 该座位必须真的绑定一个人类界面：既非AI又不属于任何真人视角的“无人认领”座位没有任何人能作答，
-	# 其待办必须交给停滞修复而不是当成人类思考无限等待。
-	if network_gateway != null and network_gateway.is_lan_host():
-		return submitter_id == _bound_local_player_id() or network_gateway.get_peer_id_for_player(submitter_id) > NetworkGateway.SERVER_PEER_ID
-	return submitter_id == _bound_local_player_id() or _control_all_characters_enabled
-
-
-## 组合当前对局进度指纹；只读取稳定可序列化字段，任何事件推进、动作提交或窗口变化都会改变结果。
-func _compose_stall_fingerprint() -> String:
-	# 指纹片段列表；顺序固定保证相同状态生成相同指纹。
-	var parts: Array[String] = []
-	parts.append(state.match_id)
-	parts.append(str(state.action_sequence))
-	parts.append(state.current_phase)
-	parts.append(str(state.current_player_id))
-	if event_scheduler != null:
-		parts.append(str(event_scheduler.get_event_history_count()))
-		parts.append("drain:%s" % str(event_scheduler.has_pending_drain_continuation()))
-		# 待办请求指纹；修订号纳入其中，技能backup/restore等上下文切换同样视为推进。
-		for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-			parts.append("req:%d:%d:%d" % [int(request_data.get("request_id", -1)), int(request_data.get("actor_id", -1)), int(request_data.get("revision", 0))])
-		# 活动暂停令牌指纹；令牌解决或新增都代表流程仍在变化。
-		for pause_token: Dictionary in event_scheduler.pause_registry.get_active_tokens():
-			parts.append("tok:%d" % int(pause_token.get("token_id", -1)))
-	parts.append("cc:%d" % int(_pending_card_choice.get("request_id", -1)))
-	parts.append("neg:%d" % _pending_negation_choices.size())
-	# 统一结算队列指纹；队首稳定ID或类型变化都表示技能与父规则确实在推进。
-	var first_skill_settlement_id: int = int(_deferred_skill_settlements.front().get("settlement_id", -1)) if not _deferred_skill_settlements.is_empty() else -1
-	# 最内层通用续接类型；空栈使用空字符串，不为诊断制造伪记录。
-	var top_rule_continuation_type: String = str(_rule_continuations.peek().get("continuation_type", "")) if _rule_continuations.has_pending() else ""
-	parts.append("settle:%d:%d:%d:%s:%d:%s:%s" % [_deferred_skill_settlements.size(), first_skill_settlement_id, _rule_continuations.size(), top_rule_continuation_type, trigger_manager.get_deferred_dispatch_count() if trigger_manager != null else 0, str(_settlement_resume_scheduled), str(_settlement_pipeline_running)])
-	parts.append("settlement_faults:%d" % _settlement_fault_count)
-	# AI调度标记；软修复重排计时器同样属于对局被推动，使修复有效性判定与玩家提醒不漏掉重排类修复。
-	parts.append("aisch:%d:%d" % [_scheduled_ai_drive_token, _scheduled_ai_choice_request_id])
-	if game_flow_pacer != null:
-		parts.append("pace:%s:%s" % [str(game_flow_pacer.has_any_pending()), str(game_flow_pacer.has_pending_skill_interval())])
-	if game_flow_transition_coordinator != null:
-		# 阶段转换语义键；同一个计时业务键下仍能区分当前承诺的是哪一局、哪一回合与哪一阶段。
-		parts.append("transition:%s" % str(game_flow_transition_coordinator.get_pending_snapshot()))
-	# 机缘进度指纹；阶段、待提交集合、结算者与已选人数变化都会更新，机缘内部并行推进不会被误判为停滞。
-	if not state.opportunity_state.is_empty():
-		parts.append("opp:%s:%s:%d:%d" % [str(state.opportunity_state.get("stage", "")), str(state.opportunity_state.get("pending_chooser_ids", [])), int(state.opportunity_state.get("current_resolver_id", -1)), (state.opportunity_state.get("chosen_player_ids", []) as Array).size()])
-	parts.append("conq:%s" % str(_conquest_replacement_transition_active))
-	parts.append("judg:%s:%s" % [str(_judgment_flow_in_progress), str(has_pending_judgment_request())])
-	return "|".join(parts)
+	return _stall_recovery_service._is_answerable_human_actor(player_id)
 
 
 ## 执行指定级别的对局停滞自修复并返回可序列化报告；空字典表示当前不允许修复（非权威端或无对局）。
 ## human_reminder只重发界面提示绝不代替玩家选择；soft只重排既有异步任务；hard才清理孤儿令牌与不可应答请求。
 func perform_stall_self_repair(repair_kind: String) -> Dictionary:
-	if state == null or state.game_over:
-		return {}
-	if network_gateway != null and network_gateway.is_lan_client():
-		return {}
-	# 本次修复实际执行的动作代码列表；空列表表示本级修复没有找到可处理的停滞原因。
-	var actions: Array[String] = []
-	if repair_kind == "human_reminder":
-		# 重发人类待办提示；兼容选择重新广播给本地与远端，同时无懈公共展示与完整快照一并刷新。
-		_republish_manual_player_choice(local_human_player_id)
-		if not _pending_negation_choices.is_empty():
-			_refresh_simultaneous_choice_snapshot()
-		# 完整观察者快照同时重发并行机缘待办；每名局域网玩家会再次收到自己的私有候选，不依赖单一当前选择者。
-		_emit_state()
-		actions.append("republish_prompts")
-		add_log("【自动提醒】当前有待办选择等待操作，已重新发送选择提示。")
-		# 提醒报告；提醒本身不改变规则状态，effective恒为true以便界面展示横幅。
-		var reminder_report: Dictionary = {"kind": repair_kind, "actions": actions, "effective": true, "phase": state.current_phase}
-		self_repair_performed.emit(reminder_report.duplicate(true))
-		return reminder_report
-	# 修复前进度指纹；修复后指纹变化才认定本次修复确实产生效果并提醒玩家。
-	var fingerprint_before: String = _compose_stall_fingerprint()
-	# 第一级软修复：重排开局配置阶段的AI驱动（选将、车轮战抓将、手气卡共用统一分派）。
-	if _redrive_pre_game_ai_progress():
-		actions.append("redrive_pre_game_ai")
-	# 软修复：兼容普通选择属于AI时清除防重标记并强制重排延时决策任务。
-	if not _pending_card_choice.is_empty():
-		# 当前兼容请求与应答者；防重标记清零保证即使旧协程仍标记“已安排”也能重新创建计时器。
-		var pending_choice_request_id: int = int(_pending_card_choice.get("request_id", -1))
-		var pending_chooser_id: int = int(_pending_card_choice.get("chooser_id", -1))
-		if ai_coordinator != null and ai_coordinator.is_ai_controlled(pending_chooser_id):
-			_scheduled_ai_choice_request_id = -1
-			_schedule_ai_card_choice_response(pending_choice_request_id, pending_chooser_id)
-			actions.append("reschedule_ai_choice:%d" % pending_choice_request_id)
-	# 软修复：同时无懈窗口中属于AI的请求逐个重排延时响应任务。
-	var restarted_negation_tasks: int = _redrive_pending_negation_ai_tasks()
-	if restarted_negation_tasks > 0:
-		actions.append("reschedule_negation_ai:%d" % restarted_negation_tasks)
-	# 软修复同步重驱已存在的触发、装备、规则或技能后续；唯一唤醒不会与原有回调并行。
-	if not has_pending_card_choice() and (not _queued_equipment_triggers.is_empty() or _rule_continuations.has_pending() or not _deferred_skill_settlements.is_empty() or (trigger_manager != null and trigger_manager.has_deferred_dispatches())):
-		_schedule_settlement_pipeline_resume()
-		actions.append("redrive_settlement_pipeline")
-	# 软修复：机缘流程推进兜底；仅在完全没有待办请求时轻推，避免越过尚未回应的正常选择。
-	if opportunity_system != null and opportunity_system.is_active() and event_scheduler != null and event_scheduler.get_pending_choice_requests().is_empty() and not has_pending_card_choice():
-		# 当前机缘阶段；结算阶段安全重连帧推进回调，选择阶段的强制代选只属于硬修复。
-		var opportunity_stage: String = str(state.opportunity_state.get("stage", ""))
-		if opportunity_stage == "resolving":
-			opportunity_system.continue_after_barrier()
-			actions.append("nudge_opportunity_resolution")
-		elif opportunity_stage == "choosing" and repair_kind == "hard":
-			# 当前机缘待提交集合；并行投票逐名检查，旧各自选择状态则回退单一current_chooser_id。
-			var opportunity_pending_actor_ids: Array = state.opportunity_state.get("pending_chooser_ids", []) as Array
-			if opportunity_pending_actor_ids.is_empty():
-				opportunity_pending_actor_ids = [int(state.opportunity_state.get("current_chooser_id", -1))]
-			# 待修复名单副本；代选会原地推进机缘状态，遍历副本可避免漏掉同批次其他无人应答玩家。
-			var opportunity_repair_actor_ids: Array = opportunity_pending_actor_ids.duplicate()
-			for opportunity_chooser_id_variant: Variant in opportunity_repair_actor_ids:
-				# 当前待修复玩家稳定ID；可应答人类保持等待，只有AI、托管或无人认领座位进入代选。
-				var opportunity_chooser_id: int = int(opportunity_chooser_id_variant)
-				if opportunity_chooser_id >= 0 and not _is_answerable_human_actor(opportunity_chooser_id):
-					if opportunity_system.choose_for_managed_player(opportunity_chooser_id):
-						actions.append("opportunity_forced_choice:%d" % opportunity_chooser_id)
-	# 软修复：阿哈时刻推进兜底；只在已经完成某个欢愉技、仅等待嵌套结算屏障时轻推，避免越过仍在等待响应的技能。
-	if ahha_moment_system != null and ahha_moment_system.is_waiting_for_barrier() and event_scheduler != null and event_scheduler.get_pending_choice_requests().is_empty() and not has_pending_card_choice():
-		ahha_moment_system.continue_after_barrier()
-		actions.append("nudge_ahha_moment_resolution")
-	if repair_kind == "hard":
-		# 第二级硬修复：释放不可能再被解决的孤儿暂停令牌。
-		var released_tokens: Array[String] = _release_orphan_runtime_pause_tokens()
-		if not released_tokens.is_empty():
-			actions.append("released_orphan_tokens:%s" % ",".join(released_tokens))
-		# 硬修复：无人认领的存活座位（既非AI又不属于任何真人视角）转入标准托管，由基础AI接管其全部待办。
-		for orphan_actor_id: int in _collect_orphan_pending_actor_ids():
-			_set_player_auto_management(orphan_actor_id, true, false)
-			actions.append("auto_managed_orphan_seat:%d" % orphan_actor_id)
-		# 硬修复：关闭死亡应答者遗留的待办请求，父流程在令牌释放后继续收尾。
-		var closed_requests: Array[String] = _close_unanswerable_choice_requests()
-		if not closed_requests.is_empty():
-			actions.append("closed_dead_requests:%s" % ",".join(closed_requests))
-		# 硬修复：同一AI兼容请求经历上一轮硬修复仍未解决时，中断该请求并恢复父流程（与AI重试耗尽同一保护出口）。
-		if not _pending_card_choice.is_empty():
-			var stuck_choice_request_id: int = int(_pending_card_choice.get("request_id", -1))
-			var stuck_chooser_id: int = int(_pending_card_choice.get("chooser_id", -1))
-			if not _is_answerable_human_actor(stuck_chooser_id):
-				if _stall_repair_last_stuck_request_id == stuck_choice_request_id:
-					_abort_unresolvable_ai_choice(stuck_choice_request_id, "stall_watchdog_forced_abort")
-					actions.append("aborted_stuck_choice:%d" % stuck_choice_request_id)
-					_stall_repair_last_stuck_request_id = -1
-				else:
-					_stall_repair_last_stuck_request_id = stuck_choice_request_id
-		else:
-			_stall_repair_last_stuck_request_id = -1
-	# 统一收尾：重进结算管线并排空事件树，再补齐AI进度；全部入口自带安全防重与状态校验。
-	resume_settlement_pipeline()
-	_ensure_ai_progress_after_resolution()
-	_emit_state()
-	# 修复后进度指纹；与修复前不同说明对局确实被推动，此时才向玩家发出自动修复提醒。
-	var fingerprint_after: String = _compose_stall_fingerprint()
-	var effective: bool = fingerprint_after != fingerprint_before
-	# 本次修复报告；看门狗与测试读取动作列表和效果标记，界面据信号展示提醒。
-	var repair_report: Dictionary = {"kind": repair_kind, "actions": actions, "effective": effective, "phase": state.current_phase}
-	if effective:
-		add_log("【自动修复】检测到对局停滞，已自动修复并恢复流程。")
-		self_repair_performed.emit(repair_report.duplicate(true))
-	return repair_report
+	return _stall_recovery_service.perform_stall_self_repair(repair_kind)
 
 
 ## 释放不可能再被任何代码解决的孤儿暂停令牌；返回“通道#令牌ID”列表供修复报告记录。
 ## 判定规则按通道独立：gameplay与conquest_replacement对照各自的权威状态标志，choice对照待办请求，其余对照所属事件是否已终结。
 func _release_orphan_runtime_pause_tokens() -> Array[String]:
-	# 已释放令牌描述列表；空列表表示当前所有令牌都仍有合法的解决路径。
-	var released_tokens: Array[String] = []
-	if event_scheduler == null:
-		return released_tokens
-	# 当前待办请求ID集合；choice通道令牌与请求一一对应，请求消失后令牌永远无法被解决。
-	var pending_request_ids: Dictionary = {}
-	for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-		pending_request_ids[int(request_data.get("request_id", -1))] = true
-	for pause_token: Dictionary in event_scheduler.pause_registry.get_active_tokens():
-		# 当前令牌稳定字段；快照为深拷贝，读取不会影响注册表。
-		var token_id: int = int(pause_token.get("token_id", -1))
-		var token_channel: String = str(pause_token.get("channel", ""))
-		var owner_event_id: int = int(pause_token.get("owner_event_id", -1))
-		# 当前令牌是否已确认为孤儿；默认保守不释放。
-		var orphaned: bool = false
-		if token_channel == "gameplay":
-			# 对局级暂停服务已恢复但事件树令牌残留；同步清空成员字段防止后续误用旧令牌ID。
-			orphaned = not is_gameplay_paused()
-			if orphaned and token_id == _gameplay_event_pause_token:
-				_gameplay_event_pause_token = -1
-		elif token_channel == "choice":
-			# 选择令牌的原因固定为 choice_request:请求ID；对应请求已经消失时该令牌不可能再被解决。
-			var token_reason: String = str(pause_token.get("reason", ""))
-			if token_reason.begins_with("choice_request:"):
-				orphaned = not pending_request_ids.has(int(token_reason.get_slice(":", 1)))
-		elif owner_event_id >= 0:
-			# 未来新增通道兜底：所属事件缺失或已终结时，没有任何流程还会解决该令牌。
-			var owner_event_snapshot: Dictionary = event_scheduler.get_event_snapshot(owner_event_id)
-			orphaned = owner_event_snapshot.is_empty() or bool(owner_event_snapshot.get("finalized", false))
-		if orphaned:
-			event_scheduler.resume(token_id, "stall_watchdog_orphan_release")
-			released_tokens.append("%s#%d" % [token_channel, token_id])
-	return released_tokens
-
-
-## 关闭应答者已死亡、永远等不到回应的待办请求；返回“类型#请求ID”列表供修复报告记录。
-## 同时无懈窗口通过标准放弃动作关闭以保持轮次簿记一致，其余请求使用统一中断保护出口。
-func _close_unanswerable_choice_requests() -> Array[String]:
-	# 已关闭请求描述列表；空列表表示所有待办请求的应答者都仍然存活。
-	var closed_requests: Array[String] = []
-	if state == null or event_scheduler == null:
-		return closed_requests
-	# 同时无懈窗口快照键列表；提交放弃动作会修改原字典，必须先复制键再逐个复核。
-	var negation_request_ids: Array = _pending_negation_choices.keys().duplicate()
-	for negation_request_id_variant: Variant in negation_request_ids:
-		var negation_request_id: int = int(negation_request_id_variant)
-		if not _pending_negation_choices.has(negation_request_id):
-			continue
-		# 当前无懈窗口数据与应答者；存活应答者的窗口保持等待，不做任何干预。
-		var negation_choice_data: Dictionary = _pending_negation_choices.get(negation_request_id, {}) as Dictionary
-		var negation_chooser_id: int = int(negation_choice_data.get("chooser_id", -1))
-		var negation_chooser: PlayerState = state.get_player(negation_chooser_id)
-		if negation_chooser != null and negation_chooser.alive:
-			continue
-		# 死亡应答者的标准放弃动作；走正式提交入口保证公共展示、轮次收尾与事件令牌全部一致。
-		var decline_action: PlayerAction = PlayerAction.new("choose_cards", negation_chooser_id)
-		decline_action.payload = {"request_id": negation_request_id, "event_id": int(negation_choice_data.get("runtime_event_id", -1)), "selected_card_uids": []}
-		if _submit_simultaneous_negation_choice(decline_action):
-			closed_requests.append("negation#%d" % negation_request_id)
-	# 兼容普通选择请求；应答者死亡时复用AI不可恢复请求的统一中断保护出口恢复父流程。
-	if not _pending_card_choice.is_empty():
-		var pending_chooser_id: int = int(_pending_card_choice.get("chooser_id", -1))
-		var pending_chooser: PlayerState = state.get_player(pending_chooser_id)
-		if pending_chooser == null or not pending_chooser.alive:
-			# 当前兼容请求ID；中断入口会释放选择令牌、恢复阶段并重新排空结算管线。
-			var pending_request_id: int = int(_pending_card_choice.get("request_id", -1))
-			_abort_unresolvable_ai_choice(pending_request_id, "stall_watchdog_dead_chooser")
-			closed_requests.append("card_choice#%d" % pending_request_id)
-	# 运行时原生请求；死亡应答者的剩余请求直接中断，父事件在选择令牌释放后继续收尾。
-	for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-		# 当前请求应答者；无效ID或存活应答者都跳过，只处理确认无法作答的死亡角色。
-		var request_actor_id: int = int(request_data.get("actor_id", -1))
-		if request_actor_id < 0:
-			continue
-		var request_actor: PlayerState = state.get_player(request_actor_id)
-		if request_actor != null and request_actor.alive:
-			continue
-		var runtime_request_id: int = int(request_data.get("request_id", -1))
-		if event_scheduler.abort_choice(runtime_request_id, "stall_watchdog_dead_actor"):
-			closed_requests.append("runtime#%d" % runtime_request_id)
-	return closed_requests
-
-
-## 收集当前全部待办请求中“存活但无人能作答且未由AI控制”的座位ID；供硬修复统一转入标准托管。
-## 覆盖运行时原生请求、兼容普通选择、同时无懈窗口与当前回合的chooseToUse归属，去重后按稳定顺序返回。
-func _collect_orphan_pending_actor_ids() -> Array[int]:
-	# 孤儿座位结果；键去重，值固定true，最终导出为有序数组。
-	var orphan_actor_ids: Dictionary = {}
-	if state == null or event_scheduler == null:
-		return []
-	# 候选应答者集合；运行时原生请求已经覆盖兼容层请求，但两边独立收集并补充机缘并行待办可抵御一致性缺口。
-	var candidate_actor_ids: Array[int] = []
-	for request_data: Dictionary in event_scheduler.get_pending_choice_requests():
-		candidate_actor_ids.append(int(request_data.get("actor_id", -1)))
-	if not _pending_card_choice.is_empty():
-		candidate_actor_ids.append(int(_pending_card_choice.get("chooser_id", -1)))
-	for negation_choice_variant: Variant in _pending_negation_choices.values():
-		candidate_actor_ids.append(int((negation_choice_variant as Dictionary).get("chooser_id", -1)))
-	if opportunity_system != null and opportunity_system.is_active() and str(state.opportunity_state.get("stage", "")) == "choosing":
-		for opportunity_actor_id_variant: Variant in state.opportunity_state.get("pending_chooser_ids", []) as Array:
-			candidate_actor_ids.append(int(opportunity_actor_id_variant))
-	for candidate_actor_id: int in candidate_actor_ids:
-		if candidate_actor_id < 0 or orphan_actor_ids.has(candidate_actor_id):
-			continue
-		if ai_coordinator != null and ai_coordinator.is_ai_controlled(candidate_actor_id):
-			continue
-		if _is_answerable_human_actor(candidate_actor_id):
-			continue
-		# 当前候选状态；死亡座位由死亡请求关闭路径处理，托管转入只针对存活的无人认领座位。
-		var candidate_actor: PlayerState = state.get_player(candidate_actor_id)
-		if candidate_actor == null or not candidate_actor.alive or candidate_actor.auto_managed:
-			continue
-		orphan_actor_ids[candidate_actor_id] = true
-	# 有序导出；排序保证同一停滞在不同运行中产生相同的修复动作顺序。
-	var result: Array[int] = []
-	for orphan_actor_id_variant: Variant in orphan_actor_ids.keys():
-		result.append(int(orphan_actor_id_variant))
-	result.sort()
-	return result
+	return _stall_recovery_service._release_orphan_runtime_pause_tokens()
 
 
 ## 为仍在等待的同时无懈窗口逐个重启AI延时响应任务；返回实际重启数量。
 ## 统一AI进度入口对无懈非空直接返回（各窗口设计上自带计时器），因此控全切换、托管恢复与停滞修复必须使用本入口补排。
 func _redrive_pending_negation_ai_tasks() -> int:
-	# 已重启任务数量；0表示当前没有属于AI的无懈窗口需要补排。
-	var restarted_count: int = 0
-	for negation_request_id_variant: Variant in _pending_negation_choices.keys():
-		# 当前无懈请求数据；轮次ID从共享上下文读取，旧轮任务在新一轮开始后自动失效。
-		var negation_request_id: int = int(negation_request_id_variant)
-		var negation_choice_data: Dictionary = _pending_negation_choices.get(negation_request_id, {}) as Dictionary
-		var negation_chooser_id: int = int(negation_choice_data.get("chooser_id", -1))
-		if ai_coordinator != null and ai_coordinator.is_ai_controlled(negation_chooser_id):
-			_run_simultaneous_negation_ai_after_delay(negation_request_id, negation_chooser_id, int((negation_choice_data.get("context", {}) as Dictionary).get("negation_round_id", -1)))
-			restarted_count += 1
-	return restarted_count
+	return _stall_recovery_service._redrive_pending_negation_ai_tasks()
 
 
 ## 返回开局请求的前置校验错误；空字符串表示可以安全进入会替换旧局的初始化阶段。
@@ -1985,89 +1683,17 @@ func select_character(player_id: int, character_id: String, seat_number: int = -
 
 ## 提交1v1车轮战的一次公共候选抓取；权威服务按当前批次、行动玩家与稳定槽ID重新校验。
 func pick_wheel_duel_candidate(player_id: int, slot_id: int) -> bool:
-	if state == null or state.game_over or state.current_phase != "wheel_duel_selection" or wheel_duel_selection == null:
-		return _reject("当前不在1v1车轮战选将阶段。")
-	var selection_error: String = wheel_duel_selection.pick_candidate(player_id, slot_id)
-	if not selection_error.is_empty():
-		_emit_state()
-		return _reject(selection_error)
-	state.action_sequence += 1
-	state.random_history.append({"kind":"wheel_duel_pick", "player_id":player_id, "slot_id":slot_id})
-	if wheel_duel_selection.phase == WheelDuelSelectionService.PHASE_LINEUP:
-		add_log("双方已各取得5名武将，请各自选择3名并确认固定出场顺序。")
-	_emit_state()
-	_drive_ai_wheel_duel_selection()
-	return true
+	return _pregame_service.pick_wheel_duel_candidate(player_id, slot_id)
 
 
 ## 提交1v1车轮战三名武将的固定出场顺序；顺序仅对本人和权威端可见，完成后不可再次修改。
 func submit_wheel_duel_lineup(player_id: int, ordered_character_ids: Array[String]) -> bool:
-	if state == null or state.game_over or state.current_phase != "wheel_duel_selection" or wheel_duel_selection == null:
-		return _reject("当前不在1v1车轮战阵容确认阶段。")
-	var selection_error: String = wheel_duel_selection.submit_lineup(player_id, ordered_character_ids)
-	if not selection_error.is_empty():
-		_emit_state()
-		return _reject(selection_error)
-	state.action_sequence += 1
-	state.random_history.append({"kind":"wheel_duel_lineup", "player_id":player_id, "character_ids":ordered_character_ids.duplicate()})
-	if wheel_duel_selection.phase == WheelDuelSelectionService.PHASE_COMPLETE:
-		_finish_wheel_duel_selection()
-	else:
-		_emit_state()
-		_drive_ai_wheel_duel_selection()
-	return true
-
-
-## 完成车轮战选将并只亮出双方首发武将；后续阵容继续保存在玩家私有状态中。
-func _finish_wheel_duel_selection() -> void:
-	if state == null or wheel_duel_selection == null:
-		return
-	for player: PlayerState in state.players:
-		# 本人最终阵容；服务已经校验固定为3名且互不重复。
-		var lineup: Array[String] = wheel_duel_selection.get_lineup(player.player_id)
-		player.wheel_duel_lineup = lineup.duplicate()
-		player.wheel_duel_lineup_index = 0
-		player.wheel_duel_defeated_count = 0
-		_apply_character(player, lineup[0], true)
-	add_log("双方亮出初始武将，未出场武将及其顺序继续对对手保密。")
-	_continue_game_start_after_character_adjustment()
+	return _pregame_service.submit_wheel_duel_lineup(player_id, ordered_character_ids)
 
 
 ## 驱动车轮战内置AI完成当前抓将或阵容确认；AI仍通过标准PlayerAction入口接受完整权威校验。
 func _drive_ai_wheel_duel_selection() -> void:
-	if is_gameplay_paused() or state == null or wheel_duel_selection == null or wheel_duel_selection.phase == WheelDuelSelectionService.PHASE_COMPLETE:
-		return
-	while wheel_duel_selection.phase == WheelDuelSelectionService.PHASE_DRAFT:
-		var drafter_id: int = wheel_duel_selection.get_current_drafter_id()
-		if not ai_coordinator.is_ai_controlled(drafter_id):
-			break
-		var selection_snapshot: Dictionary = wheel_duel_selection.to_dict(drafter_id)
-		var pool_slots: Array = selection_snapshot.get("pool_slots", []) as Array
-		if pool_slots.is_empty():
-			break
-		# 当前首个未被选择的公共槽；已选槽保留原位并带有相对归属，AI不得重复提交。
-		var available_slot_id: int = -1
-		for slot_variant: Variant in pool_slots:
-			var slot: Dictionary = slot_variant as Dictionary
-			if str(slot.get("selection_owner", "")).is_empty():
-				available_slot_id = int(slot.get("slot_id", -1))
-				break
-		if available_slot_id < 0:
-			break
-		var pick_action: PlayerAction = PlayerAction.new("wheel_duel_pick", drafter_id)
-		pick_action.payload = {"slot_id":available_slot_id}
-		_submit_ai_action(pick_action)
-		if state == null or state.current_phase != "wheel_duel_selection":
-			return
-	if wheel_duel_selection.phase != WheelDuelSelectionService.PHASE_LINEUP:
-		return
-	for player: PlayerState in state.players:
-		if not ai_coordinator.is_ai_controlled(player.player_id) or wheel_duel_selection.has_submitted_lineup(player.player_id):
-			continue
-		var drafted: Array[String] = wheel_duel_selection.get_drafted_characters(player.player_id)
-		var lineup_action: PlayerAction = PlayerAction.new("wheel_duel_submit_lineup", player.player_id)
-		lineup_action.payload = {"character_ids":drafted.slice(0, WheelDuelSelectionService.LINEUP_CHARACTER_COUNT_PER_PLAYER)}
-		_submit_ai_action(lineup_action)
+	_pregame_service._drive_ai_wheel_duel_selection()
 
 
 ## 使用一张换将卡替换本人当前选将框中的指定普通候选；规则服务负责次数、锁定候选与随机池校验。
@@ -2126,393 +1752,32 @@ func _is_conquest_replacement_opportunity_action_allowed(action: PlayerAction) -
 ## 显式传入只用于两种场景：①网络入口已由 peer 反查出真实提供者；②自动化测试需要模拟“被操控者本人提交”。
 ## 它**不改变**动作的 actor 归属：actor_id 仍然是动作执行者，本参数只参与输入锁定与授权判定。
 func submit_action(action: PlayerAction, submitter_player_id: int = -1) -> bool:
-	if action == null:
-		return _reject("提交的玩家操作为空。")
-	# 局域网客户端不持有权威状态；所有本地 UI 操作只上行给房主，并由房主使用同一函数再次完整校验。
-	if network_gateway != null and network_gateway.is_lan_client():
-		if not network_gateway.is_lan_match_active():
-			return _reject("局域网对局尚未开始。")
-		# 客户端默认只能提交所绑定玩家的操作；仅当本机是某个被操控者的操控者时，
-		# 才允许以该被操控者的 actor 代其上行。授权列表由房主随定向快照下发，客户端不得自行推断；
-		# 自身身份必须用协议绑定值而不是 local_human_player_id——后者在代理期间已被改写为被操控者。
-		var bound_player_id: int = _bound_local_player_id()
-		if action.actor_id != bound_player_id and not _lan_proxy_actor_ids.has(action.actor_id):
-			return _reject("客户端只能提交当前连接所绑定玩家的操作。")
-		network_gateway.send_command(action)
-		return true
-	# 房主侧代理提交的第二道防线：即便网关放行了封包，规则层仍要求提交 peer 确实是该 actor 的合法操控者。
-	# 离线、房主本机提交与**控制器内部AI提交**恒为通过，因此本分支不改变任何既有行为；
-	# 内部AI没有 peer，若对它也做 peer 复核，会把它自己的选将与出牌全部误判为越权而整体停滞。
-	if network_gateway != null and network_gateway.is_lan_host() \
-		and not _is_internal_ai_submission(action.actor_id) \
-		and not _is_lan_proxy_submission_authorized(action):
-		return _reject("网络操作玩家与当前连接绑定不一致。")
-	if state == null or state.game_over:
-		return _reject("当前没有可操作的进行中对局。")
-	# 过关斩将换将过渡只允许随后创建的机缘选择提交；旧回合遗留的出牌按钮或 AI 动作不能越过死亡结算继续执行。
-	if _conquest_replacement_transition_active and not _is_conquest_replacement_opportunity_action_allowed(action):
-		return _reject("敌方正在重新入场，请等待机缘选择。")
-	# 离场技选择许可；只接受当前权威请求中明确写入的同一选择者和请求ID，旧请求或伪造普通动作无法复用该例外。
-	var out_of_game_choice_allowed: bool = false
-	# 机缘选择属于模式级三选一；离场角色仍可提交，但候选ID与待提交资格继续由机缘组件权威复核（全部参与者同时开放，不含先后顺序）。
-	if action.action_type == "choose_opportunity":
-		out_of_game_choice_allowed = true
-	if action.action_type in ["choose_cards", "choice_response"] and not _pending_card_choice.is_empty():
-		# 当前提交请求ID；choice_response与choose_cards都使用payload中的同名稳定字段。
-		var submitted_request_id: int = int(action.payload.get("request_id", -1))
-		# 当前请求上下文；allow_out_of_game_chooser由离场技等明确允许离场选择的规则写入，普通请求不得复用。
-		var pending_choice_context: Dictionary = _pending_card_choice.get("context", {}) as Dictionary
-		out_of_game_choice_allowed = action.actor_id == int(_pending_card_choice.get("chooser_id", -1)) \
-			and submitted_request_id == int(_pending_card_choice.get("request_id", -2)) \
-			and bool(pending_choice_context.get("allow_out_of_game_chooser", false))
-	# 对局内行动者状态；普通离场角色不能借旧请求、旧按钮或网络封包继续执行任何玩家操作。
-	var submitted_actor: PlayerState = state.get_player(action.actor_id)
-	if submitted_actor != null and submitted_actor.out_of_game and not out_of_game_choice_allowed:
-		return _reject("当前角色已移出游戏，不能执行操作。")
-	if action.action_type == "set_auto_managed":
-		return _submit_auto_management_change(action)
-	# 回合操控输入锁定：被操控者本人不得提交任何操作，其操作只能由操控者以同一 actor 提供。
-	# 判定用独立字段 turn_input_delegate_id 而不是 auto_managed——后者语义是“AI 代打”并会注册 AI 策略，两者不可混用。
-	# 该 actor 由内置AI控制时整体跳过本判定：此时输入来源是基础AI，与“谁在操控本回合”无关，
-	# 而AI的提交权限由既有的托管/内部来源规则单独负责，不能被本机制额外收紧。
-	# 非AI情形下的合法性一律由唯一的代理解析入口给出，因此同时覆盖离线（本机真人代打）、
-	# 局域网房主（远端操控者的 peer 已在入口复核）与内部 AI 三种来源，不写第二份判断。
-	if ai_coordinator != null and not ai_coordinator.is_ai_controlled(action.actor_id) \
-		and not _is_authorized_turn_input_caller(action.actor_id, submitter_player_id) \
-		and not _is_internal_ai_submission(action.actor_id):
-		return _reject("当前回合正由其他角色操控，你不能进行操作。")
-	# 托管玩家仍由 AI 通过同一动作入口执行；真人、本地脚本或远端封包不能在托管期间抢占操作。
-	if _is_player_auto_managed(action.actor_id) and not _is_internal_ai_submission(action.actor_id):
-		return _reject("当前玩家正在托管中，暂时不能进行操作。")
-	if is_gameplay_paused() and ai_coordinator != null and ai_coordinator.is_ai_controlled(action.actor_id):
-		return false
-	if action.action_type == "choose_opportunity":
-		if opportunity_system == null or not opportunity_system.submit_choice(action.actor_id, str(action.payload.get("card_id", ""))):
-			return _reject("当前机缘选择已失效或所选机缘卡不在候选中。")
-		state.action_sequence += 1
-		return true
-	if action.action_type == "select_character":
-		return select_character(action.actor_id, str(action.payload.get("character_id", "")), int(action.payload.get("seat_number", -1)), str(action.payload.get("identity", "")))
-	if action.action_type == "wheel_duel_pick":
-		return pick_wheel_duel_candidate(action.actor_id, int(action.payload.get("slot_id", -1)))
-	if action.action_type == "wheel_duel_submit_lineup":
-		var lineup_ids: Array[String] = []
-		for character_id_variant: Variant in action.payload.get("character_ids", []) as Array:
-			lineup_ids.append(str(character_id_variant))
-		return submit_wheel_duel_lineup(action.actor_id, lineup_ids)
-	if action.action_type == "replace_character_candidate":
-		return replace_character_candidate(action.actor_id, str(action.payload.get("character_id", "")))
-	if action.action_type == "preview_custom_assignment":
-		return preview_custom_assignment(action.actor_id, int(action.payload.get("seat_number", -1)), str(action.payload.get("identity", "")))
-	if action.action_type == "select_ai_adjustment_target":
-		return _select_ai_adjustment_target(action)
-	if action.action_type == "set_ai_character":
-		return _set_ai_character(action)
-	if action.action_type == "finish_ai_character_adjustment":
-		return _finish_ai_character_adjustment_action(action)
-	if action.action_type == "mulligan_refresh":
-		return _submit_mulligan_refresh(action)
-	if action.action_type == "mulligan_finish":
-		return _submit_mulligan_finish(action)
-	if action.action_type == "use_skill":
-		# 出牌阶段主动技能必须先完成当前 chooseToUse，技能内部后续选牌或选目标才会成为其子选择上下文。
-		if action.actor_id == state.current_player_id and state.current_phase == "play":
-			# 本次提交的稳定技能 ID；必须属于行动玩家当前安装的技能实例。
-			var skill_id: String = str(action.payload.get("skill_id", ""))
-			if not can_activate_skill(action.actor_id, skill_id, action.payload):
-				return _reject("该技能当前不满足发动条件。")
-			if not _submit_play_choice_response(action):
-				return false
-			# 技能发动结果；失败时仍会恢复新的出牌请求供玩家继续操作。
-			var activated: bool = activate_skill(action.actor_id, skill_id, action.payload)
-			# 技能被规则取消或执行入口返回错误时也必须恢复出牌请求，避免已关闭的 chooseToUse 令玩家失去后续操作。
-			# 多步技能在流程间隔等待下一段选牌时仍算交互未完成，不能在空窗期抢先打开出牌窗口。
-			if not state.game_over and state.current_phase == "play" and not has_pending_play_interaction():
-				_begin_play_choice(state.current_player_id)
-				# 同步一次完成的主动技能（如【天裁】①这类不创建任何子选择的轮回节）只在此处重建出牌窗口，
-				# 而 activate_skill 内部的状态广播发生在本次重建之前；若不再补发一次，界面快照会停留在“无请求”状态，
-				# 使手牌、确定/取消与结束回合按钮全部失效（只能靠再次点击技能按钮被动恢复）。
-				# 只有确实新建了出牌请求才广播，阶段被规则取消或被流程间隔接管时沿用各自既有广播路径。
-				if _has_active_play_choice():
-					_emit_state()
-			# 主动技能分支会在通用动作尾部之前返回；统一续接入口负责调度同步技能后的下一次AI行动或技能子选择。
-			_ensure_ai_progress_after_resolution()
-			return activated
-		return activate_skill(action.actor_id, str(action.payload.get("skill_id", "")), action.payload)
-	if action.action_type == "choice_response":
-		var choice_response: ChoiceResponse = ChoiceResponse.from_dict(action.payload)
-		var choice_action: PlayerAction = PlayerAction.new("choose_cards", choice_response.actor_id)
-		choice_action.client_sequence = choice_response.client_sequence
-		choice_action.payload = {
-			"request_id":choice_response.request_id,
-			"event_id":choice_response.event_id,
-			"selected_card_uids":choice_response.card_ids.duplicate(),
-			"selected_target_ids":choice_response.target_ids.duplicate(),
-			"selected_button_ids":choice_response.button_ids.duplicate(),
-			"selected_control_id":choice_response.control_id,
-			"confirmed":choice_response.confirmed,
-		}
-		if _pending_negation_choices.has(choice_response.request_id):
-			return _submit_simultaneous_negation_choice(choice_action)
-		return _submit_card_choice(choice_action)
-	if action.action_type == "choose_cards":
-		if _pending_negation_choices.has(int(action.payload.get("request_id", -1))):
-			return _submit_simultaneous_negation_choice(action)
-		return _submit_card_choice(action)
-	if action.actor_id != state.current_player_id:
-		return _reject("行动者不是当前回合玩家。")
-	# 自定义装备动作定义；动作类型由当前装备文件声明，不在控制器维护白名单。
-	var active_equipment_definition: CardDefinition = _get_play_phase_equipment_action_definition(action.actor_id, action.action_type)
-	if action.action_type in ["use_card", "recast_card", "end_play"] or active_equipment_definition != null:
-		var play_validation_error: String = _prevalidate_play_action(action)
-		if not play_validation_error.is_empty():
-			return _reject(play_validation_error)
-		if not _submit_play_choice_response(action):
-			return false
-
-	if action.action_type == "use_card":
-		# 行动者状态；前置检查已保证其存在且为当前玩家。
-		var actor: PlayerState = state.get_player(action.actor_id)
-		# 指令引用的手牌；不存在时由合法性服务返回明确原因。
-		var card: CardInstance = actor.find_playable_card(action.card_uid)
-		if card == null:
-			return _reject("指定手牌不存在。")
-		# 自动展开后的最终目标数组；全体目标牌由规则服务按座次生成。
-		var target_ids: Array[int] = card_rules.normalize_targets(action.actor_id, card, action.target_ids)
-		# 卡牌使用失败原因；空字符串表示合法。
-		var validation_error: String = card_rules.validate_use(action.actor_id, card, target_ids)
-		if not validation_error.is_empty():
-			return _reject(validation_error)
-		# 当前卡牌源码；角色语义辅助目标可在此从实际目标时机中剥离，但完整声明顺序仍保留在使用牌上下文。
-		var card_source_definition: CardDefinition = GameDatabase.get_card_definition(card.definition_id)
-		# 实际结算目标；【借刀杀人】等牌会将第二声明目标保存为效果参数，目标时机与本牌实际目标只保留首名持刀者。
-		var resolution_target_ids: Array[int] = card_source_definition.get_resolution_target_ids(target_ids) if card_source_definition != null else target_ids.duplicate()
-		# 身份观察快照；公开行为按权威实际目标与当前目标状态计算，不持有或修改 GameState。
-		var identity_observation_snapshot: Dictionary = state.to_dict(-1, true)
-		# 本次身份观察配置；定义缺失时回退到卡牌元数据中的静态 AI 配置。
-		var identity_ai_profile: Dictionary = card_source_definition.get_identity_observation_ai_profile(identity_observation_snapshot, action.actor_id, resolution_target_ids) if card_source_definition != null else (GameDatabase.get_card(card.definition_id).get("ai", {}) as Dictionary)
-		ai_coordinator.observe_public_behavior(identity_observation_snapshot, action.actor_id, identity_ai_profile, resolution_target_ids, local_human_player_id)
-		# 同一公开行为同步给远端客户端；客户端在本地重放推断，因此非房主也能得到“自动标记身份”结果。
-		_broadcast_identity_behavior(action.actor_id, identity_ai_profile, resolution_target_ids)
-		# 手牌视为牌通过统一虚拟牌协议结算：实体离开手牌后恢复原名，已经声明的逻辑牌继续完成完整牌效与次数统计。
-		if card.has_hand_view_as() and card.zone == "hand":
-			# 单材料数组；稳定UID同时用于失去牌、回放和最终弃牌区恢复原始实体。
-			var view_as_material_uids: Array[int] = [card.uid]
-			# 手牌视为牌的实体标记规则；【永劫】等锁定视为效果只把明确登记的距离覆写传给逻辑代理。
-			var view_as_rule_overrides: Dictionary = {}
-			if card.has_hand_mark_rule("ignore_distance_limit"):
-				view_as_rule_overrides["ignore_distance_limit"] = true
-			if not execute_virtual_card_use(action.actor_id, card.definition_id, view_as_material_uids, resolution_target_ids, "", view_as_rule_overrides):
-				return _reject("手牌视为效果当前无法完成使用。")
-		else:
-			_execute_card_use(action.actor_id, card, resolution_target_ids, [], false, target_ids)
-	elif action.action_type == "recast_card":
-		if not _execute_recast(action.actor_id, action.card_uid):
-			return false
-	elif action.action_type == "end_play":
-		_end_play_phase(action.actor_id)
-	elif active_equipment_definition != null:
-		# 同步拒绝仍反馈给动作入口；已受理的异步第一段由下一步骤等待后再询问第二段。
-		var accepted: Array[bool] = [true]
-		run_rule_sequence([
-			func(sequence: RuleStepSequence) -> void:
-				accepted[0] = active_equipment_definition.execute_play_phase_action(self, action)
-				sequence.context["accepted"] = accepted[0],
-			func(sequence: RuleStepSequence) -> void:
-				if bool(sequence.context.get("accepted", false)):
-					_open_equipment_follow_up_choice(active_equipment_definition, action),
-		])
-		if not accepted[0]:
-			return false
-	else:
-		return _reject("未知行为类型：%s" % action.action_type)
-
-	state.action_sequence += 1
-	if action.action_type == "end_play":
-		# 结束出牌已安排下一阶段；此处补发递增后的动作序号，真正阶段入口仍由唯一节奏任务到期后执行。
-		_emit_state()
-		return true
-	if not state.game_over:
-		# 当前回合角色；若其在本次行为的插入结算中死亡，应在当前事件完整结算后交给下名存活角色。
-		var current_turn_player: PlayerState = state.get_player(state.current_player_id)
-		if current_turn_player != null and (not current_turn_player.alive or current_turn_player.out_of_game):
-			if current_turn_player.out_of_game:
-				_advance_after_current_player_out_of_game(current_turn_player.player_id)
-			else:
-				_advance_after_current_player_death(current_turn_player.player_id)
-			return true
-	if not state.game_over and state.current_phase == "play" and not has_pending_play_interaction():
-		_begin_play_choice(state.current_player_id)
-	_emit_state()
-	_ensure_ai_progress_after_resolution()
-	return true
-
-
-## 创建装备主动动作声明的第二段独立选择；装备未声明后续段时安全返回。
-##
-## 第二段是第一段**执行成功之后**才创建的独立请求，因此两段之间不存在同一次提交同时携带材料与目标的情况。
-## 只有“再选一名角色”这种必须携带目标的后续段才走本入口，其他装备的响应与选牌恢复仍使用各自既有钩子。
-func _open_equipment_follow_up_choice(equipment_definition: CardDefinition, action: PlayerAction) -> void:
-	# 装备声明的后续请求描述；空字典表示该装备只有一段交互。
-	var follow_up: Dictionary = equipment_definition.get_play_phase_follow_up_request(self, action)
-	if follow_up.is_empty():
-		return
-	# 已有待处理选择或当前处于嵌套结算屏障内时不叠加请求；第一段存入结果仍然有效，只跳过第二段询问。
-	if has_pending_card_choice() or _has_nested_settlement_barrier():
-		return
-	# 合法候选目标；没有任何候选时不创建无法完成的空请求。
-	var target_ids: Array[int] = _int_array(follow_up.get("target_ids", []) as Array)
-	if target_ids.is_empty():
-		return
-	# 第二段选择上下文；装备定义 ID 供统一选牌评分定位内容脚本，选择者 ID 供恢复入口复核归属。
-	var follow_up_context: Dictionary = (follow_up.get("context", {}) as Dictionary).duplicate(true)
-	follow_up_context["equipment_definition_id"] = equipment_definition.get_id()
-	follow_up_context["choice_chooser_id"] = action.actor_id
-	# 第二段目标请求；确认必须选中合法目标，取消表示放弃本段并结束本次发动。
-	request_target_choice(
-		action.actor_id,
-		str(follow_up.get("prompt", "请选择目标")),
-		target_ids,
-		int(follow_up.get("min_targets", 1)),
-		int(follow_up.get("max_targets", 1)),
-		bool(follow_up.get("allow_cancel", true)),
-		follow_up_context,
-	)
+	return _action_submission_service.submit_action(action, submitter_player_id)
 
 
 ## 返回指定玩家是否已进入托管；该查询只读取权威状态，供动作权限与测试使用。
 func is_player_auto_managed(player_id: int) -> bool:
-	return _is_player_auto_managed(player_id)
-
-
-## 处理真人发起的托管开关；操作人只能修改自己的真人角色，掉线托管只能由网络断线流程写入。
-func _submit_auto_management_change(action: PlayerAction) -> bool:
-	# 当前请求的玩家状态；不存在的稳定 ID 不能创建虚假的托管记录。
-	var player: PlayerState = state.get_player(action.actor_id)
-	if player == null:
-		return _reject("托管目标不存在。")
-	if not _is_auto_management_change_authorized(action.actor_id):
-		return _reject("只能调整自己的托管状态。")
-	# 当前目标状态；缺失 enabled 字段时回退为切换，保证按钮与未来通用操作入口都可复用。
-	var enabled: bool = bool(action.payload.get("enabled", not player.auto_managed))
-	if not enabled and player.auto_managed_offline:
-		return _reject("该玩家已离线，无法取消托管。")
-	if player.auto_managed == enabled and not player.auto_managed_offline:
-		return true
-	_set_player_auto_management(action.actor_id, enabled, false)
-	return true
+	return _action_submission_service.is_player_auto_managed(player_id)
 
 
 ## 应用玩家托管状态并接入已有基础 AI；该函数只由已验证的手动开关或 LAN 掉线回调调用。
 func _set_player_auto_management(player_id: int, enabled: bool, offline: bool) -> void:
-	# 当前托管目标；断线回调和手动开关都必须先确认该稳定玩家仍属于本局。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return
-	if enabled:
-		player.auto_managed = true
-		player.auto_managed_offline = offline
-		ai_coordinator.register_basic_ai(player_id)
-	else:
-		player.auto_managed = false
-		player.auto_managed_offline = false
-		ai_coordinator.unregister_ai(player_id)
-	# 托管状态是可回放的有效玩家操作；断线接管同样递增序号，使远端快照可稳定覆盖旧界面。
-	state.action_sequence += 1
-	_emit_state()
-	if enabled:
-		_continue_auto_managed_player(player_id)
-	else:
-		_republish_manual_player_choice(player_id)
-
-
-## 让刚进入托管的玩家从当前选将、选择或出牌入口继续；不重建角色状态，也不直接修改事件栈。
-func _continue_auto_managed_player(player_id: int) -> void:
-	if state == null or state.game_over:
-		return
-	if _redrive_pre_game_ai_progress():
-		return
-	# 机缘全体选择期间接管；该玩家仍在待提交集合中时由机缘组件按AI估值代选，解除全局暂停等待。
-	# 该分支缺失曾导致断线接管后选择队列永远停在已离线玩家、整个场景树保持暂停的确认卡死。
-	if opportunity_system != null and opportunity_system.choose_for_managed_player(player_id):
-		return
-	if not _pending_card_choice.is_empty() and int(_pending_card_choice.get("chooser_id", -1)) == player_id:
-		_schedule_ai_card_choice_response(int(_pending_card_choice.get("request_id", -1)), player_id)
-		return
-	# 同时无懈响应可能为多名玩家并行存在；只恢复当前托管玩家自己的请求。
-	for request_id_variant: Variant in _pending_negation_choices.keys():
-		# 当前待处理的无懈请求 ID；用于精确恢复该玩家的异步响应任务。
-		var request_id: int = int(request_id_variant)
-		# 当前无懈请求数据；缺失时为空字典，不会错误匹配有效玩家。
-		var choice_data: Dictionary = _pending_negation_choices.get(request_id, {}) as Dictionary
-		if int(choice_data.get("chooser_id", -1)) == player_id:
-			# 当前无懈回合上下文；轮次 ID 会使旧协程在新一轮开始后自动失效。
-			var response_context: Dictionary = choice_data.get("context", {}) as Dictionary
-			_run_simultaneous_negation_ai_after_delay(request_id, player_id, int(response_context.get("negation_round_id", -1)))
-	_ensure_ai_progress_after_resolution()
+	_action_submission_service._set_player_auto_management(player_id, enabled, offline)
 
 
 ## 把仍在等待该玩家的选择重新交给真人界面；取消手动托管后不需要重新创建规则请求。
 func _republish_manual_player_choice(player_id: int) -> void:
-	if state == null or state.game_over:
-		return
-	if state.current_phase == "character_selection" and character_selection != null:
-		character_selection_changed.emit(character_selection.to_dict(local_human_player_id))
-	elif state.current_phase == "wheel_duel_selection" and wheel_duel_selection != null:
-		character_selection_changed.emit(wheel_duel_selection.to_dict(local_human_player_id))
-	if not _pending_card_choice.is_empty() and int(_pending_card_choice.get("chooser_id", -1)) == player_id:
-		# 当前兼容选择副本；本地 UI 与远端私有请求都只接收可序列化数据。
-		var choice_data: Dictionary = _pending_card_choice.duplicate(true)
-		card_choice_requested.emit(choice_data)
-		_replicate_choice_request_to_remote_player(choice_data)
-	# 仍在等待该玩家的同时无懈窗口；取消托管时其AI计时器已被身份检查静默作废，必须重发私有候选让真人接手。
-	# 统一走发布入口以保持控全模式“只显示首个待办”的既有语义，并同步复制给对应远端观察者。
-	for negation_request_id_variant: Variant in _pending_negation_choices.keys():
-		# 当前无懈窗口数据；只重发属于该玩家的请求，其他响应者的窗口保持原有等待。
-		var negation_choice_data: Dictionary = _pending_negation_choices.get(int(negation_request_id_variant), {}) as Dictionary
-		if int(negation_choice_data.get("chooser_id", -1)) == player_id:
-			_publish_card_choice_request(negation_choice_data, false)
-
-
-## 返回操作人是否被允许修改其托管状态；LAN 房主用真实发送 peer 复核，离线模式只允许本地座次。
-func _is_auto_management_change_authorized(player_id: int) -> bool:
-	if network_gateway != null and network_gateway.is_lan_host():
-		# 当前远端发送 peer；0 表示房主本机直接提交，正数远端 peer 已由网关校验 actor 映射。
-		var incoming_peer_id: int = network_gateway.get_current_incoming_peer_id()
-		if incoming_peer_id > NetworkGateway.SERVER_PEER_ID:
-			return network_gateway.get_peer_id_for_player(player_id) == incoming_peer_id
-		return player_id == local_human_player_id
-	return player_id == local_human_player_id
+	_action_submission_service._republish_manual_player_choice(player_id)
 
 
 ## 返回玩家当前是否为托管状态；内部入口统一处理空状态与不存在玩家，避免调用点直接持有 PlayerState。
 func _is_player_auto_managed(player_id: int) -> bool:
-	if state == null:
-		return false
-	# 当前玩家状态；缺失稳定 ID 时按非托管处理，后续规则入口会给出自己的错误。
-	var player: PlayerState = state.get_player(player_id)
-	return player != null and player.auto_managed
-
-
-## 返回当前动作是否由控制器内部 AI 调度提交；该标记存于控制器内存而不写入网络 payload。
-func _is_internal_ai_submission(player_id: int) -> bool:
-	return int(_ai_submission_depth_by_player.get(player_id, 0)) > 0
+	return _action_submission_service._is_player_auto_managed(player_id)
 
 
 ## 让 AI 通过标准动作入口提交，并在调用栈内短暂登记来源；托管权限不会暴露给 UI 或网络封包。
 func _submit_ai_action(action: PlayerAction) -> bool:
-	if action == null:
-		return false
-	# 当前玩家已有的 AI 提交嵌套深度；同一动作结算中再次触发 AI 时仍保持正确来源。
-	var previous_depth: int = int(_ai_submission_depth_by_player.get(action.actor_id, 0))
-	_ai_submission_depth_by_player[action.actor_id] = previous_depth + 1
-	# 当前标准动作结果；所有阶段、实体与选择校验仍由 submit_action 完成。
-	var accepted: bool = submit_action(action)
-	if previous_depth <= 0:
-		_ai_submission_depth_by_player.erase(action.actor_id)
-	else:
-		_ai_submission_depth_by_player[action.actor_id] = previous_depth
-	return accepted
+	return _action_submission_service._submit_ai_action(action)
 
 
 ## 返回当前玩家可执行的全部基础动作，供 AI 决策与 UI 辅助使用。
@@ -2766,7 +2031,7 @@ func has_pending_play_interaction() -> bool:
 ## 而子阶段本身又要等出牌窗口与AI驱动恢复——两者互相等待就是零进展死锁，
 ## 外部表现恰好与既有“阶段归属”缺陷同形：延后队列恒非空、`has_pending_play_interaction()` 恒为真、
 ## `chooseToUse` 窗口与AI动作永不恢复（实测触发场景：开局时【风口】在 `gameStart` 登记的父序列条目
-## 与【巡礼】在首回合 `phaseBefore` 插入的三段额外阶段同时存在）。
+## 与【巡礼】在首回合 `phaseBegin` 插入的三段额外阶段同时存在）。
 ## 因此屏障生效期间只把「归属等于当前子阶段实例」的条目视为阻塞，其余条目继续由管线按原顺序处理。
 func _has_blocking_deferred_skill_settlement() -> bool:
 	if _deferred_skill_settlements.is_empty():
@@ -3171,228 +2436,12 @@ func _prevalidate_play_action(action: PlayerAction) -> String:
 
 ## 创建统一选择请求；默认用于选牌，包装接口可通过上下文切换为选目标或牌目标组合。
 func request_card_choice(chooser_id: int, title: String, prompt: String, candidates: Array[Dictionary], min_select: int, max_select: int, allow_cancel: bool, context: Dictionary) -> Array[int]:
-	if state == null or state.game_over or not _pending_card_choice.is_empty() or not _pending_negation_choices.is_empty():
-		return []
-	# 当前选择者；死亡角色始终不能建立请求，离场角色仅可继续明确标记为离场技的自身选择。
-	var choice_player: PlayerState = state.get_player(chooser_id)
-	var allow_out_of_game_chooser: bool = bool(context.get("allow_out_of_game_chooser", false))
-	if choice_player == null or not choice_player.alive or (choice_player.out_of_game and not allow_out_of_game_chooser):
-		return []
-	_resolved_card_choice_uids.clear()
-	_resolved_target_choice_ids.clear()
-	_resolved_equipment_material_uids.clear()
-	_resolved_control_choice_id = ""
-	_resolved_response_skill_id = ""
-	# 选择事件名称；响应、弃牌和普通选牌使用稳定名称，调用方可通过 choice_event_name 指定其他已实现选择类型。
-	var choice_type: String = str(context.get("choice_type_override", "card"))
-	# 默认选择事件名称；目标与组合选择使用各自标准名称，普通请求使用 chooseCard。
-	var default_choice_event_name: String = "chooseTarget" if choice_type in ["target", "target_control"] else ("chooseCardTarget" if choice_type == "card_target" else ("chooseToMove" if choice_type == "arrange" else "chooseCard"))
-	# 最终选择事件名称；内容可显式覆盖为目录中已经实现的其他选择事件。
-	var choice_event_name: String = str(context.get("choice_event_name", default_choice_event_name))
-	# 选择用途稳定标识；用于恢复具体卡牌、装备、阶段或技能步骤。
-	var choice_kind: String = str(context.get("kind", ""))
-	if choice_type == "card" and (not (context.get("response_patterns", []) as Array).is_empty() or choice_kind == "trick_negation"):
-		choice_type = "respond"
-		choice_event_name = "chooseToRespond"
-	elif choice_type == "card" and choice_kind == "discard_phase":
-		choice_type = "discard"
-		choice_event_name = "chooseToDiscard"
-	# 目标候选；target 与 card_target 请求只传递稳定玩家 ID，不向客户端暴露 PlayerState 引用。
-	var choice_target_ids: Array[int] = []
-	for target_id: int in _int_array(context.get("choice_target_ids", []) as Array):
-		# 当前目标候选；统一入口只公开仍存活且在场的角色，具体技能仍可继续收紧目标条件。
-		var choice_target: PlayerState = state.get_player(target_id)
-		if choice_target != null and choice_target.alive and not choice_target.out_of_game and not choice_target_ids.has(target_id):
-			choice_target_ids.append(target_id)
-	# 卡牌维度范围；普通选牌沿用函数参数，组合选择可通过上下文独立配置。
-	var minimum_card_count: int = int(context.get("min_card_select", 0 if choice_type in ["target", "target_control", "control", "bool"] else min_select))
-	# 卡牌维度上限；始终不小于下限，避免异常技能参数创建无法完成的请求。
-	var maximum_card_count: int = maxi(int(context.get("max_card_select", 0 if choice_type in ["target", "target_control", "control", "bool"] else max_select)), minimum_card_count)
-	# 目标维度范围；纯选目标默认沿用函数参数，组合选择默认要求0名目标并由包装接口显式填写。
-	var minimum_target_count: int = int(context.get("min_target_select", min_select if choice_type == "target" else 0))
-	# 目标维度上限；始终不小于下限。
-	var maximum_target_count: int = maxi(int(context.get("max_target_select", max_select if choice_type == "target" else minimum_target_count)), minimum_target_count)
-	# 选择前时机只在目录确实存在对应 Before 名称时派发；普通 chooseCard 当前只有 Begin 时机。
-	var choice_before_name: String = "%sBefore" % choice_event_name
-	if RuleTimingCatalog.has_timing(choice_before_name):
-		var choice_before_event: RuleEvent = _emit_rule_timing(choice_before_name, chooser_id, chooser_id, -1, {"choice_type":choice_type, "kind":choice_kind, "min_count":min_select, "max_count":max_select})
-		if choice_before_event != null and (choice_before_event.cancelled or choice_before_event.neutralized):
-			return []
-	# 所有已登记选择类型的 Begin 时机在创建权威请求前触发；取消时不会产生无法提交的界面窗口。
-	var choice_begin_name: String = "%sBegin" % choice_event_name
-	if RuleTimingCatalog.has_timing(choice_begin_name):
-		var choice_begin_event: RuleEvent = _emit_rule_timing(choice_begin_name, chooser_id, chooser_id, -1, {"choice_type":choice_type, "kind":choice_kind, "min_count":min_select, "max_count":max_select})
-		if choice_begin_event != null and (choice_begin_event.cancelled or choice_begin_event.neutralized):
-			return []
-	# 请求创建前的规则阶段；选择提交后必须恢复，避免把响应窗口误当作新的回合阶段。
-	var resume_phase: String = state.current_phase
-	# 候选只读副本；UI 和 AI 只能看到请求明确公开的牌面，不能取得 CardInstance 引用。
-	var serialized_candidates: Array[Dictionary] = []
-	for candidate: Dictionary in candidates:
-		serialized_candidates.append(candidate.duplicate(true))
-	# 文字选项只读副本；每项仅保留稳定 ID 与显示标签，不允许脚本对象或回调进入选择协议。
-	var serialized_control_options: Array[Dictionary] = []
-	for option_variant: Variant in context.get("control_options", []) as Array:
-		# 当前文字选项；空 ID、空标签和重复 ID 均不进入权威候选。
-		var option: Dictionary = option_variant as Dictionary
-		var option_id: String = str(option.get("id", ""))
-		var option_label: String = str(option.get("label", ""))
-		if option_id.is_empty() or option_label.is_empty():
-			continue
-		var duplicate_option: bool = false
-		for existing_option: Dictionary in serialized_control_options:
-			if str(existing_option.get("id", "")) == option_id:
-				duplicate_option = true
-				break
-		if not duplicate_option:
-			serialized_control_options.append({"id":option_id, "label":option_label})
-	# 未注册 AI 的正式对局角色等待本地或网络动作；无 match_id 的纯规则测试使用标准放弃动作避免悬停。
-	var interactive_human: bool = not ai_coordinator.is_ai_controlled(chooser_id) and local_human_player_id >= 0 and not state.match_id.is_empty()
-	# 当前选择者是否由内置 AI 控制；AI 选择同样异步等待，避免响应牌和效果选牌绕过可调节的响应节奏。
-	# 无 match_id 的纯规则状态不属于正在运行的对局，继续同步调用策略以保持测试与服务端预演确定性。
-	var ai_controlled_chooser: bool = ai_coordinator.is_ai_controlled(chooser_id) and not state.match_id.is_empty()
-	_pending_card_choice = {
-		"request_id":-1,
-		"chooser_id":chooser_id,
-		"title":title,
-		"prompt":prompt,
-		"candidates":serialized_candidates,
-		"choice_type":choice_type,
-		"target_ids":choice_target_ids.duplicate(),
-		"control_options":serialized_control_options.duplicate(true),
-		"min_select":maxi(min_select, 0),
-		"max_select":maxi(max_select, min_select),
-		"min_card_select":maxi(minimum_card_count, 0),
-		"max_card_select":maxi(maximum_card_count, minimum_card_count),
-		"min_target_select":maxi(minimum_target_count, 0),
-		"max_target_select":maxi(maximum_target_count, minimum_target_count),
-		"allow_cancel":allow_cancel,
-		# 自由控制项标记；只有选项无法预先枚举的窗口请求为真，提交阶段据此切换校验分支。
-		"allow_free_control_id":bool(context.get("allow_free_control_id", false)),
-		"resume_phase":resume_phase,
-		"context":context.duplicate(true),
-		"choice_event_name":choice_event_name,
-		"deferred":interactive_human or ai_controlled_chooser,
-	}
-	# 请求结构自检；没有任何标准合法动作的请求无法由玩家、AI或网络完成，必须在注册暂停令牌前安全拒绝。
-	# allow_cancel=true 时 _build_card_choice_actions 必含取消动作，即使 candidates 为空（火攻同花色、铁壁无【闪】等隐私询问）也不得在此跳过。【无懈可击】并行登记不走本入口，仍可空候选不建阻塞窗口。
-	if _build_card_choice_actions(_pending_card_choice).is_empty():
-		if allow_cancel:
-			# 防御分支：未来枚举若遗漏取消动作，仍强制可取消并继续登记，避免私密空候选被静默吞掉。
-			_pending_card_choice["allow_cancel"] = true
-		else:
-			var invalid_choice_kind: String = str((_pending_card_choice.get("context", {}) as Dictionary).get("kind", "unknown"))
-			_pending_card_choice.clear()
-			_reject("选择请求没有合法结果，已跳过以避免流程停滞：%s。" % invalid_choice_kind)
-			return []
-	# 独立选择事件；控制器的兼容恢复分支继续执行具体效果，EventScheduler 负责请求身份和旧响应失效。
-	# 选择父事件；规则效果内创建的响应必须挂到当前 content 子事件，阶段级选择则回退到长期根事件。
-	var choice_parent_event_id: int = event_scheduler.get_current_event_id()
-	if choice_parent_event_id < 0:
-		# 调度器才是活动树的权威来源；重置后旧控制器摘要ID不能作为新请求父节点。
-		choice_parent_event_id = event_scheduler.root_event_id
-	# 调用方请求的稳定父事件；连续选择可复用原卡牌时机，避免把后续选择挂到已经解决的上一条选择事件。
-	var requested_choice_parent_event_id: int = int(context.get("choice_parent_event_id", -1))
-	# 被请求父事件的只读摘要；只有尚未终结的事件才能继续接收子选择，过期值安全回退当前事件。
-	var requested_parent_event_snapshot: Dictionary = event_scheduler.get_event_snapshot(requested_choice_parent_event_id)
-	if requested_choice_parent_event_id >= 0 and not requested_parent_event_snapshot.is_empty() and not bool(requested_parent_event_snapshot.get("finalized", true)):
-		choice_parent_event_id = requested_choice_parent_event_id
-	# 独立选择事件；控制器恢复分支执行具体结果，EventScheduler 负责父子阻塞、请求身份和旧响应失效。
-	var choice_event: GameEvent = event_scheduler.create_event(choice_event_name, "choice", [], context, choice_parent_event_id)
-	choice_event.player_id = chooser_id
-	var runtime_request: ChoiceRequest = ChoiceRequest.new(choice_event.event_id, chooser_id, choice_type, prompt)
-	runtime_request.min_count = maxi(min_select, 0)
-	runtime_request.max_count = maxi(max_select, min_select)
-	runtime_request.min_card_count = maxi(minimum_card_count, 0)
-	runtime_request.max_card_count = maxi(maximum_card_count, minimum_card_count)
-	runtime_request.min_target_count = maxi(minimum_target_count, 0)
-	runtime_request.max_target_count = maxi(maximum_target_count, minimum_target_count)
-	runtime_request.forced = not allow_cancel
-	runtime_request.can_cancel = allow_cancel
-	# 自由控制项标记；必须随请求一起登记，才能让联机与回放恢复出同一套校验口径。
-	runtime_request.allow_free_control_id = bool(context.get("allow_free_control_id", false))
-	runtime_request.base_context = context.duplicate(true)
-	# 实际选择父事件ID；后续连续选择可显式复用这个仍在等待的规则事件，避免依赖短生命周期的选择事件栈顶。
-	runtime_request.base_context["choice_parent_event_id"] = choice_parent_event_id
-	runtime_request.active_context = context.duplicate(true)
-	# 当前选择可发动的主动技能；响应入口与普通选牌入口分别查询，结果只进入请求上下文不改变牌候选。
-	var active_entry: String = "chooseToRespond" if choice_event_name == "chooseToRespond" else "chooseCard"
-	runtime_request.base_context["active_entry"] = active_entry
-	# 标准可发动技能；响应转换材料会在候选生成时额外声明对应技能，不能因其未实现普通主动入口而从本次响应按钮中遗漏。
-	# 使用实例键：同名技能的多份实例各自成为一个按钮；响应转换声明仍是技能ID，两者在单实例时完全同形。
-	var active_skill_ids: Array[String] = get_active_skill_keys(chooser_id, active_entry, context)
-	for response_skill_id_variant: Variant in context.get("response_conversion_skill_ids", []) as Array:
-		# 候选已由权威转化查询生成；只补充非空且未重复的稳定技能ID。
-		var response_skill_id: String = str(response_skill_id_variant)
-		if not response_skill_id.is_empty() and not active_skill_ids.has(response_skill_id):
-			active_skill_ids.append(response_skill_id)
-	runtime_request.base_context["active_skill_ids"] = active_skill_ids
-	runtime_request.active_context = runtime_request.base_context.duplicate(true)
-	_pending_card_choice["context"] = runtime_request.base_context.duplicate(true)
-	for candidate: Dictionary in serialized_candidates:
-		runtime_request.card_ids.append(int(candidate.get("uid", -1)))
-	runtime_request.target_ids = choice_target_ids.duplicate()
-	for option: Dictionary in serialized_control_options:
-		runtime_request.control_ids.append(str(option.get("id", "")))
-	# 选择请求必须使用事件调度器分配的全局 ID；控制器自有序号不能与 chooseToUse 或其他请求共用命名空间。
-	var registered_request: ChoiceRequest = event_scheduler.request_choice(runtime_request)
-	if registered_request == null:
-		# 登记失败时撤销临时事件并清空待处理状态，禁止界面显示无法提交的假窗口。
-		_pending_card_choice.clear()
-		choice_event.abort("choice_registration_failed")
-		return []
-	runtime_request = registered_request
-	_card_choice_sequence = runtime_request.request_id
-	_ai_choice_submit_failures.erase(runtime_request.request_id)
-	_pending_card_choice["request_id"] = runtime_request.request_id
-	_pending_card_choice["runtime_event_id"] = choice_event.event_id
-	_pending_card_choice["runtime_request_id"] = runtime_request.request_id
-	# 技能或效果子选择一旦登记成功，必须关闭可能在流程间隔空窗期误开的出牌请求，避免旧 chooseToUse 继续占用运行时请求表。
-	if choice_type != "use":
-		_cancel_active_play_choice("nested_choice_started")
-	state.current_phase = "choice"
-	_publish_card_choice_request(_pending_card_choice, choice_type == "respond")
-	# 当前调用不在调度器内容步骤内时立即把选择子事件压栈；调度中重入 drain 会安全返回并由外层循环接管。
-	event_scheduler.drain()
-	if interactive_human:
-		return []
-	if ai_controlled_chooser:
-		# 响应牌提示由节奏组件延时发布时，AI 必须在提示发布后才开始自身等待，避免与人类窗口同帧抢先提交。
-		if choice_type != "respond" or game_flow_pacer == null or game_flow_interval_seconds <= 0.0:
-			_schedule_ai_card_choice_response(runtime_request.request_id, chooser_id)
-		return []
-	# 非交互回退的合法动作列表；纯规则测试仍只从标准动作中选择，不能直接移动候选牌。
-	var legal_actions: Array[Dictionary] = _build_card_choice_actions(_pending_card_choice)
-	# 兼容策略快照；仅用于生成回退动作，不向策略暴露可变状态。
-	var full_snapshot: Dictionary = state.to_dict(chooser_id, true)
-	_append_limited_skill_usage_to_snapshot(full_snapshot)
-	# 兼容策略选择结果；仍需经 submit_action 与 request_id、UID 和数量校验。
-	var ai_response: ChoiceResponse = ai_coordinator.request_choice(chooser_id, full_snapshot, runtime_request, _pending_card_choice, legal_actions, get_ai_hand_pressure(chooser_id))
-	var action_data: Dictionary = {}
-	if ai_response != null:
-		var ai_action: PlayerAction = PlayerAction.new("choose_cards", chooser_id)
-		ai_action.payload = {"request_id":int(_pending_card_choice.get("request_id", runtime_request.request_id)), "event_id":ai_response.event_id, "selected_card_uids":ai_response.card_ids.duplicate(), "selected_target_ids":ai_response.target_ids.duplicate(), "selected_control_id":ai_response.control_id, "confirmed":ai_response.confirmed}
-		action_data = ai_action.to_dict()
-	if action_data.is_empty() or not _submit_ai_action(PlayerAction.from_dict(action_data)):
-		# 同步规则测试也复用标准合法动作回退，固定牌组和响应转换字段不能退化为“前N项候选”。
-		var fallback_action_data: Dictionary = _build_ai_choice_fallback_action(_pending_card_choice)
-		if not fallback_action_data.is_empty():
-			_submit_ai_action(PlayerAction.from_dict(fallback_action_data))
-	return _resolved_card_choice_uids.duplicate()
+	return _choice_request_service.request_card_choice(chooser_id, title, prompt, candidates, min_select, max_select, allow_cancel, context)
 
 
 ## 创建单项文字选项请求；选项 ID 参与权威校验，显示标签仅供界面呈现，具体效果由恢复上下文决定。
 func request_control_choice(chooser_id: int, title: String, prompt: String, options: Array[Dictionary], allow_cancel: bool = true, context: Dictionary = {}) -> String:
-	# 控制项上下文；稳定选择类型与候选副本由本包装接口统一写入，调用方只维护业务 kind。
-	var control_context: Dictionary = context.duplicate(true)
-	control_context["choice_type_override"] = "control"
-	control_context["control_options"] = options.duplicate(true)
-	control_context["min_card_select"] = 0
-	control_context["max_card_select"] = 0
-	control_context["min_target_select"] = 0
-	control_context["max_target_select"] = 0
-	request_card_choice(chooser_id, title, prompt, [], 1, 1, allow_cancel, control_context)
-	return _resolved_control_choice_id
+	return _choice_request_service.request_control_choice(chooser_id, title, prompt, options, allow_cancel, context)
 
 
 ## 创建「自由控制项」请求；用于合法答案无法预先枚举的窗口（组合枚举、自由文本牌名）。
@@ -3404,17 +2453,7 @@ func request_control_choice(chooser_id: int, title: String, prompt: String, opti
 ## 按该类型的结构规则做等价强度的校验（键必须属于本次声明的池、牌名必须通过格式与唯一性校验）。
 ## options 仅作为界面提示文本使用，**不**参与权威校验，也不写入 control_ids。
 func request_free_control_choice(chooser_id: int, title: String, prompt: String, choice_type: String, allow_cancel: bool = true, context: Dictionary = {}) -> String:
-	# 控制项上下文；稳定选择类型与自由控制项标记由本包装接口统一写入，调用方只维护业务 kind。
-	var control_context: Dictionary = context.duplicate(true)
-	control_context["choice_type_override"] = choice_type
-	control_context["allow_free_control_id"] = true
-	control_context["control_options"] = []
-	control_context["min_card_select"] = 0
-	control_context["max_card_select"] = 0
-	control_context["min_target_select"] = 0
-	control_context["max_target_select"] = 0
-	request_card_choice(chooser_id, title, prompt, [], 1, 1, allow_cancel, control_context)
-	return _resolved_control_choice_id
+	return _choice_request_service.request_free_control_choice(chooser_id, title, prompt, choice_type, allow_cancel, context)
 
 
 ## 从候选键中按权威随机源抽取不重复的若干项；供「默认只展示 2 个候选」这类随机提供项使用。
@@ -3423,141 +2462,42 @@ func request_free_control_choice(chooser_id: int, title: String, prompt: String,
 ## 每一次抽取都独立写入 random_history（kind 由调用方给出，data 里带抽取序号），
 ## 因此读档重放时按同一顺序重放抽取即可得到同一批候选。
 func pick_random_distinct_keys(candidate_keys: Array, count: int, history_kind: String, history_data: Dictionary = {}) -> Array[String]:
-	# 抽取结果；不足时返回全部候选，绝不重复。
-	var result: Array[String] = []
-	if candidate_keys.is_empty() or count <= 0:
-		return result
-	# 剩余候选；每次抽中后从池中移除，保证结果互不重复。
-	var remaining: Array[String] = []
-	for key_variant: Variant in candidate_keys:
-		remaining.append(str(key_variant))
-	# 实际抽取次数；不会超过候选总数。
-	var draw_count: int = mini(count, remaining.size())
-	for draw_index: int in range(draw_count):
-		# 本次抽取的历史数据；带上抽取序号使同一窗口的多次抽取各自留下可重放记录。
-		var draw_history: Dictionary = history_data.duplicate(true)
-		draw_history["draw_index"] = draw_index
-		# 本次抽中的下标；候选数随抽取递减，因此历史里同时记录当时的候选数。
-		var selected_index: int = pick_random_candidate_index(remaining.size(), history_kind, draw_history)
-		if selected_index < 0 or selected_index >= remaining.size():
-			break
-		result.append(remaining[selected_index])
-		remaining.remove_at(selected_index)
-	return result
+	return _choice_request_service.pick_random_distinct_keys(candidate_keys, count, history_kind, history_data)
 
 
 ## 创建目标与文字选项同时提交的复合请求；目标和选项均由同一权威ChoiceResponse复核。
 func request_target_control_choice(chooser_id: int, title: String, prompt: String, target_ids: Array[int], options: Array[Dictionary], allow_cancel: bool = true, context: Dictionary = {}) -> Dictionary:
-	# 复合选择上下文；控制项沿用min_select范围，目标维度固定选择一名角色。
-	var combined_context: Dictionary = context.duplicate(true)
-	combined_context["choice_type_override"] = "target_control"
-	combined_context["control_options"] = options.duplicate(true)
-	combined_context["choice_target_ids"] = target_ids.duplicate()
-	combined_context["min_card_select"] = 0
-	combined_context["max_card_select"] = 0
-	combined_context["min_target_select"] = 1
-	combined_context["max_target_select"] = 1
-	request_card_choice(chooser_id, title, prompt, [], 1, 1, allow_cancel, combined_context)
-	return {"target_ids":_resolved_target_choice_ids.duplicate(), "control_id":_resolved_control_choice_id}
+	return _choice_request_service.request_target_control_choice(chooser_id, title, prompt, target_ids, options, allow_cancel, context)
 
 
 ## 发布一条兼容选择请求；响应牌窗口按游戏速度延时显示，其他选牌与目标请求保持立即可操作。
 func _publish_card_choice_request(choice_data: Dictionary, paced_response: bool) -> void:
-	if not _is_delegated_choice_current_operator(choice_data):
-		return
-	# 当前请求 ID；独立业务键允许同时无懈的多个请求并行等待且互不取消。
-	var request_id: int = int(choice_data.get("request_id", -1))
-	# 离线全角色控制把并行无懈转为同一玩家依次操作；后登记请求保留权威并行状态，但等前一名明确放弃后再显示。
-	if _control_all_characters_enabled and not _pending_negation_choices.is_empty():
-		var first_pending_request_id: int = int(_pending_negation_choices.keys()[0])
-		if request_id != first_pending_request_id:
-			return
-	if not paced_response or game_flow_pacer == null or game_flow_interval_seconds <= 0.0 or request_id < 0:
-		if _prepare_offline_controlled_view(int(choice_data.get("chooser_id", -1))):
-			_emit_state()
-		card_choice_requested.emit(choice_data.duplicate(true))
-		_replicate_choice_request_to_remote_player(choice_data)
-		return
-	# 延时提示回调；到期后会重新读取权威待处理请求，不长期持有候选牌副本。
-	var publish_callback: Callable = Callable(self, "_emit_paced_card_choice_request").bind(request_id)
-	game_flow_pacer.schedule("response_prompt:%d" % request_id, game_flow_interval_seconds, publish_callback)
+	_choice_request_service._publish_card_choice_request(choice_data, paced_response)
 
 
 ## 发出仍然有效的延时响应提示；请求已提交、取消或重开时不显示过期窗口。
 func _emit_paced_card_choice_request(request_id: int) -> void:
-	if not _pending_card_choice.is_empty() and int(_pending_card_choice.get("request_id", -1)) == request_id:
-		if _prepare_offline_controlled_view(int(_pending_card_choice.get("chooser_id", -1))):
-			_emit_state()
-		card_choice_requested.emit(_pending_card_choice.duplicate(true))
-		_replicate_choice_request_to_remote_player(_pending_card_choice)
-		# 当前普通响应选择者；AI 从提示已经公开的时刻开始计算自身响应等待，人类则继续等待标准动作提交。
-		var chooser_id: int = int(_pending_card_choice.get("chooser_id", -1))
-		if chooser_id >= 0 and ai_coordinator.is_ai_controlled(chooser_id):
-			_schedule_ai_card_choice_response(request_id, chooser_id)
-		return
-	if _pending_negation_choices.has(request_id):
-		# 当前同时无懈请求；每名响应者拥有独立私有候选，提示只发送对应请求的只读副本。
-		var negation_choice_data: Dictionary = _pending_negation_choices.get(request_id, {}) as Dictionary
-		if not _is_delegated_choice_current_operator(negation_choice_data):
-			return
-		if _prepare_offline_controlled_view(int(negation_choice_data.get("chooser_id", -1))):
-			_emit_state()
-		card_choice_requested.emit(negation_choice_data.duplicate(true))
-		_replicate_choice_request_to_remote_player(negation_choice_data)
-		# 当前无懈响应者；与普通响应一致，从提示发布后再开始独立 AI 等待。
-		var responder_id: int = int(negation_choice_data.get("chooser_id", -1))
-		# 当前无懈轮次；迟到任务仍由轮次 ID 和请求 ID 双重校验。
-		var response_context: Dictionary = negation_choice_data.get("context", {}) as Dictionary
-		if responder_id >= 0 and ai_coordinator.is_ai_controlled(responder_id):
-			_run_simultaneous_negation_ai_after_delay(request_id, responder_id, int(response_context.get("negation_round_id", -1)))
+	_choice_request_service._emit_paced_card_choice_request(request_id)
 
 
 ## 创建统一选目标请求；该接口复用同一事件、暂停、AI、网络与恢复协议，不生成只供技能使用的旁路状态机。
 func request_target_choice(chooser_id: int, prompt: String, target_ids: Array[int], min_select: int = 1, max_select: int = 1, allow_cancel: bool = true, context: Dictionary = {}) -> Array[int]:
-	# 选目标上下文；包装接口只补充选择维度与候选，具体 kind 和技能步骤由调用方保留。
-	var target_context: Dictionary = context.duplicate(true)
-	target_context["choice_type_override"] = "target"
-	target_context["choice_event_name"] = str(target_context.get("choice_event_name", "chooseTarget"))
-	target_context["choice_target_ids"] = target_ids.duplicate()
-	target_context["min_card_select"] = 0
-	target_context["max_card_select"] = 0
-	target_context["min_target_select"] = min_select
-	target_context["max_target_select"] = max_select
-	request_card_choice(chooser_id, "选择目标", prompt, [], min_select, max_select, allow_cancel, target_context)
-	return _resolved_target_choice_ids.duplicate()
+	return _choice_request_service.request_target_choice(chooser_id, prompt, target_ids, min_select, max_select, allow_cancel, context)
 
 
 ## 创建统一选牌并选目标请求；返回同步测试结果，正式本地、AI或网络流程通过技能 continue_selection 异步恢复。
 func request_card_target_choice(chooser_id: int, title: String, prompt: String, candidates: Array[Dictionary], target_ids: Array[int], min_cards: int, max_cards: int, min_targets: int, max_targets: int, allow_cancel: bool, context: Dictionary = {}) -> Dictionary:
-	# 组合选择上下文；牌与目标使用独立数量范围，避免复用单一 min_count 产生歧义。
-	var combined_context: Dictionary = context.duplicate(true)
-	combined_context["choice_type_override"] = "card_target"
-	combined_context["choice_event_name"] = str(combined_context.get("choice_event_name", "chooseCardTarget"))
-	combined_context["choice_target_ids"] = target_ids.duplicate()
-	combined_context["min_card_select"] = min_cards
-	combined_context["max_card_select"] = max_cards
-	combined_context["min_target_select"] = min_targets
-	combined_context["max_target_select"] = max_targets
-	request_card_choice(chooser_id, title, prompt, candidates, min_cards, max_cards, allow_cancel, combined_context)
-	return {"card_ids":_resolved_card_choice_uids.duplicate(), "target_ids":_resolved_target_choice_ids.duplicate()}
+	return _choice_request_service.request_card_target_choice(chooser_id, title, prompt, candidates, target_ids, min_cards, max_cards, min_targets, max_targets, allow_cancel, context)
 
 
 ## 写入一份全体观察者可见的公共选牌展示；规则卡牌负责生成牌位与归属，界面只消费序列化副本。
 func set_public_card_choice_display(display_data: Dictionary) -> void:
-	if state == null:
-		return
-	state.public_card_choice_display = display_data.duplicate(true)
-	public_card_choice_display_changed.emit(state.public_card_choice_display.duplicate(true))
+	_choice_request_service.set_public_card_choice_display(display_data)
 
 
 ## 清理指定类型的公共选牌展示；kind 为空时无条件清理，避免旧卡牌结算误关同步创建的新展示。
 func clear_public_card_choice_display(kind: String = "") -> void:
-	if state == null or state.public_card_choice_display.is_empty():
-		return
-	if not kind.is_empty() and str(state.public_card_choice_display.get("kind", "")) != kind:
-		return
-	state.public_card_choice_display.clear()
-	public_card_choice_display_changed.emit({})
+	_choice_request_service.clear_public_card_choice_display(kind)
 
 
 ## 安排一条 AI 选牌响应；与普通 AI 出牌共用延迟参数，但使用请求 ID 防止旧窗口在新请求中误提交。
@@ -3751,367 +2691,17 @@ func _build_card_choice_actions(choice_request: Dictionary) -> Array[Dictionary]
 
 ## 校验并接受统一选择动作；同步 AI 返回给调用栈，人类和网络提交则恢复牌与目标对应的规则上下文。
 func _submit_card_choice(action: PlayerAction) -> bool:
-	if _pending_card_choice.is_empty():
-		return _reject("当前没有等待处理的选牌请求。")
-	if action.actor_id != int(_pending_card_choice.get("chooser_id", -1)):
-		return _reject("该选择请求不属于当前行动者。")
-	if int(action.payload.get("request_id", -1)) != int(_pending_card_choice.get("request_id", -2)):
-		return _reject("选择请求已经失效。")
-	if action.payload.has("event_id") and int(action.payload.get("event_id", -1)) != int(_pending_card_choice.get("runtime_event_id", -2)):
-		return _reject("选择响应所属事件已经失效。")
-	# 提交的实体牌 UID；逐项转换为整数并禁止重复选择。
-	var selected_uids: Array[int] = []
-	for uid_variant: Variant in action.payload.get("selected_card_uids", []):
-		var selected_uid: int = int(uid_variant)
-		if selected_uids.has(selected_uid):
-			return _reject("不能重复选择同一张牌。")
-		selected_uids.append(selected_uid)
-	# 允许选择的 UID 集合；来源仅为本次请求快照。
-	var candidate_uids: Array[int] = []
-	for candidate_variant: Variant in _pending_card_choice.get("candidates", []):
-		candidate_uids.append(int((candidate_variant as Dictionary).get("uid", -1)))
-	for selected_uid: int in selected_uids:
-		if not candidate_uids.has(selected_uid):
-			return _reject("选择中包含不属于当前请求的牌。")
-	# 提交的目标 ID；按操作顺序保留并禁止重复选择同一角色。
-	var selected_target_ids: Array[int] = _int_array(action.payload.get("selected_target_ids", []) as Array)
-	if selected_target_ids.size() != (action.payload.get("selected_target_ids", []) as Array).size():
-		return _reject("目标选择数据格式无效。")
-	# 允许选择的目标集合；来源仅为本次权威请求快照。
-	var candidate_target_ids: Array[int] = _int_array(_pending_card_choice.get("target_ids", []) as Array)
-	# 已见目标集合；重复目标不能通过组合请求提交。
-	var seen_target_ids: Dictionary = {}
-	for selected_target_id: int in selected_target_ids:
-		if seen_target_ids.has(selected_target_id):
-			return _reject("不能重复选择同一目标。")
-		if not candidate_target_ids.has(selected_target_id):
-			return _reject("选择中包含不属于当前请求的目标。")
-		seen_target_ids[selected_target_id] = true
-	# 当前请求选择类型；control 与 bool 使用单个稳定字符串，不占用卡牌或目标数组。
-	var choice_type: String = str(_pending_card_choice.get("choice_type", "card"))
-	# 提交的文字控制项 ID；空字符串表示取消或本请求不使用控制项维度。
-	var selected_control_id: String = str(action.payload.get("selected_control_id", ""))
-	# 权威文字控制项 ID；显示标签不参与规则校验，避免客户端伪造任意效果键。
-	var candidate_control_ids: Array[String] = []
-	for option_variant: Variant in _pending_card_choice.get("control_options", []) as Array:
-		candidate_control_ids.append(str((option_variant as Dictionary).get("id", "")))
-	# 自由控制项标记；为真时跳过白名单比对，改由下方按选择类型做结构校验。
-	var allow_free_control_id: bool = bool(_pending_card_choice.get("allow_free_control_id", false))
-	if not selected_control_id.is_empty() and (choice_type not in ["control", "bool", "target_control", "arrange", CARD_POSITION_CHOICE_TYPE, YINLANG_COMPOSE_CHOICE_TYPE, YINLANG_MINT_CHOICE_TYPE] or (not allow_free_control_id and not candidate_control_ids.has(selected_control_id))):
-		return _reject("选择中包含无效文字选项。")
-	# 卡牌与目标的独立数量范围；普通选牌的兼容字段继续映射到卡牌维度。
-	var min_select: int = int(_pending_card_choice.get("min_card_select", _pending_card_choice.get("min_select", 0)))
-	var max_select: int = int(_pending_card_choice.get("max_card_select", _pending_card_choice.get("max_select", 0)))
-	# 目标选择数量；普通选牌保持0至0，纯目标与组合选择使用请求显式范围。
-	var min_target_select: int = int(_pending_card_choice.get("min_target_select", 0))
-	var max_target_select: int = int(_pending_card_choice.get("max_target_select", 0))
-	var allow_cancel: bool = bool(_pending_card_choice.get("allow_cancel", false))
-	# 是否确认当前选择；旧 choose_cards 动作未携带 confirmed 时按是否存在选择或强制数量推断。
-	var confirmed: bool = bool(action.payload.get("confirmed", not selected_uids.is_empty() or not selected_target_ids.is_empty() or not selected_control_id.is_empty() or min_select > 0 or min_target_select > 0))
-	if not confirmed and not allow_cancel:
-		return _reject("当前选择不能取消。")
-	if confirmed and choice_type in ["control", "bool", "target_control"]:
-		# 控制项数量范围；当前协议使用空字符串表示0项、非空字符串表示1项。
-		var selected_control_count: int = 0 if selected_control_id.is_empty() else 1
-		var minimum_control_count: int = int(_pending_card_choice.get("min_select", 0))
-		var maximum_control_count: int = int(_pending_card_choice.get("max_select", 1))
-		if selected_control_count < minimum_control_count or selected_control_count > maximum_control_count:
-			return _reject("选择的文字选项数量不符合要求。")
-	if confirmed and choice_type == "arrange":
-		# 排序请求必须携带唯一顶行数量；该数量允许0或全部候选，分别表示全部置底或全部置顶。
-		if not selected_control_id.begins_with("top_count_"):
-			return _reject("牌堆排序缺少牌堆顶行数量。")
-		var arrangement_top_count: int = int(selected_control_id.trim_prefix("top_count_"))
-		if arrangement_top_count < 0 or arrangement_top_count > selected_uids.size():
-			return _reject("牌堆排序的牌堆顶行数量无效。")
-	if confirmed and choice_type == CARD_POSITION_CHOICE_TYPE:
-		# 位次放置必须同时提交「恰好一张手牌 + 一个有效位次」；两者任一不合法都整条拒绝。
-		# 取消只能通过 confirmed = false 表达，因此不接受 PILE_SLOT_OPTION_CANCEL 作为已确认位次，
-		# 否则会出现“既确认了放置又声明取消”的自相矛盾请求。
-		if selected_uids.size() != 1:
-			return _reject("牌堆位次放置必须选择恰好一张手牌。")
-		if selected_control_id != PILE_SLOT_OPTION_TOP and selected_control_id != PILE_SLOT_OPTION_SECOND:
-			return _reject("牌堆位次放置必须选择一个有效的牌堆位次。")
-	if confirmed and choice_type == YINLANG_COMPOSE_CHOICE_TYPE:
-		# 组合窗口的结构校验；时机键必须属于时机池，效果键必须属于本次声明的类别池。
-		# 不能只校验「前缀正确」：前缀相同的伪造效果键会让技能按未实现分支静默什么都不做。
-		var compose_error: String = _validate_yinlang_compose_control_id(selected_control_id)
-		if not compose_error.is_empty():
-			return _reject(compose_error)
-	if confirmed and choice_type == YINLANG_MINT_CHOICE_TYPE:
-		# 造牌窗口的结构校验；牌名格式与唯一性、花色点数合法性、被复制牌定义是否存在都必须在这里复核。
-		var mint_error: String = _validate_yinlang_mint_control_id(selected_control_id)
-		if not mint_error.is_empty():
-			return _reject(mint_error)
-	# 文字控制项的数量已在上方按 control_id 校验；不能再把其空实体牌数组误判为“选择的牌数不足”。
-	if confirmed and choice_type not in ["control", "bool", "target_control", YINLANG_COMPOSE_CHOICE_TYPE, YINLANG_MINT_CHOICE_TYPE] and selected_uids.size() < min_select:
-		return _reject("选择的牌数不足。")
-	if selected_uids.size() > max_select:
-		return _reject("选择的牌数超过上限。")
-	# 请求声明的合法牌组；用于“选择两张牌名字数相同”等跨候选组合约束，客户端不能只凭数量绕过。
-	if confirmed and not CHOICE_COMBINATIONS.allows_cards(_pending_card_choice.get("context", {}) as Dictionary, selected_uids):
-		return _reject("所选卡牌组合不符合当前技能要求。")
-	# 响应转化技能必须由本次提交明确选择；普通实体响应牌不能伪造或继承技能ID。
-	var selected_response_skill_id: String = str(action.payload.get("response_skill_id", ""))
-	# 无材料响应技能；只允许在respond请求中以空实体数组提交，定义ID会由技能钩子再次推导而非信任客户端。
-	var cardless_response_skill_id: String = str(action.payload.get("cardless_response_skill_id", ""))
-	var cardless_response_definition_id: String = ""
-	# 候选要求的响应技能ID；单选响应候选通过自身元数据声明，普通选择保持空字符串。
-	var required_response_skill_id: String = ""
-	if confirmed and selected_uids.size() == 1:
-		for candidate_variant: Variant in _pending_card_choice.get("candidates", []) as Array:
-			# 当前候选快照；稳定UID匹配后读取其转化技能要求。
-			var candidate: Dictionary = candidate_variant as Dictionary
-			if int(candidate.get("uid", -1)) == selected_uids[0]:
-				required_response_skill_id = str(candidate.get("required_response_skill_id", ""))
-				break
-	if cardless_response_skill_id.is_empty() and selected_response_skill_id != required_response_skill_id:
-		return _reject("请先发动对应技能，再选择该响应材料。")
-	if not cardless_response_skill_id.is_empty():
-		if choice_type != "respond" or not confirmed or not selected_uids.is_empty() or not selected_response_skill_id.is_empty():
-			return _reject("无材料响应技能的选择格式无效。")
-		# 当前无材料响应技能；必须仍安装、可在本响应入口发动且返回匹配当前响应牌型的定义。
-		var cardless_skill: SkillDefinition = get_skill_instance(action.actor_id, cardless_response_skill_id)
-		var response_patterns_for_skill: Array[String] = _string_array((_pending_card_choice.get("context", {}) as Dictionary).get("response_patterns", []) as Array)
-		if cardless_skill == null or not can_activate_skill(action.actor_id, cardless_response_skill_id, (_pending_card_choice.get("context", {}) as Dictionary)):
-			return _reject("无材料响应技能当前不可发动。")
-		cardless_response_definition_id = cardless_skill.get_cardless_response_definition_id(response_patterns_for_skill)
-		var cardless_definition: Dictionary = GameDatabase.get_card(cardless_response_definition_id)
-		if cardless_response_definition_id.is_empty() or not response_patterns_for_skill.has(_get_provided_response_pattern(cardless_definition)):
-			return _reject("无材料响应技能不能提供当前要求的响应牌。")
-		# 原选择先按正式请求ID关闭，实际技能生命周期与费用随后由响应内容完整等待。
-	if confirmed and selected_target_ids.size() < min_target_select:
-		return _reject("选择的目标数不足。")
-	if selected_target_ids.size() > max_target_select:
-		return _reject("选择的目标数超过上限。")
-	if confirmed and not CHOICE_COMBINATIONS.allows_targets(_pending_card_choice.get("context", {}) as Dictionary, selected_target_ids, selected_uids):
-		return _reject("所选目标组合不符合当前技能要求。")
-	# 已完成请求上下文；运行时确认接收后再清空窗口，避免失败响应把仍可重试的权威请求提前丢失。
-	var completed_choice: Dictionary = _pending_card_choice.duplicate(true)
-	# 已完成请求的基础上下文；显式响应技能随选择结果进入恢复流程，不由材料牌反向猜测。
-	var completed_response_context: Dictionary = (completed_choice.get("context", {}) as Dictionary).duplicate(true)
-	completed_response_context["selected_response_skill_id"] = selected_response_skill_id
-	completed_response_context["selected_cardless_response_skill_id"] = cardless_response_skill_id
-	completed_response_context["selected_cardless_response_definition_id"] = cardless_response_definition_id
-	completed_choice["context"] = completed_response_context
-	# 装备响应材料；普通选牌保持空数组，具体装备声明所需普通手牌数量与校验规则。
-	var equipment_material_uids: Array[int] = []
-	# 被选择装备的源码定义；非装备响应候选返回 null。
-	var response_equipment_definition: CardDefinition
-	if selected_uids.size() == 1:
-		response_equipment_definition = _get_equipment_response_definition(completed_choice, selected_uids[0])
-	if response_equipment_definition != null:
-		# 已完成请求的恢复上下文；只保存实体 UID 数组，效果恢复不会持有界面状态或卡牌对象。
-		# 已完成请求的恢复上下文；记录所选装备入口，使无结果的判定型装备可以回到同一手牌响应时机。
-		var completed_context: Dictionary = (completed_choice.get("context", {}) as Dictionary).duplicate(true)
-		completed_context["selected_response_equipment_uid"] = selected_uids[0]
-		if response_equipment_definition.get_equipment_response_material_count() > 0:
-			# 需要的材料数量；当前丈八蛇矛为2，后续装备可声明其他非负数量。
-			var required_material_count: int = response_equipment_definition.get_equipment_response_material_count()
-			equipment_material_uids = _int_array(action.payload.get("material_card_uids", []) as Array)
-			if equipment_material_uids.is_empty() and ai_coordinator.is_ai_controlled(action.actor_id):
-				# AI 装备响应材料；策略按卡牌文件保留价值选择最低费用牌并继续走装备源码校验。
-				var ai_player: PlayerState = state.get_player(action.actor_id)
-				if ai_player != null and ai_player.hand.size() >= required_material_count:
-					# 全部普通手牌 UID；木牛“粮”不进入丈八蛇矛等装备材料候选。
-					var candidate_material_uids: Array[int] = []
-					for hand_card: CardInstance in ai_player.hand:
-						candidate_material_uids.append(hand_card.uid)
-					equipment_material_uids = ai_coordinator.choose_low_value_card_uids(action.actor_id, state.to_dict(action.actor_id, true), candidate_material_uids, required_material_count)
-			# 装备响应材料错误；请求保持活动，玩家仍可重新选择合法材料后提交。
-			var material_error: String = response_equipment_definition.validate_equipment_response_materials(self, action.actor_id, selected_uids[0], equipment_material_uids)
-			if not material_error.is_empty():
-				return _reject(material_error)
-			completed_context["equipment_material_uids"] = equipment_material_uids.duplicate()
-		completed_choice["context"] = completed_context
-	# 通用运行时响应；AI、本地和网络使用完全相同的 ChoiceResponse 字段与权威候选校验。
-	var runtime_response: ChoiceResponse = ChoiceResponse.new(
-		int(completed_choice.get("runtime_request_id", completed_choice.get("request_id", -1))),
-		int(completed_choice.get("runtime_event_id", -1)),
-		action.actor_id,
-		confirmed
-	)
-	runtime_response.card_ids = selected_uids.duplicate()
-	runtime_response.target_ids = selected_target_ids.duplicate()
-	runtime_response.control_id = selected_control_id
-	runtime_response.client_sequence = action.client_sequence
-	runtime_response.source = "ai" if ai_coordinator.is_ai_controlled(action.actor_id) else ("network" if network_gateway.mode != NetworkGateway.Mode.OFFLINE else "local")
-	# 先解决选择自身 token 但延迟排空事件栈；具体效果必须应用选择结果后才能继续父 content 事件。
-	if not event_scheduler.submit_choice(runtime_response, true):
-		return _reject("事件运行时拒绝了已过期的选择结果。")
-	# 当前请求已经被事件运行时接受；清除此前的AI提交失败计数，后续新请求使用独立请求ID重新统计。
-	_ai_choice_submit_failures.erase(int(completed_choice.get("request_id", -1)))
-	# 已提交的延时提示必须立刻失效，避免空窗残留阻塞出牌窗口恢复。
-	_cancel_paced_response_prompt(int(completed_choice.get("request_id", -1)))
-	_pending_card_choice.clear()
-	state.current_phase = str(completed_choice.get("resume_phase", "play"))
-	_resolved_card_choice_uids = selected_uids.duplicate()
-	_resolved_target_choice_ids = selected_target_ids.duplicate()
-	_resolved_control_choice_id = selected_control_id
-	_resolved_equipment_material_uids = equipment_material_uids.duplicate()
-	_resolved_response_skill_id = selected_response_skill_id
-	state.action_sequence += 1
-	# 步骤式选择不依赖人类/AI同步模式，结果始终写入所属序列的同一结果槽。
-	# 先让已提交窗口退出，再派发After；新技能请求不能被旧窗口拒绝或被随后clear抹掉。
-	if RuleTimingCatalog.has_timing("%sAfter" % str(completed_choice.get("choice_event_name", "chooseCard"))):
-		run_rule_sequence([
-			Callable(self, "_emit_completed_choice_after").bind(completed_choice, runtime_response),
-			Callable(self, "_continue_completed_choice").bind(completed_choice, runtime_response, equipment_material_uids, selected_response_skill_id),
-		])
-	else:
-		# 普通选牌没有After子窗口，必须立即应用结果；正在等待本选择的外层判定不能被误认成本选择新建的子任务。
-		_continue_completed_choice(null, completed_choice, runtime_response, equipment_material_uids, selected_response_skill_id)
-	if bool(completed_choice.get("deferred", false)):
-		# 同一时机的后续可选技能必须等当前技能效果与其可能创建的后续选择完成后再按座次询问。
-		# 所有被选择插入打断的触发、装备、规则后半段、技能与阶段统一从同一优先级管线恢复。
-		_resume_settlement_pipeline()
-	# 没有卡牌内容 token 的阶段级选择也必须在结果应用后完成其选择事件并恢复父事件。
-	event_scheduler.drain()
-	if bool(completed_choice.get("deferred", false)):
-		# 新的 chooseToUse 必须等原 CardUseEvent 及其后续目标全部排空后再创建，避免后续响应覆盖已经提前发布的出牌请求快照。
-		if not state.game_over and state.current_phase == "play" and not has_pending_play_interaction():
-			_begin_play_choice(state.current_player_id)
-		_emit_state()
-		# AI 出牌被响应或技能选择暂停后，原异步驱动已经结束；统一续接入口负责下一动作或新子选择。
-		_ensure_ai_progress_after_resolution()
-	return true
+	return _choice_submission_service._submit_card_choice(action)
 
 
 ## 派发已完成选择的After窗口；父响应结果等待该窗口及其子选择全部完成。
 func _emit_completed_choice_after(sequence: RuleStepSequence, completed_choice: Dictionary, runtime_response: ChoiceResponse) -> void:
-	# 选择完成时机；当前目录仅对 chooseToUse、chooseToRespond 和拼点等流程声明 After，普通选牌不会伪造不存在的事件。
-	var choice_after_name: String = "%sAfter" % str(completed_choice.get("choice_event_name", "chooseCard"))
-	if RuleTimingCatalog.has_timing(choice_after_name):
-		sequence.wait_for_timing(_emit_rule_timing(choice_after_name, runtime_response.actor_id, runtime_response.actor_id, -1, {"confirmed":runtime_response.confirmed, "selected_card_uids":runtime_response.card_ids.duplicate(), "selected_target_ids":runtime_response.target_ids.duplicate(), "selected_control_id":runtime_response.control_id, "kind":str((completed_choice.get("context", {}) as Dictionary).get("kind", ""))}, int(completed_choice.get("runtime_event_id", -1))))
+	_choice_submission_service._emit_completed_choice_after(sequence, completed_choice, runtime_response)
 
 
 ## 恢复已被权威接受的选择事实；嵌套选择不能覆盖父选择的牌、目标或装备费用槽。
 func _continue_completed_choice(_sequence: RuleStepSequence, completed_choice: Dictionary, runtime_response: ChoiceResponse, equipment_material_uids: Array[int], selected_response_skill_id: String) -> void:
-	_resolved_card_choice_uids = runtime_response.card_ids.duplicate()
-	_resolved_target_choice_ids = runtime_response.target_ids.duplicate()
-	_resolved_control_choice_id = runtime_response.control_id
-	_resolved_equipment_material_uids = equipment_material_uids.duplicate()
-	_resolved_response_skill_id = selected_response_skill_id
-	if bool(completed_choice.get("deferred", false)) or (completed_choice.get("context", {}) as Dictionary).has("rule_sequence_id"):
-		_continue_card_choice(completed_choice.get("context", {}) as Dictionary, runtime_response.card_ids, runtime_response.target_ids, runtime_response.confirmed, runtime_response.control_id)
-
-
-## 把统一选择结果打包成装备第二段钩子需要的 ChoiceResponse；只做数据搬运，不判定任何规则。
-func _build_equipment_choice_response(context: Dictionary, selected_uids: Array[int], selected_target_ids: Array[int], confirmed: bool, selected_control_id: String) -> ChoiceResponse:
-	# 选择者 ID；创建请求时由控制器写入，缺失时回退 -1 让内容层自行放弃。
-	var response: ChoiceResponse = ChoiceResponse.new(-1, -1, int(context.get("choice_chooser_id", -1)), confirmed)
-	response.card_ids = selected_uids.duplicate()
-	response.target_ids = selected_target_ids.duplicate()
-	response.control_id = selected_control_id
-	return response
-
-
-## 根据暂停上下文恢复具体效果；各分支只调用公开规则操作，不读取任何 UI 节点。
-func _continue_card_choice(context: Dictionary, selected_uids: Array[int], selected_target_ids: Array[int] = [], confirmed: bool = true, selected_control_id: String = "") -> void:
-	if context.has("rule_response_sequence_id"):
-		begin_response_choice(context, selected_uids, _string_array(context.get("response_patterns", [])), "step")
-		return
-	# 步骤式内容使用自己的结果槽；仍走统一请求校验，只免去每个技能手写恢复分支。
-	if context.has("rule_sequence_id"):
-		# 原选择归属序列；失效或重开后没有对应对象时安全丢弃迟到结果。
-		var sequence: RuleStepSequence = _rule_sequences.get(int(context.get("rule_sequence_id", -1))) as RuleStepSequence
-		if sequence != null:
-			sequence.choice_response = ChoiceResponse.new(-1, -1, int(context.get("choice_chooser_id", -1)), confirmed)
-			sequence.choice_response.card_ids = selected_uids.duplicate()
-			sequence.choice_response.target_ids = selected_target_ids.duplicate()
-			sequence.choice_response.control_id = selected_control_id
-		return
-	# 选择用途；由创建请求的规则函数写入稳定字符串。
-	var choice_kind: String = str(context.get("kind", ""))
-	# 机缘组件自有选择恢复；只识别opportunity前缀上下文，避免与普通卡牌和技能选择产生硬编码关联。
-	if choice_kind.begins_with("opportunity_") and opportunity_system != null:
-		# 机缘选择响应；牌与目标均保留玩家提交顺序，具体效果由独立解析器继续复核。
-		var opportunity_response: ChoiceResponse = ChoiceResponse.new(-1, -1, int(context.get("opportunity_owner_id", -1)), confirmed)
-		opportunity_response.card_ids = selected_uids.duplicate()
-		opportunity_response.target_ids = selected_target_ids.duplicate()
-		opportunity_response.control_id = selected_control_id
-		if opportunity_system.continue_choice(context, opportunity_response):
-			return
-	# 技能自有选择恢复；技能 ID 与持有者 ID 由创建请求的技能源码写入上下文。
-	var skill_id: String = str(context.get("skill_id", ""))
-	if not skill_id.is_empty():
-		# 创建请求的技能实例；优先按 instance_key 精确命中，等待期间失去技能时旧选择安全失效。
-		var skill_owner_id: int = int(context.get("skill_owner_id", -1))
-		var skill: SkillDefinition = _resolve_skill_instance_from_context(context)
-		# 请求创建时的武将代次；缺失字段兼容旧回放，新请求必须与当前技能实例严格一致。
-		var skill_character_generation: int = int(context.get("skill_character_generation", -1))
-		if skill != null and skill.matches_character_generation(skill_character_generation) and skill.can_use_effect(bool(context.get("locked_skill_segment", false))):
-			# 技能响应模式；非空时先统一消费实体牌，再把结果交回技能文件。
-			var skill_response_patterns: Array[String] = _string_array(context.get("response_patterns", []) as Array)
-			if not skill_response_patterns.is_empty():
-				var skill_responder_id: int = int(context.get("responder_id", skill_owner_id))
-				begin_response_choice(context, selected_uids, skill_response_patterns, "skill")
-				return
-			else:
-				# 技能通用选择结果；牌与目标保留玩家提交顺序，具体组合语义由技能文件继续复核。
-				var skill_response: ChoiceResponse = ChoiceResponse.new(-1, -1, int(context.get("choice_chooser_id", skill_owner_id)), confirmed)
-				skill_response.card_ids = selected_uids.duplicate()
-				skill_response.target_ids = selected_target_ids.duplicate()
-				skill_response.control_id = selected_control_id
-				if skill.continue_selection(context, skill_response):
-					return
-	# 卡牌自有选择恢复；牌、目标和确认状态完整交回父牌源码，控制器只保留阶段与全局系统选择。
-	var card_response: ChoiceResponse = ChoiceResponse.new(-1, -1, int(context.get("actor_id", context.get("source_id", -1))), confirmed)
-	card_response.card_ids = selected_uids.duplicate()
-	card_response.target_ids = selected_target_ids.duplicate()
-	card_response.control_id = selected_control_id
-	if effect_resolver.continue_selection(context, card_response):
-		return
-	# 濒死与无懈属于对局级响应协议，不绑定某一张处理区父牌。
-	if choice_kind == "dying_response":
-		_continue_dying_choice(context, selected_uids)
-		return
-	if choice_kind == "trick_negation":
-		_continue_trick_negation_choice(context, selected_uids)
-		return
-	# 卡牌源码响应；响应模式由请求端口写入上下文，控制器只负责统一消费实体并交回父牌定义。
-	var response_patterns: Array[String] = _string_array(context.get("response_patterns", []) as Array)
-	if not response_patterns.is_empty() and int(context.get("parent_card_uid", -1)) >= 0:
-		# 响应者 ID；多数牌使用 responder_id，【杀】通用上下文使用 target_id。
-		var responder_id: int = int(context.get("responder_id", context.get("target_id", -1)))
-		begin_response_choice(context, selected_uids, response_patterns, "card")
-		return
-	# 无处理区父牌的装备恢复；装备定义 ID 由创建请求的卡牌源码写入上下文。
-	var equipment_definition_id: String = str(context.get("equipment_definition_id", ""))
-	if not equipment_definition_id.is_empty():
-		# 创建请求的装备定义；只调用其公开恢复钩子，不按具体装备 ID 分支。
-		var equipment_definition: CardDefinition = GameDatabase.get_card_definition(equipment_definition_id)
-		if equipment_definition != null:
-			if choice_kind.contains("response"):
-				# 响应者 ID；装备效果响应上下文统一使用 responder_id。
-				var responder_id: int = int(context.get("responder_id", -1))
-				begin_response_choice(context, selected_uids, _string_array(context.get("response_patterns", [])), "equipment")
-				return
-			elif equipment_definition.continue_equipment_selection(self, context, _build_equipment_choice_response(context, selected_uids, selected_target_ids, confirmed, selected_control_id)):
-				return
-			elif equipment_definition.continue_equipment_choice(self, context, selected_uids):
-				return
-	if choice_kind == "discard_phase":
-		_continue_discard_phase_choice(context, selected_uids)
-	elif choice_kind == "adjust_hand_size":
-		# 调整手牌数的弃置步骤；等待期间失效的UID安全跳过，正常强制选择会完整达到目标数量。
-		var adjustment_player_id: int = int(context.get("player_id", -1))
-		# 原完成接收者；整批弃牌及其After结束后再交回，不依赖是否出现人类选择。
-		var completion_context: Dictionary = context.get("completion_context", {}) as Dictionary
-		begin_discard_cards(adjustment_player_id, selected_uids, ["hand"], adjustment_player_id, "adjust_hand_size", func(_count: int) -> void:
-			# 原技能身份；只登记一次后续，实际代次由技能续接校验。
-			var completion_skill_owner_id: int = int(completion_context.get("skill_owner_id", -1))
-			# 稳定技能ID；没有技能接收者的通用调整只完成自身批次。
-			var completion_skill_id: String = str(completion_context.get("skill_id", ""))
-			if completion_skill_owner_id >= 0 and not completion_skill_id.is_empty():
-				defer_skill_settlement(completion_skill_owner_id, completion_skill_id, completion_context)
-		)
-	elif choice_kind == "extra_discard_phase":
-		_continue_extra_discard_phase_choice(context, selected_uids)
-	elif choice_kind == "discard_target":
-		_continue_target_card_choice(context, selected_uids, false)
-	elif choice_kind == "steal_target":
-		_continue_target_card_choice(context, selected_uids, true)
+	_choice_submission_service._continue_completed_choice(_sequence, completed_choice, runtime_response, equipment_material_uids, selected_response_skill_id)
 
 
 ## 公开添加一条永久语义日志；UI、回放与调试器均可订阅同一信号。
@@ -4931,95 +3521,6 @@ func damage(source_id: int, target_id: int, amount: int, nature: String = "norma
 	})
 
 
-## 原子写入已通过全部修改窗口的伤害；本函数不派发可暂停时机，不承担选择或阶段推进。
-func _commit_prepared_damage(context: Dictionary) -> Dictionary:
-	# 已确认伤害上下文中的source_id；恢复仅按稳定值定位，不重复执行前置窗口。
-	var source_id: int = int(context.get("source_id", -1))
-	# 已确认伤害上下文中的target_id；恢复仅按稳定值定位，不重复执行前置窗口。
-	var target_id: int = int(context.get("target_id", -1))
-	# 已确认伤害上下文中的source_character_generation；恢复仅按稳定值定位，不重复执行前置窗口。
-	var source_character_generation: int = int(context.get("source_character_generation", -1))
-	# 已确认伤害上下文中的target_character_generation；恢复仅按稳定值定位，不重复执行前置窗口。
-	var target_character_generation: int = int(context.get("target_character_generation", -1))
-	# 已确认伤害上下文中的nature；恢复仅按稳定值定位，不重复执行前置窗口。
-	var nature: String = str(context.get("nature", "normal"))
-	# 已确认伤害上下文中的card_id；恢复仅按稳定值定位，不重复执行前置窗口。
-	var card_id: String = str(context.get("card_id", ""))
-	# 已确认伤害上下文中的card_user_id；恢复仅按稳定值定位，不重复执行前置窗口。
-	var card_user_id: int = int(context.get("card_user_id", -1))
-	# 已确认伤害上下文中的chain_transfer；恢复仅按稳定值定位，不重复执行前置窗口。
-	var chain_transfer: bool = bool(context.get("chain_transfer", false))
-	# 已确认伤害上下文中的damage_event_id；恢复仅按稳定值定位，不重复执行前置窗口。
-	var damage_event_id: int = int(context.get("damage_event_id", -1))
-	# 来源牌扩展上下文；保留父牌、实际使用者和逐目标规则参数。
-	var source_context: Dictionary = context.get("source_context", {}) as Dictionary
-	# 本次最终伤害值；已经通过全部可暂停修改窗口，负值仍按0处理。
-	var final_amount: int = maxi(int(context.get("amount", 0)), 0)
-	# 提交时目标；目标代次由编排组件在本函数前复核。
-	var target: PlayerState = state.get_player(target_id)
-	if target == null:
-		return {}
-	if final_amount == 0:
-		# 零伤害事实；不扣盾、扣血或增加受伤次数，但仍保留标准零伤害尾部。
-		var zero_data: Dictionary = context.duplicate(true)
-		zero_data.merge({"amount":0, "shield_absorbed":0, "hp_lost":0, "hp":target.hp, "max_hp":target.max_hp, "shield":target.shield, "chain_targets":[]}, true)
-		return zero_data
-
-	# 伤害发生前是否处于连环状态；属性伤害需要基于该状态决定传导。
-	var should_chain: bool = nature != "normal" and target.chained and not chain_transfer
-	# 需要接收传导的其他横置角色；在原目标结算前建立快照。
-	var chain_targets: Array[int] = []
-	if should_chain:
-		# 连环传导顺序；多角色结算从当前回合角色起按存活座次建立目标快照。
-		var chain_order: Array[PlayerState] = _get_alive_players_in_action_order(state.current_player_id)
-		for player: PlayerState in chain_order:
-			if player.alive and not player.out_of_game and player.chained and player.player_id != target_id:
-				chain_targets.append(player.player_id)
-
-	# 伤害结算前护盾值；异步等待后的当前值，不能覆盖期间合法增减。
-	var shield_before_damage: int = maxi(target.shield, 0)
-	# 本次由护盾吸收的伤害值；最多吸收到最终伤害值，护盾不会变成负数。
-	var shield_absorbed: int = clampi(int(context.get("shield_absorbed", 0)), 0, mini(shield_before_damage, final_amount))
-	# 本次实际扣减的体力值；伤害剩余量为0时仍属于一次有效伤害并触发 damage_after。
-	var hp_lost: int = final_amount - shield_absorbed
-	target.shield = shield_before_damage - shield_absorbed
-	target.hp -= hp_lost
-	_record_runtime_event("damage", "damage", {"source_id":source_id, "target_id":target_id, "nature":nature}, {"amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "shield":target.shield, "hp":target.hp}, damage_event_id)
-	# 终局累计受伤值；护盾抵消的部分仍是有效伤害，和现有damage_taken_count的受伤语义保持一致。
-	target.total_damage_received += final_amount
-	target.damage_taken_count += 1
-	target.damage_history.append({"event_id":damage_event_id, "source_id":source_id, "target_id":target_id, "amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "nature":nature})
-	# 伤害来源；无来源伤害不累计任何角色的造成伤害统计。
-	var source_player: PlayerState = state.get_player(source_id)
-	# 终局累计造成伤害值；自伤仍属于来源角色造成的伤害，故不与目标是否相同绑定。
-	if source_player != null:
-		source_player.total_damage_dealt += final_amount
-	if source_player != null and source_player != target:
-		source_player.damage_history.append({"event_id":damage_event_id, "source_id":source_id, "target_id":target_id, "amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "nature":nature})
-	if target.chained and nature != "normal":
-		target.chained = false
-	# 受伤效果音；护盾实际吸收伤害时使用护甲音效，否则使用体力音效，并已按属性与伤害点数选好变体。
-	request_effect_voice(target_id, _resolve_damage_effect_id(nature, final_amount, shield_absorbed))
-	if shield_absorbed > 0:
-		add_log("%s受到%d点%s伤害，护盾抵消%d点（%d/%d，护盾%d）。" % [format_player_state_log_name(target), final_amount, _nature_text(nature), shield_absorbed, target.hp, target.max_hp, target.shield])
-	else:
-		add_log("%s受到%d点%s伤害（%d/%d）。" % [format_player_state_log_name(target), final_amount, _nature_text(nature), target.hp, target.max_hp])
-	# 伤害实际成立时机；发生在护甲和体力扣减后、旧 damage_after 与濒死流程前。
-	var damage_result_data: Dictionary = {"amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "shield":target.shield, "hp":target.hp, "nature":nature, "card_id":card_id, "card_user_id":card_user_id, "chain_transfer":chain_transfer, "damage_event_id":damage_event_id, "source_character_generation":source_character_generation, "target_character_generation":target_character_generation}
-	for context_key_variant: Variant in source_context.keys():
-		# 来源上下文字段名；只补充【杀】父牌与目标流程数据，不覆盖伤害核心最终值。
-		var context_key: String = str(context_key_variant)
-		if not damage_result_data.has(context_key):
-			damage_result_data[context_key] = source_context[context_key_variant]
-	# 已提交伤害结果；当前伤害序列持有后续时机、濒死和尾部，不额外写入恢复阶段标记。
-	damage_result_data["chain_targets"] = chain_targets.duplicate()
-	damage_result_data["source_context"] = source_context.duplicate(true)
-	damage_result_data["source_id"] = source_id
-	damage_result_data["target_id"] = target_id
-	damage_result_data["max_hp"] = target.max_hp
-	return damage_result_data
-
-
 ## 消耗一张符合响应模式的牌；八卦阵与丈八蛇矛的转化也通过该入口处理。
 func consume_response(player_id: int, response_pattern: String) -> bool:
 	# 统一响应上下文；旧规则调用方仍可使用布尔接口，但实际选择先通过询问组件完成。
@@ -5029,338 +3530,83 @@ func consume_response(player_id: int, response_pattern: String) -> bool:
 
 ## 向指定角色询问是否打出一张响应牌；玩家与 AI 共用选择请求和 choose_cards 提交入口。
 func request_response_card(player_id: int, response_pattern: String, prompt: String, context: Dictionary) -> CardInstance:
-	return request_response_card_patterns(player_id, [response_pattern], prompt, context)
+	return _card_response_service.request_response_card(player_id, response_pattern, prompt, context)
 
 
 ## 向指定角色同时询问多种响应牌；候选共享同一个时机和窗口，所选实体牌仍按自身响应模式校验并消耗。
 func request_response_card_patterns(player_id: int, response_patterns: Array[String], prompt: String, context: Dictionary) -> CardInstance:
-	# 响应者状态；死亡或无效角色不能创建响应窗口。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return null
-	# 直击目标不创建空响应窗口；【掠袭】等效果写入父牌直击集合后，目标不能用任何响应牌或响应技能。
-	if is_response_blocked_by_direct_hit(player_id, context):
-		return null
-	# 回合域不可响应；【缺陷】的「你不可响应其他角色使用的牌直到回合结束」在此拦截。
-	# 必须与直击判定并列放在**候选构建之前**：若只在候选层过滤，装备入口与响应转化技能会绕过它，
-	# 表现为「界面没有候选但规则仍放行」的不一致。
-	if is_response_blocked_until_turn_end(player_id):
-		return null
-	# 去重后的合法响应模式；空数组不能创建没有明确规则语义的响应请求。
-	var allowed_patterns: Array[String] = []
-	for response_pattern: String in response_patterns:
-		if not response_pattern.is_empty() and not allowed_patterns.has(response_pattern):
-			allowed_patterns.append(response_pattern)
-	if allowed_patterns.is_empty():
-		return null
-	# 同一响应时机已经失败的装备入口；判定型装备失败后不会在重开窗口中再次出现，其他手牌与装备仍正常保留。
-	var excluded_response_candidate_uids: Array[int] = _int_array(context.get("excluded_response_candidate_uids", []) as Array)
-	# 完整响应上下文；恢复回调使用同一模式集合校验实体牌，不能由客户端自行声明所选牌的响应类型。
-	var response_context: Dictionary = context.duplicate(true)
-	# 本次结算整体停用的装备槽位；【杀】宣布无视防具后，目标防具提供的响应入口（如八卦阵）在本次响应的每次重试中都不得出现。
-	response_context["ignored_response_equipment_slots"] = _get_ignored_equipment_response_slots(response_context)
-	# 需要优先独立询问的装备候选；同一时机只取装备区稳定遍历顺序中的首个入口，取消或失败后通过排除集合继续寻找下一项。
-	var immediate_equipment_candidate: Dictionary = _get_immediate_equipment_response_candidate(player, allowed_patterns, excluded_response_candidate_uids, _read_ignored_equipment_slots(response_context))
-	# 可响应候选；手牌与木牛“粮”都按实际 UID 提供给本人，规则定义决定是否匹配响应模式。
-	var candidates: Array[Dictionary] = []
-	if not immediate_equipment_candidate.is_empty():
-		candidates.append(immediate_equipment_candidate)
-	else:
-		candidates = _build_response_choice_candidates(player, allowed_patterns, excluded_response_candidate_uids, _read_ignored_equipment_slots(response_context))
-	response_context["responder_id"] = player_id
-	response_context["response_patterns"] = allowed_patterns.duplicate()
-	response_context["response_prompt"] = prompt
-	# 父牌当前直接响应数；AI可据此评估【制动】在决斗或强制命中后的累计增伤风险，客户端不能修改权威计数。
-	var response_parent_card_uid: int = int(response_context.get("parent_card_uid", -1))
-	if response_parent_card_uid >= 0:
-		response_context["direct_response_count"] = get_card_direct_response_count(response_parent_card_uid)
-		# 预期伤害来源；决斗以当前对手为准，排除来源本人的响应才能准确估算“其他角色响应”增伤。
-		var response_damage_source_id: int = int(response_context.get("opponent_id", response_context.get("actor_id", response_context.get("source_id", -1))))
-		response_context["direct_response_count_excluding_source"] = get_card_direct_response_count_excluding_player(response_parent_card_uid, response_damage_source_id)
-	# 独立装备入口 UID；恢复时取消也会把该入口加入排除集合并重新打开原普通响应窗口。
-	if not immediate_equipment_candidate.is_empty():
-		response_context["immediate_response_equipment_uid"] = int(immediate_equipment_candidate.get("uid", -1))
-	# 当前候选需要显式点击的转化技能；该列表由实体候选反向汇总，确保任何合法视为牌在本次响应窗口都有可用技能入口。
-	var response_conversion_skill_ids: Array[String] = []
-	for candidate: Dictionary in candidates:
-		# 候选声明的转化技能；普通实体响应牌保持空字符串，不会额外点亮技能按钮。
-		var response_skill_id: String = str(candidate.get("required_response_skill_id", ""))
-		if not response_skill_id.is_empty() and not response_conversion_skill_ids.has(response_skill_id):
-			response_conversion_skill_ids.append(response_skill_id)
-	response_context["response_conversion_skill_ids"] = response_conversion_skill_ids
-	# 响应允许主动不出牌；即使候选为空也创建请求，保证 AI 与真实玩家经历相同问询。
-	# 当前窗口标题与提示；独立装备询问使用装备名称和自身提示，普通窗口保持原响应语义。
-	var request_title: String = str(immediate_equipment_candidate.get("response_title", "响应询问"))
-	# 当前窗口说明；独立装备提示由卡牌源码提供，避免控制器硬编码具体装备名。
-	var request_prompt: String = str(immediate_equipment_candidate.get("response_prompt", prompt))
-	var selected_uids: Array[int] = request_card_choice(player_id, request_title, request_prompt, candidates, 0, 1, true, response_context)
-	if has_pending_card_choice() or selected_uids.is_empty():
-		return null
-	# 同步兼容调用也持有消费结果对象；异步时由原响应上下文接收，不提前解释为空响应。
-	var resolution: RefCounted = begin_response_choice(response_context, selected_uids, allowed_patterns, "auto")
-	return resolution.result if resolution.completed else null
-
-
-## 返回当前响应上下文需要整体停用的装备槽位；【杀】结算宣布无视防具时，目标防具提供的响应入口必须失效。
-func _get_ignored_equipment_response_slots(context: Dictionary) -> Array[String]:
-	# 无视防具结论；由发起本次响应的卡牌源码写入共享结算上下文，控制器只读取该只读语义标记。
-	if not bool(context.get("ignore_armor", false)):
-		return []
-	# 被停用的装备槽位；返回副本，调用方不能修改全局槽位声明。
-	return ARMOR_EQUIPMENT_SLOTS.duplicate()
+	return _card_response_service.request_response_card_patterns(player_id, response_patterns, prompt, context)
 
 
 ## 从响应上下文读取需要整体停用的装备槽位；缺失或格式异常时返回空数组，保持原有全部候选。
 func _read_ignored_equipment_slots(response_context: Dictionary) -> Array[String]:
-	return _string_array(response_context.get("ignored_response_equipment_slots", []) as Array)
+	return _card_response_service._read_ignored_equipment_slots(response_context)
 
 
 ## 返回装备实体当前所在的装备槽名；不在任何槽位时返回空字符串。
 func _find_equipment_slot_for_card(player: PlayerState, equipment_card: CardInstance) -> String:
-	if player == null or equipment_card == null:
-		return ""
-	for equipment_slot_variant: Variant in player.equipment.keys():
-		# 当前槽位名与其实体；比较只依赖实体身份与稳定槽位名，不使用具体装备定义ID白名单。
-		var equipment_slot: String = str(equipment_slot_variant)
-		if player.equipment[equipment_slot] == equipment_card:
-			return equipment_slot
-	return ""
-
-
-## 返回当前响应时机最先需要独立询问的装备候选；普通装备继续留在统一响应候选窗口中。
-func _get_immediate_equipment_response_candidate(player: PlayerState, allowed_patterns: Array[String], excluded_card_uids: Array[int], ignored_equipment_slots: Array[String] = []) -> Dictionary:
-	# 默认空候选；无存活角色、无装备或装备不支持当前模式时保持普通响应流程。
-	var result: Dictionary = {}
-	if player == null or not player.alive or player.out_of_game:
-		return result
-	# 回合域不可响应；装备响应入口（如八卦阵）不走统一手牌候选，因此必须在此独立拦截。
-	if is_response_blocked_until_turn_end(player.player_id):
-		return result
-	for equipment_variant: Variant in player.equipment.values():
-		# 当前装备实体；同一响应时机已取消或判定失败的入口不能再次询问。
-		var equipment_card: CardInstance = equipment_variant as CardInstance
-		if equipment_card == null or excluded_card_uids.has(equipment_card.uid):
-			continue
-		# 当前装备所在槽位；被本次结算整体停用的槽位不建立独立询问。
-		if ignored_equipment_slots.has(_find_equipment_slot_for_card(player, equipment_card)):
-			continue
-		# 当前装备源码；只有同时支持本响应模式并声明优先询问时才建立独立窗口。
-		var equipment_definition: CardDefinition = GameDatabase.get_card_definition(equipment_card.definition_id)
-		if equipment_definition == null or not equipment_definition.can_offer_equipment_response(self, player.player_id, allowed_patterns) or not equipment_definition.uses_immediate_equipment_response_prompt():
-			continue
-		result = _serialize_choice_candidate(equipment_card, player.player_id, "equipment", true, str(GameDatabase.get_card(equipment_card.definition_id).get("slot", "")))
-		result["response_title"] = GameSettings.resolve_instance_card_name(equipment_card.to_dict(), equipment_definition.get_metadata())
-		result["response_prompt"] = equipment_definition.get_immediate_equipment_response_prompt()
-		return result
-	return result
+	return _card_response_service._find_equipment_slot_for_card(player, equipment_card)
 
 
 ## 构造指定玩家在同一响应模式集合下的私有候选；普通逐人响应与无懈同时响应共用此入口。
 func _build_response_choice_candidates(player: PlayerState, allowed_patterns: Array[String], excluded_card_uids: Array[int] = [], ignored_equipment_slots: Array[String] = []) -> Array[Dictionary]:
-	# 可序列化候选结果；只包含响应者本人可见的实体牌与公开装备入口。
-	var candidates: Array[Dictionary] = []
-	if player == null or not player.alive or player.out_of_game:
-		return candidates
-	# 回合域不可响应；候选层再拦一次，保证任何绕过 request_response_card_patterns 的调用方也拿到一致结论。
-	if is_response_blocked_until_turn_end(player.player_id):
-		return candidates
-	for card: CardInstance in player.get_playable_cards():
-		if excluded_card_uids.has(card.uid):
-			continue
-		# 打出禁令（技能纯查询）；被否决的牌不进入任何响应窗口，因此真人界面、AI 响应与联机验证读取同一份候选。
-		# 核心层不按区域预筛：木牛流马牌源是否可用由技能钩子自行按牌的所在区域决定。
-		if not validate_skill_card_action_permission(player.player_id, card, CARD_ACTION_PLAY).is_empty():
-			continue
-		# 当前候选定义；普通杀与属性杀可共享 sha 响应模式。
-		var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-		# 实体牌是否可直接响应；可直接响应时不要求额外点击转化技能。
-		var provides_direct_response: bool = allowed_patterns.has(_get_provided_response_pattern(definition))
-		# 响应转化技能ID；只有实体牌无法直接响应时才作为显式技能材料加入。
-		var response_skill_id: String = "" if provides_direct_response else _get_response_conversion_skill_id(player.player_id, card, allowed_patterns)
-		if provides_direct_response or not response_skill_id.is_empty():
-			# 当前序列化候选；技能材料附带显式要求，客户端在点击技能前不会开放选择。
-			var candidate: Dictionary = _serialize_choice_candidate(card, player.player_id, card.zone, true)
-			if not response_skill_id.is_empty():
-				candidate["required_response_skill_id"] = response_skill_id
-			candidates.append(candidate)
-	# 装备响应候选；每件装备源码自行判断响应模式和材料条件。
-	for equipment_variant: Variant in player.equipment.values():
-		# 当前装备实体；候选只作为发动入口，不会离开装备区。
-		var equipment_card: CardInstance = equipment_variant as CardInstance
-		if excluded_card_uids.has(equipment_card.uid):
-			continue
-		# 当前装备所在槽位；被本次结算整体停用的槽位不进入候选，避免无视防具时仍能发动防具响应。
-		if ignored_equipment_slots.has(_find_equipment_slot_for_card(player, equipment_card)):
-			continue
-		# 当前装备定义；定义钩子返回 true 时加入同一响应窗口。
-		var equipment_definition: CardDefinition = GameDatabase.get_card_definition(equipment_card.definition_id)
-		# 装备自身是否提供响应入口；提供时不应再要求武将转化技能。
-		var provides_equipment_response: bool = equipment_definition != null and equipment_definition.can_offer_equipment_response(self, player.player_id, allowed_patterns)
-		# 装备牌作为武将技能材料时同样必须显式点击技能。
-		var response_skill_id: String = "" if provides_equipment_response else _get_response_conversion_skill_id(player.player_id, equipment_card, allowed_patterns)
-		if provides_equipment_response or not response_skill_id.is_empty():
-			# 当前装备候选；保留槽位并附加可选转化技能ID。
-			var candidate: Dictionary = _serialize_choice_candidate(equipment_card, player.player_id, "equipment", true, str(GameDatabase.get_card(equipment_card.definition_id).get("slot", "")))
-			if not response_skill_id.is_empty():
-				candidate["required_response_skill_id"] = response_skill_id
-			candidates.append(candidate)
-	return candidates
+	return _card_response_service._build_response_choice_candidates(player, allowed_patterns, excluded_card_uids, ignored_equipment_slots)
 
 
 ## 在独立装备被取消或判定型装备失败后重开同一响应时机，并永久排除本次已经处理的装备 UID。
 func _retry_response_after_equipment_attempt(context: Dictionary, responder_id: int, response_patterns: Array[String], equipment_uid: int) -> CardInstance:
-	# 重试上下文；移除上一次选择标记，并把已处理装备加入本响应时机的排除集合。
-	var retry_context: Dictionary = context.duplicate(true)
-	retry_context.erase("selected_response_equipment_uid")
-	retry_context.erase("immediate_response_equipment_uid")
-	retry_context.erase("equipment_material_uids")
-	# 已排除装备 UID；数组会跨多次判定型装备失败累积，但只作用于当前响应上下文。
-	var excluded_response_candidate_uids: Array[int] = _int_array(retry_context.get("excluded_response_candidate_uids", []) as Array)
-	if not excluded_response_candidate_uids.has(equipment_uid):
-		excluded_response_candidate_uids.append(equipment_uid)
-	retry_context["excluded_response_candidate_uids"] = excluded_response_candidate_uids
-	# 原响应提示；上下文缺失时使用稳定通用文本，不把具体牌名硬编码进控制器。
-	var response_prompt: String = str(context.get("response_prompt", "请选择是否响应。"))
-	return request_response_card_patterns(responder_id, response_patterns, response_prompt, retry_context)
+	return _card_response_service._retry_response_after_equipment_attempt(context, responder_id, response_patterns, equipment_uid)
 
 
 ## 把可空响应牌转换为续接安全快照；空字典稳定表示本次明确放弃或响应失效。
 func _serialize_optional_response_card(response_card: CardInstance) -> Dictionary:
-	return response_card.to_dict() if response_card != null else {}
+	return _card_response_service._serialize_optional_response_card(response_card)
 
 
 ## 从续接上下文恢复可空响应牌；既有 UID 不会消耗新的实体编号。
 func _deserialize_optional_response_card(response_card_data: Dictionary) -> CardInstance:
-	return CardInstance.from_dict(response_card_data) if not response_card_data.is_empty() else null
-
-
-## 应用一张已经完成移动的父牌响应结果；后续又产生选择时只续接目标完成，不重复执行牌效回调。
-func _continue_consumed_card_response(rule_context: Dictionary, response_card: CardInstance) -> void:
-	# 响应内容先登记父位置；子伤害没有选牌但仍有后续步骤时也不能提前发布目标After。
-	var steps: Array[Callable] = [_apply_consumed_card_response, _finish_consumed_card_response]
-	run_rule_sequence(steps, {"rule_context":rule_context.duplicate(true), "response_card":_serialize_optional_response_card(response_card)})
-
-
-## 已消费响应只执行一次；伤害、判定和技能等子流程在下一步骤前完成。
-func _apply_consumed_card_response(sequence: RuleStepSequence) -> void:
-	effect_resolver.continue_response(sequence.context.rule_context, _deserialize_optional_response_card(sequence.context.response_card))
-
-
-## 子内容全部结束后才完成父目标；取消、死亡与额外阶段不依靠全局无选择状态推测。
-func _finish_consumed_card_response(sequence: RuleStepSequence) -> void:
-	# 原父响应参数；包含目标是否由本入口收尾的显式契约。
-	var rule_context: Dictionary = sequence.context.rule_context
-	if bool(rule_context.get("complete_parent_target_after_response", false)):
-		_complete_active_card_target(int(rule_context.get("parent_card_uid", -1)))
+	return _card_response_service._deserialize_optional_response_card(response_card_data)
 
 
 ## 恢复判定型装备的异步响应结果；失败时排除本装备并重开原响应窗口，成功时按原技能、卡牌或装备路由继续。
 func continue_async_equipment_judgment_response(context: Dictionary, response_card: CardInstance, failed_equipment_uid: int) -> void:
-	if context.has("response_resolution_sequence_id"):
-		# 原响应消费序列；已失效的判定不能恢复新请求。
-		var sequence: RuleStepSequence = _rule_sequences.get(int(context.response_resolution_sequence_id)) as RuleStepSequence
-		if sequence != null:
-			sequence.context["equipment_response_card"] = _serialize_optional_response_card(response_card)
-		return
-	# 独立装备源码的兼容接收也进入步骤管线，等待重试和其子效果后再通知原调用者。
-	run_rule_sequence([Callable(self, "_continue_independent_equipment_response")], {"rule_context":context.duplicate(true), "response_card":_serialize_optional_response_card(response_card), "failed_equipment_uid":failed_equipment_uid})
+	_card_response_service.continue_async_equipment_judgment_response(context, response_card, failed_equipment_uid)
 
 
 ## 独立装备判定完成后的结果接收；不登记第二套响应恢复类型。
 func _continue_independent_equipment_response(sequence: RuleStepSequence) -> void:
-	# 原响应规则上下文；保留其父牌、技能和已排除装备身份。
-	var context: Dictionary = sequence.context.rule_context
-	# 判定返回的逻辑牌；空结果会重新询问剩余合法候选。
-	var response_card: CardInstance = _deserialize_optional_response_card(sequence.context.response_card)
-	if response_card != null:
-		_record_direct_response_from_context(context)
-	else:
-		response_card = _retry_response_after_equipment_attempt(context, int(context.get("responder_id", context.get("target_id", -1))), _string_array(context.get("response_patterns", [])), int(sequence.context.failed_equipment_uid))
-		if has_pending_card_choice() or _sequence_waits_for_child_judgment(sequence):
-			return
-	_dispatch_resolved_response(context, response_card, "auto")
+	_card_response_service._continue_independent_equipment_response(sequence)
 
 
 ## 把一次响应选择接入可等待消费与唯一接收路由；调用方无需手工登记失牌后的恢复状态。
 func begin_response_choice(context: Dictionary, selected_uids: Array[int], response_patterns: Array[String], route: String) -> RefCounted:
-	# 响应选择服务；运行期对象不写入网络或回放数据。
-	var resolution: RefCounted = preload("res://scripts/core/response_choice_resolution_service.gd").new(self)
-	resolution.begin(context, selected_uids, response_patterns, route)
-	return resolution
+	return _card_response_service.begin_response_choice(context, selected_uids, response_patterns, route)
 
 
 ## 仅在响应全部窗口结束后调用原接收者；每个路由仍按稳定ID复核原技能或父牌。
 func _dispatch_resolved_response(context: Dictionary, response_card: CardInstance, route: String) -> void:
-	if state == null or state.game_over:
-		return
-	if context.has("rule_response_sequence_id"):
-		# 结果槽仅属于原步骤；迟到应答不能找到新局或新技能序列。
-		var response_sequence: RuleStepSequence = _rule_sequences.get(int(context.rule_response_sequence_id)) as RuleStepSequence
-		if response_sequence != null:
-			response_sequence.response_card = response_card
-		return
-	if route == "auto":
-		if str(context.get("kind", "")) == "dying_response":
-			# 原救援序列结果槽；消费完成后才允许其回复步骤继续。
-			var sequence: RuleStepSequence = _rule_sequences.get(int(context.get("rescue_sequence_id", -1))) as RuleStepSequence
-			if sequence != null:
-				sequence.context["response_card"] = _serialize_optional_response_card(response_card)
-			return
-		if not str(context.get("skill_id", "")).is_empty():
-			route = "skill"
-		elif int(context.get("parent_card_uid", -1)) >= 0:
-			route = "card"
-		elif not str(context.get("equipment_definition_id", "")).is_empty():
-			route = "equipment"
-	if route == "skill":
-		# 原技能实例；代次失效时不能继续新武将的同名技能。
-		var skill: SkillDefinition = _resolve_skill_instance_from_context(context)
-		if skill != null and skill.matches_character_generation(int(context.get("skill_character_generation", -1))) and skill.can_use_effect(bool(context.get("locked_skill_segment", false))):
-			skill.continue_response(context, response_card)
-	elif route == "card":
-		_continue_consumed_card_response(context, response_card)
-	elif route == "equipment":
-		# 原装备源码；实体有效性由其稳定上下文再次复核。
-		var definition: CardDefinition = GameDatabase.get_card_definition(str(context.get("equipment_definition_id", "")))
-		if definition != null:
-			definition.continue_equipment_response(self, context, response_card)
-	elif route == "negation":
-		_continue_consumed_trick_negation(context, int(context.get("responder_id", -1)), bool(context.get("negated", false)), response_card)
-	elif route == "simultaneous":
-		if response_card != null:
-			_continue_consumed_simultaneous_negation(context, int(context.get("responder_id", -1)), response_card)
-		else:
-			# 获胜候选在消费前失效；保持原奇偶状态重新询问，不错误结束原锦囊。
-			var chain_result: Dictionary = _advance_trick_negation_chain(context)
-			if not bool(chain_result.get("pending", false)):
-				_finish_simultaneous_negation_submission(context)
+	_card_response_service._dispatch_resolved_response(context, response_card, route)
 
 
 ## 按选择请求提交的 UID 消耗响应牌；再次校验区域和响应模式后进入弃牌堆并播放动画。
 func _consume_response_card_uid(player_id: int, card_uid: int, response_pattern: String) -> CardInstance:
-	return _consume_response_card_uid_patterns(player_id, card_uid, [response_pattern])
+	return _card_response_service._consume_response_card_uid(player_id, card_uid, response_pattern)
 
 
 ## 按候选响应模式集合消耗一张实体牌；用于【桃】与【酒】等共享时机但牌名不同的单一询问窗口。
 ## 本入口严格区分“使用”与“打出”：两者都经处理区进入弃牌堆，都不构成一次“弃置牌”动作。
 func _consume_response_card_uid_patterns(player_id: int, card_uid: int, response_patterns: Array[String], equipment_material_uids: Array[int] = [], response_skill_id: String = "", response_context: Dictionary = {}) -> CardInstance:
-	# 同步兼容入口；生产调用者持有结果对象，并在自己的下一步骤中读取完成结果。
-	var resolution: RefCounted = begin_response_resolution(player_id, card_uid, response_patterns, equipment_material_uids, response_skill_id, response_context)
-	return resolution.result if resolution.completed else null
+	return _card_response_service._consume_response_card_uid_patterns(player_id, card_uid, response_patterns, equipment_material_uids, response_skill_id, response_context)
 
 
 ## 创建可等待响应内容；结果对象不进入快照，由调用者的运行期步骤持有。
 func begin_response_resolution(player_id: int, card_uid: int, response_patterns: Array[String], equipment_material_uids: Array[int] = [], response_skill_id: String = "", response_context: Dictionary = {}) -> RefCounted:
-	# 唯一响应消费服务；普通牌、技能转化、无材料技能和装备方案共用此入口。
-	var resolution: RefCounted = preload("res://scripts/core/response_resolution_service.gd").new(self)
-	resolution.begin(player_id, card_uid, response_patterns, equipment_material_uids, response_skill_id, response_context)
-	return resolution
+	return _card_response_service.begin_response_resolution(player_id, card_uid, response_patterns, equipment_material_uids, response_skill_id, response_context)
 
 
 ## 返回一张牌实际能够提供的响应模式；映射基于牌效语义，避免所有可被无懈的普通锦囊都被误当成【无懈可击】。
 func _get_provided_response_pattern(definition: Dictionary) -> String:
-	# 卡牌文件显式提供的响应模式；新增响应牌不需要登记牌效兼容映射。
-	return str(definition.get("provided_response_pattern", ""))
+	return _card_response_service._get_provided_response_pattern(definition)
 
 
 ## 解析一次响应请求的卡牌动作类别；优先读取内容层在响应上下文中显式声明的 response_action。
@@ -5369,426 +3615,83 @@ func _get_provided_response_pattern(definition: Dictionary) -> String:
 ## response_patterns 故意声明为无类型 Array：内容层会以 ["shan"] 这类字面量数组直接调用本端口，
 ## 而 GDScript 的 Array[String] 形参在运行时拒绝无类型数组实参并抛错，因此这里只做逐元素字符串读取。
 func resolve_response_action(response_context: Dictionary, response_patterns: Array) -> String:
-	# 内容层显式声明；只接受两个稳定取值，非法值按未声明处理而不猜测语义。
-	var declared_action: String = str(response_context.get("response_action", ""))
-	if CARD_ACTIONS.has(declared_action):
-		return declared_action
-	# 模式集合推导结果；【桃】与【酒】共享救援窗口时要求全部模式同为“使用”才成立。
-	var deduced_action: String = ""
-	for pattern_variant: Variant in response_patterns:
-		# 当前响应模式；统一转为字符串后再查表，未登记模式（【杀】【闪】与扩展响应标签）一律按“打出”处理。
-		var response_pattern: String = str(pattern_variant)
-		# 当前响应模式的默认动作；缺失登记时回落到“打出”，保证未迁移内容行为不变。
-		var pattern_action: String = str(RESPONSE_PATTERN_ACTION_DEFAULTS.get(response_pattern, DEFAULT_RESPONSE_ACTION))
-		if deduced_action.is_empty():
-			deduced_action = pattern_action
-		elif deduced_action != pattern_action:
-			return DEFAULT_RESPONSE_ACTION
-	return deduced_action if not deduced_action.is_empty() else DEFAULT_RESPONSE_ACTION
+	return _card_response_service.resolve_response_action(response_context, response_patterns)
 
 
 ## 返回一次卡牌动作对应的主体时机名；使用走 useCard，打出走 respond，两者互斥且不会同时派发。
 func _get_card_action_main_timing(action: String) -> String:
-	return "useCard" if action == CARD_ACTION_USE else "respond"
+	return _card_response_service._get_card_action_main_timing(action)
 
 
 ## 返回一次卡牌动作对应的音频动作模式；两种动作共用同一份音效，该字段只影响解析与诊断。
 func _get_card_action_voice_mode(action: String) -> String:
-	return VOICE_PLAY_MODE_USE if action == CARD_ACTION_USE else VOICE_PLAY_MODE_RESPOND
+	return _card_response_service._get_card_action_voice_mode(action)
 
 
 ## 构造一次使用或打出的公开日志；动词由动作类别决定，实体牌名沿用统一牌名格式化。
 func _build_card_action_log(player: PlayerState, card: CardInstance, action: String) -> String:
-	return "%s%s%s。" % [format_player_state_log_name(player), _get_card_action_verb(action), format_card_log_name(card)]
-
-
-## 返回动作类别对应的中文动词；日志是玩家判断“这张牌算使用还是打出”的唯一公开依据。
-func _get_card_action_verb(action: String) -> String:
-	return "使用了" if action == CARD_ACTION_USE else "打出了"
-
-
-## 判断玩家的一张当前拥有牌能否由任一已安装技能转化为本次响应；技能只声明合法性，不移动实体牌。
-func _can_skill_convert_response_card(player_id: int, card: CardInstance, response_patterns: Array[String]) -> bool:
-	return not _get_response_conversion_skill_id(player_id, card, response_patterns).is_empty()
-
-
-## 返回首个能把指定材料转化为本次响应的已安装技能ID；空字符串表示没有合法转化入口。
-func _get_response_conversion_skill_id(player_id: int, card: CardInstance, response_patterns: Array[String]) -> String:
-	if card == null:
-		return ""
-	# 当前玩家的运行时技能表；按武将配置顺序稳定查找，保证多个转化技能并存时结果确定。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前转化技能；被动、触发和普通主动技能默认返回false。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect() and can_use_acquired_skill(player_id, skill.get_id()) and skill.can_convert_response_card(card, response_patterns):
-			return skill.get_id()
-	return ""
+	return _card_response_service._build_card_action_log(player, card, action)
 
 
 ## 恢复无懈可击选择；延时锦囊回到原判定步骤，普通锦囊恢复当前目标效果。
 func _continue_trick_negation_choice(context: Dictionary, selected_uids: Array[int]) -> void:
-	begin_response_choice(context, selected_uids, ["wuxie"], "negation")
+	_negation_round_service._continue_trick_negation_choice(context, selected_uids)
 
 
 ## 把一张已经消费的无懈写入奇偶链并继续下一轮；空响应只推进当前询问游标。
 func _continue_consumed_trick_negation(context: Dictionary, responder_id: int, final_negated: bool, counter_card: CardInstance) -> void:
-	if counter_card != null:
-		final_negated = not final_negated
-		# 当前响应玩家；等待期间失效时仍保留回放事实，但日志安全回退到玩家编号。
-		var responder: PlayerState = state.get_player(responder_id)
-		add_log("%s使用【无懈可击】，当前锦囊%s。" % [responder.display_name if responder != null else "玩家%d" % responder_id, "被抵消" if final_negated else "恢复生效"])
-	context["negated"] = final_negated
-	if counter_card != null:
-		# 成功响应后开启新一轮无懈询问；任何角色均可继续响应刚打出的【无懈可击】。
-		context["response_index"] = 0
-		_record_wuxie_chain_response(context, responder_id, counter_card)
-	else:
-		# 当前角色放弃响应；只推进本轮询问游标，不结束整条响应链。
-		context["response_index"] = int(context.get("response_index", 0)) + 1
-	# 后续链结果；存在下一名可响应者时会立即创建新请求，完整一轮无人响应才返回完成状态。
-	var chain_result: Dictionary = _advance_trick_negation_chain(context)
-	if bool(chain_result.get("pending", false)):
-		return
-	_finish_trick_negation_chain(context, bool(chain_result.get("negated", final_negated)))
+	_negation_round_service._continue_consumed_trick_negation(context, responder_id, final_negated, counter_card)
 
 
 ## 记录一张实际打出的【无懈可击】并更新可回放的奇偶状态；该状态始终绑定原锦囊的当前目标。
 func _record_wuxie_chain_response(context: Dictionary, responder_id: int, counter_card: CardInstance) -> void:
-	# 已完成响应结果；每项只保存稳定玩家、实体牌和原锦囊信息，不持有可变对象引用。
-	var response_results: Array = (context.get("wuxie_response_results", []) as Array).duplicate(true)
-	# 本张无懈直接响应的对象；第一张响应原锦囊，后续无懈只响应上一张无懈，不重复累计到原锦囊。
-	var responded_card_uid: int = int(context.get("parent_card_uid", -1)) if response_results.is_empty() else int((response_results.back() as Dictionary).get("card_uid", -1))
-	response_results.append({"player_id":responder_id, "card_uid":counter_card.uid, "card_id":counter_card.definition_id, "respond_to":str(context.get("trick_id", "")) if response_results.is_empty() else "wuxie", "respond_to_card_uid":responded_card_uid})
-	context["wuxie_response_results"] = response_results
-	if response_results.size() == 1:
-		record_card_direct_response(int(context.get("parent_card_uid", -1)), responder_id)
-	# 原锦囊定义；无懈身份观察通过其目标收益与当前奇偶结果判断本次响应的忠反方向。
-	var response_subject_definition: Dictionary = GameDatabase.get_card(str(context.get("trick_id", "")))
-	# 成功打出的无懈可击公开行为；仅在原使用者已有暴露且响应者不是目标本人时形成身份线索。
-	ai_coordinator.observe_card_response(state.to_dict(-1, true), responder_id, GameDatabase.get_card(counter_card.definition_id), response_subject_definition, context, local_human_player_id)
-	# 同一公开响应行为同步给远端客户端；只下发公开结算方向，客户端本地重放以保持各自独立推断。
-	_broadcast_identity_response(responder_id, counter_card.definition_id, str(context.get("trick_id", "")), context)
-	# 当前无懈状态对象；按已有响应顺序重建，确保异步上下文与独立状态类使用同一奇偶规则。
-	var wuxie_state: WuxieChainState = WuxieChainState.new(int(context.get("root_event_id", state.current_event_id)))
-	for response_variant: Variant in response_results:
-		# 单次历史响应；重建时逐项翻转状态并保留原始可序列化字段。
-		var response_result: Dictionary = response_variant as Dictionary
-		wuxie_state.add_response(int(response_result.get("player_id", -1)), response_result)
-	_record_runtime_event("WuxieChainState", "response", {"trick_id":str(context.get("trick_id", "")), "target_id":int(context.get("target_id", -1))}, wuxie_state.to_dict())
+	_negation_round_service._record_wuxie_chain_response(context, responder_id, counter_card)
 
 
 ## 从当前游标继续询问无懈可击；返回 pending 表示等待选择，返回完成结果表示本轮所有角色均已放弃。
 ## 并行响应补充：正式对局会在同一轮为全部存活玩家登记请求，最先提交合法无懈的玩家取得本轮结算权。
 func _advance_trick_negation_chain(context: Dictionary) -> Dictionary:
-	if state == null or state.game_over:
-		return {"pending":false, "negated":bool(context.get("negated", false))}
-	if not _pending_negation_choices.is_empty():
-		return {"pending":true, "negated":bool(context.get("negated", false))}
-	# 无正式对局 ID 的规则测试无法等待真实输入；使用行动顺序作为同帧响应的稳定裁决顺序。
-	if state.match_id.is_empty():
-		return _resolve_simultaneous_negation_synchronously(context)
-	_begin_simultaneous_negation_round(context)
-	return {"pending":not _pending_negation_choices.is_empty(), "negated":bool(context.get("negated", false))}
-
-
-## 在无交互规则测试中同步完成无懈链；每轮仍检查全部存活角色，但同帧并列响应按固定行动顺序裁决。
-func _resolve_simultaneous_negation_synchronously(context: Dictionary) -> Dictionary:
-	# 同步签名保留给预演调用者；内部可以让出帧或等待技能，不会提前完成奇偶链。
-	var resolution: RefCounted = preload("res://scripts/core/negation_preview_resolution_service.gd").new(self)
-	resolution.begin(context)
-	return {"pending":not resolution.completed, "negated":resolution.negated if resolution.completed else bool(context.get("negated", false))}
+	return _negation_round_service._advance_trick_negation_chain(context)
 
 
 ## 返回是否仍有未完成无懈链；预演让出帧也视为等待，不仅检查真人选择。
 func has_pending_trick_negation() -> bool:
-	if not _pending_negation_choices.is_empty():
-		return true
-	for sequence: RuleStepSequence in _rule_sequences.values():
-		if str(sequence.context.get("sequence_kind", "")) == "negation_preview" and not bool(sequence.context.get("completed", false)):
-			return true
-	return false
-
-
-## 为一轮无懈可击同时登记全部存活玩家；候选按玩家分别保存，公共状态只公开统一高亮名单。
-func _begin_simultaneous_negation_round(context: Dictionary) -> void:
-	if state == null or state.game_over or not _pending_negation_choices.is_empty():
-		return
-	_negation_round_sequence += 1
-	# 当前轮可序列化上下文；每个玩家请求取得独立副本，任何客户端都不能修改其他玩家候选。
-	var round_context: Dictionary = context.duplicate(true)
-	round_context["negation_round_id"] = _negation_round_sequence
-	if not round_context.has("negation_parent_event_id"):
-		round_context["negation_parent_event_id"] = event_scheduler.get_current_event_id()
-	if not round_context.has("resume_phase"):
-		round_context["resume_phase"] = state.current_phase
-	# 本轮全部存活响应者；无论是否持有无懈都进入公共名单，避免高亮泄露私有手牌。
-	var responder_ids: Array[int] = []
-	for responder_id_variant: Variant in round_context.get("response_order_ids", []) as Array:
-		# 当前响应者 ID；公共名单防御性去重并跳过死亡或离场角色。
-		var responder_id: int = int(responder_id_variant)
-		# 当前响应者状态；不存在或死亡时不创建已经无效的网络请求。
-		var responder: PlayerState = state.get_player(responder_id)
-		if responder != null and responder.alive and not responder_ids.has(responder_id):
-			responder_ids.append(responder_id)
-	state.current_phase = "choice"
-	state.simultaneous_response_display = {
-		"kind":"trick_negation",
-		"round_id":_negation_round_sequence,
-		"responder_ids":responder_ids.duplicate(),
-		"target_id":int(round_context.get("target_id", -1)),
-		"trick_id":str(round_context.get("trick_id", "")),
-	}
-	# 公共高亮先于私有请求发布，界面不会在首个请求到达时短暂暴露单一行动者。
-	_emit_state()
-	for responder_id: int in responder_ids:
-		_register_simultaneous_negation_choice(responder_id, round_context)
-	if _pending_negation_choices.is_empty():
-		# 本轮无人拥有合法无懈候选时直接结束询问；公共名单仍已统一发布，不会逐座位暴露跳过过程。
-		state.simultaneous_response_display.clear()
-		state.current_phase = str(round_context.get("resume_phase", "play"))
-	_refresh_simultaneous_choice_snapshot()
-	_emit_state()
+	return _negation_round_service.has_pending_trick_negation()
 
 
 ## 为一名玩家登记本轮私有无懈请求；候选为空时只保留公共高亮，不创建阻塞窗口。
 func _register_simultaneous_negation_choice(responder_id: int, round_context: Dictionary) -> void:
-	# 当前响应者状态；登记前再次复核存活，避免创建无法提交的请求。
-	var responder: PlayerState = state.get_player(responder_id)
-	if responder == null or not responder.alive:
-		return
-	# 当前响应者私有候选；其他观察者只能通过裁剪快照看到空候选。
-	var candidates: Array[Dictionary] = _build_response_choice_candidates(responder, ["wuxie"])
-	if candidates.is_empty():
-		# 无候选玩家已经包含在公共高亮名单中，但不创建只能放弃的私有阻塞窗口。
-		return
-	# 当前玩家独立上下文；响应者、AI选择倾向与响应模式均由权威端写入。
-	var response_context: Dictionary = round_context.duplicate(true)
-	response_context["responder_id"] = responder_id
-	response_context["response_patterns"] = ["wuxie"]
-	response_context["ai_prefer_select"] = _should_auto_negate(responder, int(round_context.get("source_id", -1)), int(round_context.get("target_id", -1)), str(round_context.get("trick_id", "")), bool(round_context.get("negated", false)))
-	# 当前目标角色；询问文字使用武将名，不把玩家昵称或 AI 前缀混入卡牌规则提示。
-	var target: PlayerState = state.get_player(int(round_context.get("target_id", -1)))
-	# 当前目标武将名；异常状态下使用稳定通用描述。
-	var target_name: String = _player_character_name(target) if target != null else "当前目标"
-	# 当前询问文字；抵消状态决定本轮无懈将令原锦囊恢复还是无效。
-	var prompt: String = "是否使用【无懈可击】令锦囊对%s的效果%s？" % [target_name, "恢复生效" if bool(round_context.get("negated", false)) else "无效"]
-	# 当前选择事件；所有并行请求都挂在原锦囊 content 事件下，不形成按座次串行父子链。
-	var choice_event: GameEvent = event_scheduler.create_event("chooseToRespond", "choice", [], response_context, int(round_context.get("negation_parent_event_id", event_scheduler.root_event_id)))
-	choice_event.player_id = responder_id
-	# 当前运行时请求；0至1张且允许取消，候选已经在登记前确认非空。
-	var runtime_request: ChoiceRequest = ChoiceRequest.new(choice_event.event_id, responder_id, "respond", prompt)
-	runtime_request.min_count = 0
-	runtime_request.max_count = 1
-	runtime_request.forced = false
-	runtime_request.can_cancel = true
-	runtime_request.base_context = response_context.duplicate(true)
-	runtime_request.active_context = response_context.duplicate(true)
-	for candidate: Dictionary in candidates:
-		runtime_request.card_ids.append(int(candidate.get("uid", -1)))
-	# 已登记请求；失败时终止临时事件，其他玩家请求仍可独立继续。
-	var registered_request: ChoiceRequest = event_scheduler.request_choice(runtime_request)
-	if registered_request == null:
-		choice_event.abort("negation_choice_registration_failed")
-		return
-	# 桌面兼容请求快照；保留 chooser_id 字段供现有卡牌选择组件直接复用。
-	var choice_data: Dictionary = {
-		"request_id":registered_request.request_id,
-		"chooser_id":responder_id,
-		"title":"响应询问",
-		"prompt":prompt,
-		"candidates":candidates.duplicate(true),
-		"min_select":0,
-		"max_select":1,
-		"allow_cancel":true,
-		"resume_phase":str(round_context.get("resume_phase", "play")),
-		"context":response_context.duplicate(true),
-		"deferred":true,
-		"runtime_event_id":choice_event.event_id,
-		"runtime_request_id":registered_request.request_id,
-	}
-	_pending_negation_choices[registered_request.request_id] = choice_data
-	_publish_card_choice_request(choice_data, true)
-	if ai_coordinator.is_ai_controlled(responder_id):
-		# 关闭流程节奏的规则测试仍立即启动 AI 等待；正式对局由延时提示发布回调统一启动。
-		if game_flow_pacer == null or game_flow_interval_seconds <= 0.0:
-			_run_simultaneous_negation_ai_after_delay(registered_request.request_id, responder_id, _negation_round_sequence)
+	_negation_round_service._register_simultaneous_negation_choice(responder_id, round_context)
 
 
 ## 等待统一 AI 响应延迟后提交本轮决定；所有 AI 计时器并行启动，先到达的合法无懈立即获胜。
 func _run_simultaneous_negation_ai_after_delay(request_id: int, responder_id: int, round_id: int) -> void:
-	# 并行无懈计时器同样服从对局暂停；暂停不会改变恢复后的先到先结算语义。
-	_schedule_ai_response(_resolve_simultaneous_negation_ai.bind(request_id, responder_id, round_id))
-
-
-## 计时只表示允许尝试提交；先核对原请求及控制权，过期任务不能接管新窗口。
-func _resolve_simultaneous_negation_ai(request_id: int, responder_id: int, round_id: int) -> void:
-	if state == null or state.game_over or round_id != _negation_round_sequence or not _pending_negation_choices.has(request_id):
-		return
-	if is_gameplay_paused():
-		# 暂停恰好覆盖计时器到期时重新等待同一请求；否则AI请求会永久残留并把无懈链卡在询问阶段。
-		_run_simultaneous_negation_ai_after_delay(request_id, responder_id, round_id)
-		return
-	# 当前 AI 私有请求；只读副本用于生成合法动作，不允许策略修改权威候选。
-	var choice_data: Dictionary = (_pending_negation_choices.get(request_id, {}) as Dictionary).duplicate(true)
-	if int(choice_data.get("chooser_id", -1)) != responder_id or not ai_coordinator.is_ai_controlled(responder_id):
-		return
-	# 当前运行时请求；字段与登记时的稳定 ID 完全一致，迟到结果无法命中新轮。
-	var runtime_request: ChoiceRequest = ChoiceRequest.new(int(choice_data.get("runtime_event_id", -1)), responder_id, "respond", str(choice_data.get("prompt", "")))
-	runtime_request.request_id = request_id
-	runtime_request.min_count = 0
-	runtime_request.max_count = 1
-	runtime_request.can_cancel = true
-	# 当前合法动作；空选择与每张候选分别通过相同权威提交入口。
-	var legal_actions: Array[Dictionary] = _build_card_choice_actions(choice_data)
-	# 当前 AI 完整快照；策略只读并按上下文中的收益倾向决定是否响应。
-	var full_snapshot: Dictionary = state.to_dict(responder_id, true)
-	# 当前 AI 响应；空返回使用明确放弃作为保守结果。
-	var ai_response: ChoiceResponse = ai_coordinator.request_choice(responder_id, full_snapshot, runtime_request, choice_data, legal_actions, get_ai_hand_pressure(responder_id))
-	# 当前标准动作；即使放弃也携带同一请求 ID 进入权威校验。
-	var action: PlayerAction = PlayerAction.new("choose_cards", responder_id)
-	action.payload = {"request_id":request_id, "event_id":int(choice_data.get("runtime_event_id", -1)), "selected_card_uids":ai_response.card_ids.duplicate() if ai_response != null else []}
-	_submit_ai_action(action)
+	_negation_round_service._run_simultaneous_negation_ai_after_delay(request_id, responder_id, round_id)
 
 
 ## 校验并提交一名玩家在同时无懈轮次中的响应；成功出牌后原子关闭同轮其他请求。
 func _submit_simultaneous_negation_choice(action: PlayerAction) -> bool:
-	# 当前请求 ID；必须仍属于正在等待的同一无懈轮次。
-	var request_id: int = int(action.payload.get("request_id", -1))
-	if not _pending_negation_choices.has(request_id):
-		return _reject("无懈可击响应请求已经失效。")
-	# 当前私有请求；提交者、候选和事件 ID 都从权威副本复核。
-	var choice_data: Dictionary = (_pending_negation_choices.get(request_id, {}) as Dictionary).duplicate(true)
-	if action.actor_id != int(choice_data.get("chooser_id", -1)):
-		return _reject("该无懈可击请求不属于当前玩家。")
-	if action.payload.has("event_id") and int(action.payload.get("event_id", -1)) != int(choice_data.get("runtime_event_id", -2)):
-		return _reject("无懈可击响应所属事件已经失效。")
-	# 本次选择 UID；无懈请求最多选择一张，空数组表示明确放弃。
-	var selected_uids: Array[int] = _int_array(action.payload.get("selected_card_uids", []) as Array)
-	if selected_uids.size() > 1:
-		return _reject("无懈可击响应最多选择一张牌。")
-	# 当前合法候选 UID；只来源于该响应者收到的私有请求。
-	var candidate_uids: Array[int] = []
-	for candidate_variant: Variant in choice_data.get("candidates", []) as Array:
-		candidate_uids.append(int((candidate_variant as Dictionary).get("uid", -1)))
-	if not selected_uids.is_empty() and not candidate_uids.has(selected_uids[0]):
-		return _reject("选择中包含不属于本次无懈询问的牌。")
-	# 当前运行时响应；先解决本请求 token，具体链状态更新完成后再统一排空事件树。
-	var runtime_response: ChoiceResponse = ChoiceResponse.new(request_id, int(choice_data.get("runtime_event_id", -1)), action.actor_id, not selected_uids.is_empty())
-	runtime_response.card_ids = selected_uids.duplicate()
-	runtime_response.client_sequence = action.client_sequence
-	runtime_response.source = "ai" if ai_coordinator.is_ai_controlled(action.actor_id) else ("network" if network_gateway.mode != NetworkGateway.Mode.OFFLINE else "local")
-	if not event_scheduler.submit_choice(runtime_response, true):
-		return _reject("事件运行时拒绝了已过期的无懈响应。")
-	_cancel_paced_response_prompt(request_id)
-	_pending_negation_choices.erase(request_id)
-	state.action_sequence += 1
-	# 当前轮共享上下文；所有请求都持有相同初始链状态，首个合法响应成为唯一写入者。
-	var context: Dictionary = (choice_data.get("context", {}) as Dictionary).duplicate(true)
-	if not selected_uids.is_empty():
-		_close_remaining_simultaneous_negation_choices()
-		state.simultaneous_response_display.clear()
-		state.current_choice_request.clear()
-		context["responder_id"] = action.actor_id
-		context["equipment_material_uids"] = _int_array(action.payload.get("material_card_uids", []))
-		begin_response_choice(context, selected_uids, ["wuxie"], "simultaneous")
-		event_scheduler.drain()
-		_emit_state()
-		return true
-	if not _pending_negation_choices.is_empty():
-		_refresh_simultaneous_choice_snapshot()
-		event_scheduler.drain()
-		_emit_state()
-		_publish_next_control_all_negation_choice()
-		return true
-	# 本轮最后一名响应者明确放弃；此时没有失效实体需要重试，应直接以当前奇偶结果结束无懈链。
-	if selected_uids.is_empty():
-		_finish_simultaneous_negation_submission(context)
-		return true
-	# 已选择实体在消费时失效；同轮请求已经关闭时重新建立完整一轮，避免一次失败提交错误结束无懈链。
-	var retry_chain_result: Dictionary = _advance_trick_negation_chain(context)
-	if not bool(retry_chain_result.get("pending", false)):
-		_finish_simultaneous_negation_submission(context)
-	else:
-		event_scheduler.drain()
-		_emit_state()
-	return true
+	return _negation_round_service._submit_simultaneous_negation_choice(action)
 
 
 ## 写入一张已经取得本轮结算权的无懈并开启下一轮；完整一轮无人响应时才恢复原锦囊。
 func _continue_consumed_simultaneous_negation(context: Dictionary, responder_id: int, counter_card: CardInstance) -> void:
-	context["negated"] = not bool(context.get("negated", false))
-	_record_wuxie_chain_response(context, responder_id, counter_card)
-	# 获胜响应者；等待期间离场时仍保留已经成立的响应事实，日志使用稳定玩家编号回退。
-	var responder: PlayerState = state.get_player(responder_id)
-	add_log("%s使用【无懈可击】，当前锦囊%s。" % [responder.display_name if responder != null else "玩家%d" % responder_id, "被抵消" if bool(context.get("negated", false)) else "恢复生效"])
-	# 成功响应立即开启下一轮，允许任意玩家继续反无懈；新请求登记后再恢复调度栈。
-	var chain_result: Dictionary = _advance_trick_negation_chain(context)
-	if not bool(chain_result.get("pending", false)):
-		_finish_simultaneous_negation_submission(context)
-		return
-	event_scheduler.drain()
-	_emit_state()
+	_negation_round_service._continue_consumed_simultaneous_negation(context, responder_id, counter_card)
 
 
 ## 完成一条不再等待下一轮的同时无懈链，并恢复原卡牌、判定或出牌阶段的唯一后续流程。
 func _finish_simultaneous_negation_submission(context: Dictionary) -> void:
-	state.simultaneous_response_display.clear()
-	state.current_choice_request.clear()
-	state.current_phase = str(context.get("resume_phase", "play"))
-	_finish_trick_negation_chain(context, bool(context.get("negated", false)))
-	_resume_settlement_pipeline()
-	event_scheduler.drain()
-	# 原父牌尚可能有后续目标；响应层只结束自己的内容，出牌窗口由统一空闲出口恢复。
-	_emit_state()
-	if not state.game_over and state.current_phase == "play" and ai_coordinator.is_ai_controlled(state.current_player_id) and not has_pending_card_choice():
-		_schedule_ai_action()
+	_negation_round_service._finish_simultaneous_negation_submission(context)
 
 
 ## 以系统放弃响应关闭本轮剩余请求；请求历史保留取消结果，但不会再次进入链恢复分支。
 func _close_remaining_simultaneous_negation_choices() -> void:
-	# 待关闭请求 ID 副本；提交运行时响应会修改原字典，因此不能直接遍历键视图。
-	var remaining_request_ids: Array = _pending_negation_choices.keys().duplicate()
-	for request_id_variant: Variant in remaining_request_ids:
-		# 当前剩余请求 ID；可能已被更早的同步回调移除，提交前再次复核。
-		var request_id: int = int(request_id_variant)
-		if not _pending_negation_choices.has(request_id):
-			continue
-		# 当前剩余请求；系统只提交空选择并释放 token，不消费任何实体牌。
-		var choice_data: Dictionary = _pending_negation_choices.get(request_id, {}) as Dictionary
-		# 当前系统响应；actor 与 event 必须保持原请求归属才能通过运行时校验。
-		var response: ChoiceResponse = ChoiceResponse.new(request_id, int(choice_data.get("runtime_event_id", -1)), int(choice_data.get("chooser_id", -1)), false)
-		response.source = "system"
-		event_scheduler.submit_choice(response, true)
-		_cancel_paced_response_prompt(request_id)
-		_pending_negation_choices.erase(request_id)
+	_negation_round_service._close_remaining_simultaneous_negation_choices()
 
 
 ## 把本地玩家仍活动的并行请求写入单请求兼容快照；其他玩家候选继续只通过各自网络请求传递。
 func _refresh_simultaneous_choice_snapshot() -> void:
-	if state == null:
-		return
-	state.current_choice_request.clear()
-	for choice_variant: Variant in _pending_negation_choices.values():
-		# 当前私有请求；桌面兼容快照只选择本地玩家本人，避免最后登记的 AI 请求覆盖本地手牌交互。
-		var choice_data: Dictionary = choice_variant as Dictionary
-		if int(choice_data.get("chooser_id", -1)) != local_human_player_id:
-			continue
-		# 当前候选 UID；快照继续使用 ChoiceRequest 的 card_ids 字段，不复制完整牌面对象。
-		var card_ids: Array[int] = []
-		for candidate_variant: Variant in choice_data.get("candidates", []) as Array:
-			card_ids.append(int((candidate_variant as Dictionary).get("uid", -1)))
-		state.current_choice_request = {
-			"request_id":int(choice_data.get("request_id", -1)),
-			"event_id":int(choice_data.get("runtime_event_id", -1)),
-			"actor_id":local_human_player_id,
-			"choice_type":"respond",
-			"prompt":str(choice_data.get("prompt", "")),
-			"card_ids":card_ids,
-			"selected_card_ids":[],
-			"base_context":choice_data.get("context", {}) as Dictionary,
-			"active_context":choice_data.get("context", {}) as Dictionary,
-		}
+	_negation_round_service._refresh_simultaneous_choice_snapshot()
 
 
 ## 返回指定观察者本人仍在等待提交的全部请求 ID；普通兼容选择与同时无懈共用一个稳定清单。
@@ -5797,89 +3700,12 @@ func _refresh_simultaneous_choice_snapshot() -> void:
 ## 自己仍在等待的无懈窗口误判为已失效并清空，表现为询问一闪而过后既不能使用也无法放弃。
 ## 因此这里按观察者投射本人请求清单，使界面只在权威端确实不再等待该请求时才关闭窗口。
 func _get_pending_choice_request_ids(viewer_id: int) -> Array[int]:
-	# 待办请求 ID 清单；只包含该观察者自己的请求，其他玩家的私有请求不进入本快照。
-	var request_ids: Array[int] = []
-	if viewer_id < 0:
-		return request_ids
-	# 普通兼容选择；单槽位权威副本只属于其实际选择者，其他观察者继续只读观察。
-	if not _pending_card_choice.is_empty() and int(_pending_card_choice.get("chooser_id", -1)) == viewer_id:
-		request_ids.append(int(_pending_card_choice.get("request_id", -1)))
-	# 同时无懈响应；同一轮可以为全部存活玩家并行登记，必须逐条比对本人才不会漏掉仍在等待的窗口。
-	for choice_variant: Variant in _pending_negation_choices.values():
-		# 当前私有请求；响应者不属于本观察者时不属于其待办清单。
-		var choice_data: Dictionary = choice_variant as Dictionary
-		if int(choice_data.get("chooser_id", -1)) == viewer_id:
-			request_ids.append(int(choice_data.get("request_id", -1)))
-	return request_ids
-
-
-## 离线全角色控制中发布下一名仍待操作角色的无懈请求；普通离线与联机仍保持原并行发布语义。
-func _publish_next_control_all_negation_choice() -> void:
-	# LAN 的不同连接仍并行作答；同一操控者负责的两个 actor 按当前视角依次发布。
-	if _is_lan_authority_session():
-		for choice_variant: Variant in _pending_negation_choices.values():
-			# 尚待作答的请求；只重发属于操控者双角色集合的当前窗口。
-			var delegated_choice: Dictionary = choice_variant as Dictionary
-			# 该请求真正的输入提供者；普通独立玩家不受代理窗口重发影响。
-			var submitter_id: int = _resolve_turn_input_submitter(int(delegated_choice.get("chooser_id", -1)))
-			if not _get_controlled_actor_ids_for_controller(submitter_id).is_empty() and _is_delegated_choice_current_operator(delegated_choice):
-				_publish_card_choice_request(delegated_choice, false)
-		return
-	if not _control_all_characters_enabled or _pending_negation_choices.is_empty():
-		return
-	for choice_variant: Variant in _pending_negation_choices.values():
-		var choice_data: Dictionary = choice_variant as Dictionary
-		if int(choice_data.get("chooser_id", -1)) != local_human_player_id:
-			continue
-		card_choice_requested.emit(choice_data.duplicate(true))
-		return
+	return _negation_round_service._get_pending_choice_request_ids(viewer_id)
 
 
 ## 完成异步无懈链并恢复原目标；被抵消时只跳过当前目标，未抵消时从同一目标的效果入口继续。
 func _finish_trick_negation_chain(context: Dictionary, final_negated: bool) -> void:
-	if context.has("rule_negation_sequence_id"):
-		# 原规则内容结果槽；链结束只交回最终奇偶，父步骤负责继续效果。
-		var sequence: RuleStepSequence = _rule_sequences.get(int(context.rule_negation_sequence_id)) as RuleStepSequence
-		if sequence != null:
-			sequence.context["negated"] = final_negated
-		return
-	if context.has("judgment_area_sequence_id"):
-		# 原判定阶段结果槽；链完成只归还结果，不提前执行延时牌定义。
-		var sequence: RuleStepSequence = _rule_sequences.get(int(context.judgment_area_sequence_id)) as RuleStepSequence
-		if sequence != null:
-			sequence.context.negated = final_negated
-		return
-	# 原锦囊 UID；选择等待期间必须仍位于处理区。
-	var parent_card_uid: int = int(context.get("parent_card_uid", -1))
-	# 原锦囊实体；等待期间已经离开处理区时禁止恢复旧效果。
-	var parent_card: CardInstance = _find_processing_card(parent_card_uid)
-	if parent_card == null:
-		return
-	if final_negated:
-		_emit_rule_timing("eventNeutralized", int(context.get("target_id", -1)), int(context.get("source_id", -1)), int(context.get("target_id", -1)), {"card_uid":parent_card_uid, "card_id":parent_card.definition_id, "negated":true})
-		# 当前锦囊源码；需要避免重复无效目标的牌自行声明是否记录本回合AI记忆。
-		var negated_definition: CardDefinition = GameDatabase.get_card_definition(parent_card.definition_id)
-		if negated_definition != null and negated_definition.records_failed_ai_target_when_negated():
-			record_failed_card_target(int(context.get("source_id", -1)), parent_card.definition_id, int(context.get("target_id", -1)))
-	if bool(context.get("delayed_judgment", false)):
-		_resolve_delayed_judgment_card(int(context.get("target_id", -1)), parent_card, final_negated)
-		return
-	if effect_resolver.continue_negation(context, final_negated):
-		return
-	if final_negated:
-		_complete_active_card_target(parent_card_uid)
-		return
-	# 恢复键；效果执行器重新查询无懈可击时读取 false 并直接继续当前目标。
-	var source_id: int = int(context.get("source_id", -1))
-	var target_id: int = int(context.get("target_id", -1))
-	var trick_id: String = str(context.get("trick_id", parent_card.definition_id))
-	var resume_key: String = _negation_resume_key(parent_card_uid, source_id, target_id, trick_id)
-	_negation_resume_results[resume_key] = false
-	# 普通锦囊重新进入当前目标效果；延时锦囊无使用者时直接结束本次处理，避免重新放置同一判定牌。
-	if source_id < 0:
-		_finalize_processing_card(parent_card_uid)
-		return
-	_resume_active_card_target(parent_card_uid)
+	_negation_round_service._finish_trick_negation_chain(context, final_negated)
 
 
 ## 消耗并返回响应实体牌或虚拟牌；返回 null 表示玩家无法响应。
@@ -5891,128 +3717,18 @@ func consume_response_card(player_id: int, response_pattern: String) -> CardInst
 
 ## 返回一条响应选择中被点击装备的源码定义；普通手牌、失效装备或不支持当前模式时返回 null。
 func _get_equipment_response_definition(choice_data: Dictionary, selected_uid: int) -> CardDefinition:
-	# 选择者状态；装备必须仍位于其公开装备区。
-	var player: PlayerState = state.get_player(int(choice_data.get("chooser_id", -1)))
-	if player == null:
-		return null
-	# 当前响应模式集合；由权威请求创建，客户端不能自行扩展。
-	var response_patterns: Array[String] = _string_array((choice_data.get("context", {}) as Dictionary).get("response_patterns", []) as Array)
-	for equipment_variant: Variant in player.equipment.values():
-		# 当前装备实体；UID 必须与选择完全一致。
-		var equipment_card: CardInstance = equipment_variant as CardInstance
-		if equipment_card.uid != selected_uid:
-			continue
-		# 当前装备定义；再次调用候选钩子防止等待期间条件变化。
-		var equipment_definition: CardDefinition = GameDatabase.get_card_definition(equipment_card.definition_id)
-		# 当前装备所在槽位；本次结算整体停用的槽位不再是合法响应入口，迟到提交必须与候选阶段得到同一结论。
-		if _read_ignored_equipment_slots(choice_data.get("context", {}) as Dictionary).has(_find_equipment_slot_for_card(player, equipment_card)):
-			return null
-		if equipment_definition != null and equipment_definition.can_offer_equipment_response(self, player.player_id, response_patterns):
-			return equipment_definition
-		return null
-	return null
+	return _card_response_service._get_equipment_response_definition(choice_data, selected_uid)
 
 
 ## 消耗若干已经由装备源码验证的普通手牌，并生成按材料聚合花色与颜色的虚拟响应牌。
 ## 装备转化的响应同样区分“使用”与“打出”，材料经处理区进入弃牌堆，不构成一次“弃置牌”动作。
 func consume_virtual_equipment_response(player_id: int, equipment_uid: int, material_card_uids: Array[int], response_pattern: String, virtual_card_definition_id: String, log_message: String, response_context: Dictionary = {}) -> CardInstance:
-	# 材料角色；源码仍负责装备条件与数量，此处再次验证UID、区域和重复材料。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or material_card_uids.is_empty() or response_pattern.is_empty() or virtual_card_definition_id.is_empty():
-		return null
-	# 原始材料实体与快照；生成方案不会提前移动或通知消费。
-	var material_cards: Array[CardInstance] = []
-	# 稳定原材料快照；用于等待后展示和来源判定。
-	var material_snapshots: Array[Dictionary] = []
-	# 去重身份；同一实体不得支付两份材料费用。
-	var seen: Array[int] = []
-	for material_uid: int in material_card_uids:
-		# 当前普通手牌材料；装备响应定义已经限制其合法区域。
-		var material: CardInstance = player.find_hand_card(material_uid)
-		if material == null or seen.has(material_uid):
-			return null
-		seen.append(material_uid)
-		material_cards.append(material)
-		material_snapshots.append(material.to_dict())
-	# 逻辑响应聚合；不继承多材料中的任一点数。
-	var aggregate: Dictionary = VirtualCard.resolve_material_aggregate(material_cards)
-	# 方案的逻辑代理；它不进入权威牌区域。
-	var candidate: CardInstance = CardInstance.new(virtual_card_definition_id, str(aggregate.get("suit", "none")), 0)
-	if candidate.suit == "none" and str(aggregate.get("color", "none")) != "none":
-		candidate.color_override = str(aggregate.color)
-	# 纯数据材料方案；由响应序列在前置窗口之后逐张消费。
-	var plan: Dictionary = {"equipment_uid":equipment_uid, "material_uids":material_card_uids.duplicate(), "material_snapshots":material_snapshots, "candidate":candidate.to_dict(), "presentation_faces":ConvertedCardPresentation.build_faces(material_cards, virtual_card_definition_id), "log_message":log_message}
-	# 当前装备选择归属的响应序列；只写入其方案，不创建第二个消费循环。
-	var sequence: RuleStepSequence = _rule_sequences.get(int(response_context.get("response_resolution_sequence_id", -1))) as RuleStepSequence
-	if sequence != null:
-		sequence.context["equipment_response_plan"] = plan
-		return candidate
-	# 独立兼容调用同样经统一服务；只有同步完成时立即返回最终牌。
-	var context: Dictionary = response_context.duplicate(true)
-	context["equipment_response_plan"] = plan
-	return _consume_response_card_uid_patterns(player_id, -1, [response_pattern], [], "", context)
+	return _card_response_service.consume_virtual_equipment_response(player_id, equipment_uid, material_card_uids, response_pattern, virtual_card_definition_id, log_message, response_context)
 
 
 ## 处理普通锦囊的【无懈可击】响应链；附加上下文用于阶段型锦囊在异步响应后回到原步骤。
 func resolve_trick_negation(source_id: int, target_id: int, trick_id: String, continuation_context: Dictionary = {}) -> bool:
-	if state == null or state.game_over:
-		return false
-	# 附加上下文指定的原锦囊 UID；五谷展示牌等处理区附属牌存在时必须优先使用稳定 UID 定位父牌。
-	var parent_card_uid_hint: int = int(continuation_context.get("parent_card_uid", -1))
-	# 当前被响应锦囊；普通锦囊和延时锦囊结算时都位于公共处理区。
-	var parent_card: CardInstance = _find_processing_card(parent_card_uid_hint) if parent_card_uid_hint >= 0 else _find_processing_card_by_definition(trick_id)
-	# 当前锦囊目标是否被直击；其本人不进入无懈名单，但其他角色仍可对该锦囊正常使用无懈。
-	var target_response_blocked: bool = parent_card != null and is_card_target_direct_hit(parent_card.uid, target_id)
-	# 恢复结果键；本地玩家提交后重新进入效果执行器时只读取一次，避免再次弹出同一询问。
-	var resume_key: String = _negation_resume_key(parent_card.uid if parent_card != null else -1, source_id, target_id, trick_id)
-	if _negation_resume_results.has(resume_key):
-		var resumed_negated: bool = bool(_negation_resume_results[resume_key])
-		_negation_resume_results.erase(resume_key)
-		return resumed_negated
-	# 当前抵消状态；每使用一张【无懈可击】翻转一次，最终为 true 表示原锦囊被抵消。
-	var negated: bool = false
-	# 本次目标独立的响应顺序；无名杀在每个 useCardToBegin 目标事件上分别建立无懈链，多目标牌不会共享一次抵消结果。
-	var response_order_ids: Array[int] = []
-	for player: PlayerState in _get_alive_players_in_action_order(state.current_player_id):
-		if target_response_blocked and player.player_id == target_id:
-			continue
-		response_order_ids.append(player.player_id)
-	# 无懈响应上下文；全部字段可序列化，异步选择后能够从准确响应者与目标继续。
-	var negate_context: Dictionary = {
-		"kind":"trick_negation",
-		"parent_card_uid":parent_card.uid if parent_card != null else -1,
-		"source_id":source_id,
-		"target_id":target_id,
-		"trick_id":trick_id,
-		"negated":negated,
-		"response_order_ids":response_order_ids,
-		"response_index":0,
-		"wuxie_response_results":[],
-		"root_event_id":state.current_event_id,
-		# 动作类别显式声明为“使用”：【无懈可击】只有“使用”一种合法动作，不是“打出”也不是“弃置”。
-		"response_action":CARD_ACTION_USE,
-	}
-	for context_key_variant: Variant in continuation_context.keys():
-		# 附加上下文字段名；仅复制可序列化阶段信息，不覆盖当前无懈响应的核心归属字段。
-		var context_key: String = str(context_key_variant)
-		if not negate_context.has(context_key):
-			negate_context[context_key] = continuation_context[context_key_variant]
-	# 链推进结果；正式对局通常在首个可响应角色处暂停，无人持有无懈时同步返回未抵消。
-	var chain_result: Dictionary = _advance_trick_negation_chain(negate_context)
-	return bool(chain_result.get("negated", false))
-
-
-## 构造无懈可击恢复键；所有字段均为可序列化值，支持同名牌对不同目标分别结算。
-func _negation_resume_key(parent_card_uid: int, source_id: int, target_id: int, trick_id: String) -> String:
-	return "%d:%d:%d:%s" % [parent_card_uid, source_id, target_id, trick_id]
-
-
-## 按定义 ID 查找处理区中的原锦囊；同一同步结算栈只会有一张对应父牌。
-func _find_processing_card_by_definition(definition_id: String) -> CardInstance:
-	for processing_card: CardInstance in state.processing_area:
-		if processing_card.definition_id == definition_id:
-			return processing_card
-	return null
+	return _negation_round_service.resolve_trick_negation(source_id, target_id, trick_id, continuation_context)
 
 
 ## 返回当前是否有一条判定正在等待判定前技能或其后续选择完成；内容脚本只读取该布尔状态，不取得内部请求字典。
@@ -6857,201 +4573,38 @@ func _expire_hand_view_as_effects_for_turn(player_id: int) -> void:
 
 ## 令指定角色从摸牌堆或弃牌堆获得最顶上的指定牌；先完整检索摸牌堆，缺失时才检索弃牌堆。
 func gain_top_named_card_from_draw_or_discard(player_id: int, definition_id: String, reason: String = "gain_named_card", allow_out_of_game: bool = false) -> CardMoveResolutionService:
-	# 获得者；死亡、离场或终局后不再改变牌区。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or (player.out_of_game and not allow_out_of_game) or state.game_over or definition_id.is_empty():
-		return _begin_pile_card_gain(player_id, -1, ["draw_pile", "discard_pile"], reason, allow_out_of_game)
-	# 指定实体；数组末尾是牌堆顶与弃牌堆顶，倒序扫描保证取得最顶上的匹配牌而不改变其他牌相对顺序。
-	var matched_card: CardInstance
-	for draw_index: int in range(state.draw_pile.size() - 1, -1, -1):
-		# 当前摸牌堆候选；只比较稳定定义ID，不移动未命中的牌。
-		var draw_card: CardInstance = state.draw_pile[draw_index]
-		if draw_card.definition_id == definition_id:
-			matched_card = draw_card
-			break
-	if matched_card == null:
-		for discard_index: int in range(state.discard_pile.size() - 1, -1, -1):
-			# 当前弃牌堆候选；从顶部向下遇到首张匹配牌后立即停止。
-			var discard_card: CardInstance = state.discard_pile[discard_index]
-			if discard_card.definition_id == definition_id:
-				matched_card = discard_card
-				break
-	return _begin_pile_card_gain(player_id, matched_card.uid if matched_card != null else -1, ["draw_pile", "discard_pile"], reason, allow_out_of_game, "%s从牌堆或弃牌堆获得了一张牌。" % player.display_name)
+	return _pile_operation_service.gain_top_named_card_from_draw_or_discard(player_id, definition_id, reason, allow_out_of_game)
 
 
 ## 按类型、花色、规则牌名或定义ID分组，从摸牌堆或弃牌堆为角色获得每组指定数量的牌。
 ## 摸牌堆优先于弃牌堆，同一区域从顶部向下检索；某组不足时获得现存数量且不以其他组补足。
 func gain_group_cards_from_draw_or_discard(player_id: int, group_kind: String, groups: Array, count_each: int, reason: String = "gain_group_cards", allow_out_of_game: bool = false) -> int:
-	# 获得者；死亡、离场、终局或无效数量时不移动任何牌。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or (player.out_of_game and not allow_out_of_game) or state.game_over or count_each <= 0:
-		return 0
-	# 查询使用区域副本，锁定有限UID；取消不反复重试同一张，也不提前改变知识。
-	var available_draw: Array[CardInstance] = state.draw_pile.duplicate()
-	# 弃牌堆副本；始终在摸牌堆检索完成后补足。
-	var available_discard: Array[CardInstance] = state.discard_pile.duplicate()
-	# 实际候选清单；分组之间不会重复选同一实体。
-	var selected_uids: Array[int] = []
-	for group_variant: Variant in groups:
-		# 当前分组值；语义沿用统一纯查询。
-		var group_value: String = str(group_variant)
-		for _copy_index: int in range(count_each):
-			# 当前副本中最顶端的匹配牌。
-			var matched_card: CardInstance = _find_top_group_card(available_draw, group_kind, group_value)
-			if matched_card == null:
-				matched_card = _find_top_group_card(available_discard, group_kind, group_value)
-			if matched_card == null:
-				break
-			selected_uids.append(matched_card.uid)
-			available_draw.erase(matched_card)
-			available_discard.erase(matched_card)
-	# 可等待批量获得；最终数量只能在完成后读取。
-	var resolution: RefCounted = begin_gain_cards(player_id, -1, selected_uids, ["draw_pile", "discard_pile"], reason, Callable(), allow_out_of_game)
-	return resolution.count if resolution.completed else 0
-
-
-## 从指定牌区顶部方向查找首张匹配分组的实体牌；只读查询不改变未命中牌的相对顺序。
-func _find_top_group_card(card_zone: Array[CardInstance], group_kind: String, group_value: String) -> CardInstance:
-	for card_index: int in range(card_zone.size() - 1, -1, -1):
-		# 当前候选实体；分组属性由稳定牌定义或实体花色读取。
-		var card: CardInstance = card_zone[card_index]
-		# 当前牌静态定义；类型与规则牌名不受玩家显示名称模式影响。
-		var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-		if group_kind == "type" and str(definition.get("type", "")) == group_value:
-			return card
-		if group_kind == "suit" and card.suit == group_value:
-			return card
-		if group_kind == "rule_name" and str(definition.get("rule_name", definition.get("original_name", ""))) == group_value:
-			return card
-		if group_kind == "definition_id" and card.definition_id == group_value:
-			return card
-	return null
+	return _pile_operation_service.gain_group_cards_from_draw_or_discard(player_id, group_kind, groups, count_each, reason, allow_out_of_game)
 
 
 ## 从摸牌堆与弃牌堆获得指定数量且结算牌名字数相同的牌；优先选可取得数量最多的字数组，数量相同则优先含有更顶端牌的字数组。
 func gain_same_name_length_cards_from_draw_or_discard(player_id: int, requested_count: int, reason: String = "gain_same_name_length_cards", allow_out_of_game: bool = false) -> int:
-	# 获得者；死亡、未获明确离场许可的离场角色、终局或非正数量均不执行牌区移动。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or (player.out_of_game and not allow_out_of_game) or state.game_over or requested_count <= 0:
-		return 0
-	# 各结算名字数的可取得总数；摸牌堆与弃牌堆合并统计，属性【杀】等继续按统一rule_name计数。
-	var available_count_by_name_length: Dictionary = {}
-	for card_zone: Array[CardInstance] in [state.draw_pile, state.discard_pile]:
-		for card: CardInstance in card_zone:
-			# 当前实体的结算名字数；缺失定义返回0，不参与同字数取牌。
-			var name_length: int = get_card_original_name_length(card.definition_id)
-			if name_length > 0:
-				available_count_by_name_length[name_length] = int(available_count_by_name_length.get(name_length, 0)) + 1
-	if available_count_by_name_length.is_empty():
-		return 0
-	# 最佳字数候选；先按可取得数量选择，平局时按“摸牌堆顶、弃牌堆顶”的扫描顺序维持稳定结果。
-	var selected_name_length: int = 0
-	var selected_available_count: int = -1
-	for card_zone: Array[CardInstance] in [state.draw_pile, state.discard_pile]:
-		for card_index: int in range(card_zone.size() - 1, -1, -1):
-			# 当前顶向候选的名字数；同一名字数只在首次遇到时参与平局比较。
-			var candidate_name_length: int = get_card_original_name_length(card_zone[card_index].definition_id)
-			var candidate_available_count: int = int(available_count_by_name_length.get(candidate_name_length, 0))
-			if candidate_name_length > 0 and candidate_available_count > selected_available_count:
-				selected_name_length = candidate_name_length
-				selected_available_count = candidate_available_count
-	if selected_name_length <= 0:
-		return 0
-	# 有限候选快照；先牌堆后弃牌堆，移动取消不会造成原地while自旋。
-	var selected_uids: Array[int] = []
-	for card_zone: Array[CardInstance] in [state.draw_pile, state.discard_pile]:
-		for card_index: int in range(card_zone.size() - 1, -1, -1):
-			if selected_uids.size() >= requested_count:
-				break
-			if get_card_original_name_length(card_zone[card_index].definition_id) == selected_name_length:
-				selected_uids.append(card_zone[card_index].uid)
-	# 独立批次结果；每张完成全部窗口后才开始下一张。
-	var resolution: RefCounted = begin_gain_cards(player_id, -1, selected_uids, ["draw_pile", "discard_pile"], reason, Callable(), allow_out_of_game)
-	return resolution.count if resolution.completed else 0
-
-
-## 从指定牌区顶部方向查找首张结算牌名字数匹配的实体；只读查询不会重排或移动未命中牌。
-func _find_top_card_by_name_length(card_zone: Array[CardInstance], name_length: int) -> CardInstance:
-	for card_index: int in range(card_zone.size() - 1, -1, -1):
-		# 当前实体；统一通过结算名称接口比较，避免显示名称模式影响实际规则。
-		var card: CardInstance = card_zone[card_index]
-		if get_card_original_name_length(card.definition_id) == name_length:
-			return card
-	return null
+	return _pile_operation_service.gain_same_name_length_cards_from_draw_or_discard(player_id, requested_count, reason, allow_out_of_game)
 
 
 ## 令指定角色从摸牌堆获得最顶上的固定牌名字数卡牌；普通牌按《崩铁杀》自定义牌名计算，属性【杀】等规则名牌优先按规则名计算。
 func gain_top_draw_card_by_name_length(player_id: int, name_length: int, reason: String = "gain_name_length_card") -> CardMoveResolutionService:
-	# 获得者；无效角色和非正名字数不会查询或移动牌堆。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or player.out_of_game or state.game_over or name_length <= 0:
-		return _begin_pile_card_gain(player_id, -1, ["draw_pile"], reason, false)
-	# 指定实体；倒序扫描摸牌堆取得最顶上的匹配卡牌，弃牌堆不参与本接口。
-	var matched_card: CardInstance
-	for draw_index: int in range(state.draw_pile.size() - 1, -1, -1):
-		# 当前摸牌堆候选；统一结算名字数匹配时即为最顶上的合法实体。
-		var draw_card: CardInstance = state.draw_pile[draw_index]
-		if get_card_original_name_length(draw_card.definition_id) == name_length:
-			matched_card = draw_card
-			break
-	return _begin_pile_card_gain(player_id, matched_card.uid if matched_card != null else -1, ["draw_pile"], reason, false, "%s从牌堆获得了一张牌。" % player.display_name)
+	return _pile_operation_service.gain_top_draw_card_by_name_length(player_id, name_length, reason)
 
 
 ## 令指定角色从摸牌堆顶向下获得首张满足序列化过滤条件的牌；弃牌堆与重洗流程不参与本次检索。
 func gain_top_draw_card_matching(player_id: int, filter: Dictionary, reason: String = "gain_matching_draw_card") -> CardMoveResolutionService:
-	# 获得者；死亡、离场、终局或空过滤条件不会移动任何牌。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or player.out_of_game or state.game_over or filter.is_empty():
-		return _begin_pile_card_gain(player_id, -1, ["draw_pile"], reason, false)
-	# 最顶端匹配实体；数组末尾是摸牌堆顶，倒序扫描不会改变未命中牌的相对顺序。
-	var matched_card: CardInstance
-	for draw_index: int in range(state.draw_pile.size() - 1, -1, -1):
-		# 当前摸牌堆候选；牌面与静态定义共同参与过滤器复核。
-		var draw_card: CardInstance = state.draw_pile[draw_index]
-		if _does_draw_card_match_filter(draw_card, filter):
-			matched_card = draw_card
-			break
-	return _begin_pile_card_gain(player_id, matched_card.uid if matched_card != null else -1, ["draw_pile"], reason, false, "%s从牌堆获得了一张牌。" % format_player_state_log_name(player))
+	return _pile_operation_service.gain_top_draw_card_matching(player_id, filter, reason)
 
 
 ## 判断一张摸牌堆实体是否满足通用检索过滤器；全部已声明字段采用“且”关系，未声明字段不参与限制。
 func _does_draw_card_match_filter(card: CardInstance, filter: Dictionary) -> bool:
-	if card == null:
-		return false
-	# 当前牌静态定义；牌效、类型与属性均从稳定内容数据读取。
-	var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-	# 单一定义ID限制；适合精确检索【桃】等固定牌。
-	var required_definition_id: String = str(filter.get("definition_id", ""))
-	if not required_definition_id.is_empty() and card.definition_id != required_definition_id:
-		return false
-	# 定义ID集合限制；空数组表示不限制，非空时至少命中其中一项。
-	var required_definition_ids: Array = filter.get("definition_ids", []) as Array
-	if not required_definition_ids.is_empty() and not required_definition_ids.has(card.definition_id):
-		return false
-	# 共享牌效限制；普通、火与雷【杀】可通过effect_id统一识别。
-	var required_effect_id: String = str(filter.get("effect_id", ""))
-	if not required_effect_id.is_empty() and str(definition.get("effect_id", "")) != required_effect_id:
-		return false
-	# 属性集合限制；用于只保留火焰与雷属性牌并排除普通属性。
-	var required_natures: Array = filter.get("natures", []) as Array
-	if not required_natures.is_empty() and not required_natures.has(str(definition.get("nature", "normal"))):
-		return false
-	# 卡牌类型限制；basic、trick与equipment使用内容数据中的稳定类型值。
-	var required_type: String = str(filter.get("type", ""))
-	if not required_type.is_empty() and str(definition.get("type", "")) != required_type:
-		return false
-	return true
+	return _pile_operation_service._does_draw_card_match_filter(card, filter)
 
 
 ## 把从牌堆或弃牌堆获得的实体恢复为仅获得者知晓的手牌信息；技能即使写明牌名也不向其他角色保留牌面知识。
 func _prepare_hidden_pile_gain(card: CardInstance, player_id: int) -> void:
-	if card == null:
-		return
-	card.shown = false
-	card.known_to.clear()
-	if player_id >= 0:
-		card.known_to.append(player_id)
-	card.private_owner_id = player_id
+	_pile_operation_service._prepare_hidden_pile_gain(card, player_id)
 
 
 ## 记录一张牌在当前回合未能对指定目标产生预期效果；只保存稳定定义ID和玩家ID，不持有牌或玩家对象。
@@ -7453,372 +5006,89 @@ func get_players_in_attack_range(source_id: int, excluded_player_ids: Array[int]
 
 ## 将指定存活角色加入额外完整回合队列；技能侧应通过 `who.addPhase()` 调用本端口。
 func add_phase(player_id: int, reason: String = "", allow_out_of_game: bool = false) -> bool:
-	if not _turn_order.enqueue(state, player_id, allow_out_of_game):
-		return false
-	# 此处只发布已受理的登记；真正执行前仍需复核角色是否在场。
-	var player: PlayerState = state.get_player(player_id)
-	add_log("%s获得了一个额外的回合。" % format_player_state_log_name(player))
-	return true
+	return _extra_phase_service.add_phase(player_id, reason, allow_out_of_game)
 
 
 ## 将当前角色本回合尚未执行的四个主要阶段直接转换为出牌阶段；转换不产生跳过时机，也不登记额外阶段。
 func convert_current_turn_main_phases_to_play(player_id: int, reason: String = "") -> bool:
-	# 阶段转换角色；只允许当前回合仍存活在场的角色在结束阶段前建立本回合转换规则。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or player.out_of_game or state.game_over or state.current_player_id != player_id or _get_effective_rule_phase() == "finish":
-		return false
-	# 转换阶段集合；复制统一主要阶段目录，避免技能侧维护判定、摸牌、出牌、弃牌四份硬编码。
-	var converted_phases: Array[String] = RuleTimingCatalog.MAIN_PHASES.duplicate()
-	_main_phase_play_conversions[player_id] = converted_phases
-	# 转换原因只进入可回放运行时事件，不输出“跳过”或“额外阶段”日志，避免混淆阶段定义。
-	_record_runtime_event("mainPhaseConversion", "phase", {"player_id":player_id, "target_phase":"play", "reason":reason}, {"converted_phases":converted_phases.duplicate()}, _current_turn_event_id)
-	return true
+	return _extra_phase_service.convert_current_turn_main_phases_to_play(player_id, reason)
 
 
 ## 判断指定原主要阶段是否在当前回合被直接转换为出牌阶段；普通出牌阶段本身无需特殊调度上下文。
 func _is_main_phase_converted_to_play(player_id: int, phase_name: String) -> bool:
-	if not RuleTimingCatalog.is_main_phase(phase_name):
-		return false
-	return (_main_phase_play_conversions.get(player_id, []) as Array).has(phase_name)
+	return _extra_phase_service._is_main_phase_converted_to_play(player_id, phase_name)
 
 
 ## 返回指定角色当前能否排队额外出牌阶段；阶段必须仍属于该角色的当前回合或其正在执行的额外弃牌阶段。
 func can_add_play_phase(player_id: int) -> bool:
-	# 获得阶段的角色；失效、阵亡、离场或终局后都不能继续加入阶段队列。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or player.out_of_game or state.game_over or state.current_player_id != player_id:
-		return false
-	# 当前回合在结束阶段前均可登记后续出牌阶段；实际执行点由现有阶段流程统一消费。
-	return _get_effective_rule_phase() in ["start", "judgment", "draw", "play", "discard", "finish"]
+	return _extra_phase_service.can_add_play_phase(player_id)
 
 
 ## 为指定角色排队一个额外出牌阶段；当前角色可在出牌阶段或弃牌阶段触发点登记。
 func add_play_phase(player_id: int, reason: String = "") -> bool:
-	# 获得额外出牌阶段的角色；公开查询统一处理存活、离场、终局、回合归属与阶段边界。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if not can_add_play_phase(player_id):
-		return false
-	_extra_play_phase_counts[player_id] = int(_extra_play_phase_counts.get(player_id, 0)) + 1
-	# 当前规则阶段；普通选择会把公开阶段临时写为choice，因此必须读取选择保存的resume_phase才能保留真实插入点。
-	var source_phase: String = _get_effective_rule_phase()
-	# 本次额外出牌阶段的明确后继；额外阶段内再次获得阶段时继承当前阶段原本的最终去向。
-	var return_point: String = _resolve_extra_play_phase_return_point(source_phase)
-	# 当前角色的后继队列；与次数队列保持一一对应，多个额外阶段可以拥有不同的最终去向。
-	var return_points: Array = (_extra_play_phase_return_points.get(player_id, []) as Array).duplicate()
-	return_points.append(return_point)
-	_extra_play_phase_return_points[player_id] = return_points
-	# 弃牌阶段获得的额外出牌阶段完成后直接进入结束阶段，不能再次执行一个普通弃牌阶段。
-	if return_point == "finish":
-		_extra_play_phase_returns_to_finish[player_id] = true
-	add_log("%s获得了一个额外的出牌阶段。" % format_player_state_log_name(player))
-	return true
+	return _extra_phase_service.add_play_phase(player_id, reason)
 
 
 ## 执行一个可属于非当前回合角色的独立额外出牌阶段；阶段结束后通过稳定技能上下文交回创建者。
 func request_extra_play_phase(player_id: int, source_id: int, reason: String, completion_context: Dictionary) -> bool:
-	if state == null or state.game_over or not _active_independent_play_phase.is_empty():
-		return false
-	# 阶段角色；死亡或离场角色不能获得新的独立出牌阶段。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	# 原回合角色；独立阶段完成后必须恢复其结束阶段，而不是按阶段角色座次推进正常下家。
-	var original_player_id: int = state.current_player_id
-	# 原公开阶段；通常为finish，仍完整保存以支持其他可复用规则入口。
-	var original_phase: String = state.current_phase
-	# 原阶段索引；恢复后界面与阶段守卫继续使用原回合位置。
-	var original_phase_index: int = state.phase_index
-	_active_independent_play_phase = {
-		"phase_id":_next_inserted_phase_id,
-		"player_id":player_id,
-		"source_id":source_id,
-		"reason":reason,
-		"parent_event_id":state.current_event_id,
-		"completion_context":completion_context.duplicate(true),
-		"original_player_id":original_player_id,
-		"original_phase":original_phase,
-		"original_phase_index":original_phase_index,
-		"original_ai_action_count":_ai_actions_this_turn,
-	}
-	_next_inserted_phase_id += 1
-	# 新阶段使用独立AI行动额度；递增驱动令牌会令旧角色尚未执行的异步动作安全失效。
-	_ai_drive_token += 1
-	_ai_actions_this_turn = 0
-	state.current_player_id = player_id
-	_start_independent_extra_play_phase()
-	return true
+	return _extra_phase_service.request_extra_play_phase(player_id, source_id, reason, completion_context)
 
 
 ## 建立独立额外出牌阶段的完整phaseUse生命周期，并复用普通出牌合法性、界面与AI入口。
 func _start_independent_extra_play_phase(change_completed: bool = false) -> void:
-	if _active_independent_play_phase.is_empty() or state == null or state.game_over:
-		return
-	# 阶段角色ID；活动上下文是唯一来源，不能从原回合角色推断。
-	var player_id: int = int(_active_independent_play_phase.get("player_id", -1))
-	# 阶段角色状态；等待开始期间失效时直接结束本阶段并恢复原回合。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		_complete_active_independent_play_phase(true)
-		return
-	# 阶段来源角色；用于phaseChange与完成日志追溯技能效果来源。
-	var source_id: int = int(_active_independent_play_phase.get("source_id", -1))
-	# 前一公开阶段；通常是发动者的结束阶段。
-	var previous_phase: String = state.current_phase
-	if not change_completed:
-		_change_phase_then("phaseChange", player_id, source_id, player_id, {"from_phase":previous_phase, "to_phase":"play", "extra_phase":true, "independent_phase":true}, int(_active_independent_play_phase.get("parent_event_id", -1)), Callable(self, "_start_independent_extra_play_phase").bind(true))
-		return
-	state.current_phase = "play"
-	state.phase_index = 3
-	# 【杀】次数与阶段级用牌历史均按新的独立出牌阶段重新计算。
-	player.slash_count = 0
-	player.play_phase_card_use_history.clear()
-	player.play_phase_card_use_limit_exempt_history.clear()
-	# 独立额外出牌阶段同样是新的阶段实例；唯一的阶段重置入口负责清空轮回节额度并颁发实例号。
-	_note_play_phase_entered(player_id)
-	_record_runtime_event("phaseUse", "phase", {"player_id":player_id, "extra_phase":true, "independent_phase":true}, {}, int(_active_independent_play_phase.get("parent_event_id", -1)))
-	_begin_phase_lifecycle("phaseUse", player_id, {"turn_number":state.turn_number, "extra_phase":true, "independent_phase":true}, int(_active_independent_play_phase.get("parent_event_id", -1)), Callable(self, "_resume_play_phase_body").bind(player_id), Callable(self, "_complete_active_independent_play_phase").bind(true))
+	_extra_phase_service._start_independent_extra_play_phase(change_completed)
 
 
 ## 完成或中断独立额外出牌阶段，恢复原回合展示并把控制权交回创建技能。
 func _complete_active_independent_play_phase(interrupted: bool = false) -> void:
-	if _active_independent_play_phase.is_empty():
-		return
-	# 已完成阶段快照；先清空活动字段，允许技能回调继续创建下一项独立阶段。
-	var completed_phase: Dictionary = _active_independent_play_phase.duplicate(true)
-	_active_independent_play_phase.clear()
-	# 阶段角色ID；用于清理尚未完成的生命周期键和旧出牌请求。
-	var player_id: int = int(completed_phase.get("player_id", -1))
-	_cancel_active_play_choice("independent_extra_play_phase_complete")
-	_started_phase_lifecycles.erase("%d:phaseUse" % player_id)
-	_active_extra_play_phase_context.clear()
-	_extra_play_phase_counts.erase(player_id)
-	_extra_play_phase_return_points.erase(player_id)
-	_extra_play_phase_returns_to_finish.erase(player_id)
-	# 原回合角色与阶段；恢复发生在技能回调前，使后续额外弃牌或出牌阶段拥有正确父流程。
-	var original_player_id: int = int(completed_phase.get("original_player_id", -1))
-	state.current_player_id = original_player_id
-	state.current_phase = str(completed_phase.get("original_phase", "finish"))
-	state.phase_index = int(completed_phase.get("original_phase_index", 5))
-	_ai_actions_this_turn = int(completed_phase.get("original_ai_action_count", 0))
-	_ai_drive_token += 1
-	# 创建阶段的技能上下文；缺失或换将失效时只恢复原回合，不调用旧实例。
-	var completion_context: Dictionary = completed_phase.get("completion_context", {}) as Dictionary
-	# 回调技能持有者ID；与阶段角色相互独立。
-	var skill_owner_id: int = int(completion_context.get("skill_owner_id", -1))
-	# 回调技能稳定ID；空值表示纯系统阶段。
-	var skill_id: String = str(completion_context.get("skill_id", ""))
-	# 当前运行时技能实例；武将代次不一致时安全跳过。
-	var skill: SkillDefinition = get_skill_instance(skill_owner_id, skill_id)
-	if skill != null and skill.matches_character_generation(int(completion_context.get("skill_character_generation", -1))) and skill.can_use_effect(bool(completion_context.get("locked_skill_segment", false))):
-		# 阶段是否因角色死亡、离场或取消被中断；技能可按业务需要读取但不能改写核心阶段状态。
-		var stable_completion_context: Dictionary = completion_context.duplicate(true)
-		stable_completion_context["phase_interrupted"] = interrupted
-		skill.continue_extra_phase(stable_completion_context)
-	_emit_state()
-	# 技能回调可能登记“然后”步骤或下一项阶段；统一管线和回合尾部守卫会按顺序继续。
-	_resume_settlement_pipeline()
-	# 原回合角色在独立阶段期间死亡或离场时，恢复后必须从其真实回合中断入口推进。
-	var original_player: PlayerState = state.get_player(original_player_id) if state != null else null
-	if original_player != null and state.current_player_id == original_player_id and (not original_player.alive or original_player.out_of_game) and _active_independent_play_phase.is_empty():
-		if original_player.out_of_game:
-			_advance_after_current_player_out_of_game(original_player_id)
-		else:
-			_advance_after_current_player_death(original_player_id)
-
-
-## 返回选择窗口背后的真实规则阶段；没有普通选择时直接返回当前阶段，避免业务代码依赖临时choice展示状态。
-func _get_effective_rule_phase() -> String:
-	if state == null:
-		return ""
-	if state.current_phase == "choice" and not _pending_card_choice.is_empty():
-		return str(_pending_card_choice.get("resume_phase", ""))
-	return state.current_phase
+	_extra_phase_service._complete_active_independent_play_phase(interrupted)
 
 
 ## 判断当前是否为指定玩家自己的出牌阶段；读取选择窗口背后的真实规则阶段。
 ## 供轮回技额度登记等业务代码使用：嵌套选择期间公开阶段会临时写成choice，裸比较会整条漏记额度。
 func is_play_phase_of(player_id: int) -> bool:
-	return state != null and state.current_player_id == player_id and _get_effective_rule_phase() == "play"
+	return _extra_phase_service.is_play_phase_of(player_id)
 
 
 ## 返回当前出牌阶段实例号；仅供状态服务判断既有额度是否仍属于本阶段，不参与任何结算顺序。
 func get_play_phase_scope_id() -> int:
-	return _play_phase_scope_sequence
+	return _extra_phase_service.get_play_phase_scope_id()
 
 
 ## 进入任意出牌阶段时唯一的重置入口；所有阶段入口只能调用本函数，不得直接调用轮回状态服务。
 ## 递增实例号后再交给服务：即使某个阶段入口漏调本函数，实例号错配也会让旧额度自动失效。
 func _note_play_phase_entered(player_id: int) -> void:
-	_play_phase_scope_sequence += 1
-	if reincarnation_skill_service != null:
-		reincarnation_skill_service.on_play_phase_started(player_id, _play_phase_scope_sequence)
-
-
-## 根据额外阶段的插入位置确定结束后继；额外出牌阶段内继续插入时继承当前活动阶段的既定后继。
-func _resolve_extra_play_phase_return_point(source_phase: String) -> String:
-	if source_phase == "play" and not _active_extra_play_phase_context.is_empty():
-		return str(_active_extra_play_phase_context.get("return_point", "discard"))
-	if source_phase == "play" and not _active_converted_play_phase_context.is_empty():
-		return str(_active_converted_play_phase_context.get("return_point", "discard"))
-	if source_phase == "play" and not _active_independent_play_phase.is_empty():
-		return "independent_complete"
-	if source_phase == "discard":
-		return "finish"
-	if source_phase == "finish":
-		return "turn_complete"
-	return "discard"
+	_extra_phase_service._note_play_phase_entered(player_id)
 
 
 ## 消费指定角色队首的一个额外出牌阶段，并把其稳定后继写入当前活动上下文。
 func _consume_extra_play_phase(player_id: int) -> bool:
-	# 当前等待次数；次数与后继队列同时递减，任一缺失时使用标准弃牌后继完成防御性收口。
-	var pending_count: int = int(_extra_play_phase_counts.get(player_id, 0))
-	if pending_count <= 0:
-		return false
-	if pending_count == 1:
-		_extra_play_phase_counts.erase(player_id)
-	else:
-		_extra_play_phase_counts[player_id] = pending_count - 1
-	# 当前角色后继队列；队首对应本次即将开始的额外出牌阶段。
-	var return_points: Array = (_extra_play_phase_return_points.get(player_id, []) as Array).duplicate()
-	# 本次阶段结束后的稳定去向；异常旧状态默认进入弃牌阶段，保持原有行为。
-	var return_point: String = str(return_points.pop_front()) if not return_points.is_empty() else "discard"
-	if return_points.is_empty():
-		_extra_play_phase_return_points.erase(player_id)
-	else:
-		_extra_play_phase_return_points[player_id] = return_points
-	# 兼容标记只反映尚未消费的弃牌阶段插入项；真实调度始终读取当前活动上下文与后继队列。
-	var has_finish_return: bool = return_point == "finish" or return_points.has("finish")
-	if has_finish_return:
-		_extra_play_phase_returns_to_finish[player_id] = true
-	else:
-		_extra_play_phase_returns_to_finish.erase(player_id)
-	_active_extra_play_phase_context = {"player_id":player_id, "return_point":return_point}
-	return true
+	return _extra_phase_service._consume_extra_play_phase(player_id)
 
 
 ## 执行一个由技能插入的额外弃牌阶段；阶段开始、弃牌选择和完成回调都经过统一时机与选择协议。
 func request_extra_discard_phase(player_id: int, source_id: int, reason: String, completion_context: Dictionary) -> bool:
-	if state == null or state.game_over or not _active_extra_discard_phase.is_empty():
-		return false
-	# 阶段角色；死亡或离场角色不能建立新的额外弃牌阶段。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	# 阶段完成上下文；技能归属使用独立字段，避免本阶段的系统弃牌选择被提前交给技能恢复入口。
-	_active_extra_discard_phase = {
-		"phase_id":_next_inserted_phase_id,
-		"player_id":player_id,
-		"source_id":source_id,
-		"reason":reason,
-		"parent_event_id":state.current_event_id,
-		"completion_context":completion_context.duplicate(true),
-		"status":"begin_before",
-	}
-	_next_inserted_phase_id += 1
-	# 额外阶段使用独立生命周期键，不覆盖相同角色尚在等待的普通弃牌阶段。
-	_active_extra_discard_phase["lifecycle_scope"] = ":extra:%d" % int(_active_extra_discard_phase.phase_id)
-	# 阶段前置参数；来源角色与原父事件完整保留。
-	var phase_data: Dictionary = {"turn_number":state.turn_number, "extra_phase":true, "reason":reason}
-	# 专属服务只负责窗口，主体仍使用统一的手牌上限与弃牌选择接口。
-	var phase_service: RefCounted = PHASE_LIFECYCLE_SERVICE_SCRIPT.new(self)
-	return phase_service.begin("phaseDiscard", player_id, phase_data, int(_active_extra_discard_phase.get("parent_event_id", -1)), Callable(self, "_begin_active_extra_discard_body"), Callable(self, "_cancel_active_extra_discard_phase"), str(_active_extra_discard_phase.lifecycle_scope), source_id)
+	return _extra_phase_service.request_extra_discard_phase(player_id, source_id, reason, completion_context)
 
 
 ## 额外弃牌Before和Begin均完成后才计算主体；不靠公开阶段恢复入口猜测。
 func _begin_active_extra_discard_body() -> void:
-	if _active_extra_discard_phase.is_empty():
-		return
-	_active_extra_discard_phase["status"] = "body"
-	_continue_active_extra_discard_phase_body()
+	_extra_phase_service._begin_active_extra_discard_body()
 
 
 ## 取消未进入主体的额外阶段；不发放以完整阶段为条件的技能收益。
 func _cancel_active_extra_discard_phase() -> void:
-	_active_extra_discard_phase.clear()
-	_resume_settlement_pipeline()
-
-
-## 在额外弃牌阶段开始时机全部恢复后计算弃牌数量，并在需要时创建强制手牌选择。
-func _continue_active_extra_discard_phase_body() -> void:
-	if _active_extra_discard_phase.is_empty() or has_pending_card_choice():
-		return
-	# 阶段角色；等待触发期间死亡或离场时不再移动牌，但仍安全结束已经进入Begin的阶段。
-	var player_id: int = int(_active_extra_discard_phase.get("player_id", -1))
-	# 阶段角色状态；用于复核存活、在场和当前实际手牌上限。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		_finish_active_extra_discard_phase()
-		return
-	# 计入上限的手牌张数；被技能声明为“不计入手牌上限”的牌先从总数中扣除（【悬壶】的【桃】）。
-	var counted_hand_size: int = maxi(player.hand.size() - count_hand_limit_exempt_cards(player_id), 0)
-	# 最终弃牌数量；额外弃牌阶段与普通弃牌阶段共用“计入上限的手牌数减手牌上限”规则。
-	var discard_count: int = maxi(counted_hand_size - player.get_hand_limit(), 0)
-	if discard_count <= 0:
-		_finish_active_extra_discard_phase()
-		return
-	# 自身普通手牌候选；装备、判定区与木牛“粮”都不属于弃牌阶段的手牌上限弃置。
-	var candidates: Array[Dictionary] = _build_player_zone_candidates(player_id, player_id, true, false, false)
-	# 系统恢复上下文；完成技能信息保存在活动阶段字典，不进入普通技能选择分流。
-	var context: Dictionary = {"kind":"extra_discard_phase", "player_id":player_id, "discard_count":discard_count}
-	_active_extra_discard_phase["status"] = "discard_choice"
-	# 已同步取得的弃牌实体 UID；人类等待请求时为空，AI或零延迟恢复时可直接进入弃置流程。
-	var selected_uids: Array[int] = request_card_choice(player_id, "额外弃牌阶段", "请选择%d张手牌弃置" % discard_count, candidates, discard_count, discard_count, false, context)
-	if has_pending_card_choice():
-		return
-	_continue_extra_discard_phase_choice(context, selected_uids)
+	_extra_phase_service._cancel_active_extra_discard_phase()
 
 
 ## 恢复额外弃牌阶段的强制选牌；只弃置仍在本人普通手牌区中的合法实体。
 func _continue_extra_discard_phase_choice(context: Dictionary, selected_uids: Array[int]) -> void:
-	if _active_extra_discard_phase.is_empty() or int(context.get("player_id", -1)) != int(_active_extra_discard_phase.get("player_id", -1)):
-		return
-	# 阶段角色 ID；每张牌继续通过公开手牌弃置端口复核等待期间区域变化。
-	var player_id: int = int(context.get("player_id", -1))
-	# 原额外阶段身份；子效果插入其他阶段后仍只收尾创建此请求的实例。
-	var phase_id: int = int(_active_extra_discard_phase.get("phase_id", -1))
-	run_rule_sequence([
-		func(sequence: RuleStepSequence) -> void: sequence.effect_result = begin_discard_cards(player_id, selected_uids, ["hand"], player_id, "extra_discard_phase"),
-		func(_sequence: RuleStepSequence) -> void:
-			if int(_active_extra_discard_phase.get("phase_id", -2)) != phase_id:
-				return
-			add_log("%s在额外弃牌阶段完成弃置。" % format_player_log_name(player_id))
-			_finish_active_extra_discard_phase(),
-	])
-
-
-
-## 依次完成额外弃牌阶段的End与After；任一时机创建选择时保存状态并等待统一恢复入口继续。
-func _finish_active_extra_discard_phase() -> void:
-	if _active_extra_discard_phase.is_empty():
-		return
-	_active_extra_discard_phase["status"] = "ending"
-	# 阶段角色与独立实例范围；相同角色的普通阶段继续保留自己的生命周期。
-	var player_id: int = int(_active_extra_discard_phase.get("player_id", -1))
-	# 统一收尾服务；结束窗口顺序、重复调用与预算让步不再由阶段单独实现。
-	var phase_service: RefCounted = PHASE_LIFECYCLE_SERVICE_SCRIPT.new(self)
-	phase_service.complete("phaseDiscard", player_id, {"turn_number":state.turn_number, "extra_phase":true, "reason":str(_active_extra_discard_phase.get("reason", ""))}, int(_active_extra_discard_phase.get("parent_event_id", -1)), Callable(self, "_complete_active_extra_discard_phase"), str(_active_extra_discard_phase.get("lifecycle_scope", "")))
+	_extra_phase_service._continue_extra_discard_phase_choice(context, selected_uids)
 
 
 ## 完成额外弃牌阶段并把控制权交回创建它的技能实例；阶段字典先清空以允许回调继续创建新阶段。
 func _complete_active_extra_discard_phase() -> void:
-	if _active_extra_discard_phase.is_empty():
-		return
-	# 稳定完成上下文；先复制再清空，避免技能回调重入时覆盖仍在读取的字典。
-	var completed_phase: Dictionary = _active_extra_discard_phase.duplicate(true)
-	_active_extra_discard_phase.clear()
-	# 创建阶段的技能上下文；缺失技能表示纯系统调用，只需结束阶段而不执行额外效果。
-	var completion_context: Dictionary = completed_phase.get("completion_context", {}) as Dictionary
-	# 完成回调的技能持有者 ID；用于从权威运行时技能表定位唯一实例。
-	var skill_owner_id: int = int(completion_context.get("skill_owner_id", -1))
-	# 完成回调的稳定技能 ID；空值表示创建者不需要接收阶段完成通知。
-	var skill_id: String = str(completion_context.get("skill_id", ""))
-	# 接收额外阶段完成回调的运行时技能实例；实例失效时安全跳过回调。
-	var skill: SkillDefinition = get_skill_instance(skill_owner_id, skill_id)
-	if skill != null and skill.matches_character_generation(int(completion_context.get("skill_character_generation", -1))) and skill.can_use_effect(bool(completion_context.get("locked_skill_segment", false))):
-		skill.continue_extra_phase(completion_context)
-	# 回调可能登记下一项阶段或技能“然后”步骤；全部活动项排空后才允许结束阶段继续收尾。
-	_resume_settlement_pipeline()
+	_extra_phase_service._complete_active_extra_discard_phase()
 
 
 ## 执行一个由技能插入的额外摸牌阶段；阶段开始、数量窗口、摸牌与完成回调都经过统一时机协议。
@@ -7829,203 +5099,42 @@ func _complete_active_extra_discard_phase() -> void:
 ## 完成契约：**无论阶段正常结束还是被 Before 取消**，创建技能都会收到 continue_extra_phase 回调，
 ## 并在上下文里读到 phase_interrupted 标记；“摸牌→出牌→弃牌”这类多段阶段链因此不会因为一次取消而永久停摆。
 func request_extra_draw_phase(player_id: int, source_id: int, reason: String, completion_context: Dictionary) -> bool:
-	if state == null or state.game_over or not _active_extra_draw_phase.is_empty():
-		return false
-	# 阶段角色；死亡或离场角色不能获得新的额外摸牌阶段。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	# 原回合角色；独立阶段完成后必须恢复其回合展示，而不是按阶段角色座次推进正常下家。
-	var original_player_id: int = state.current_player_id
-	# 原公开阶段；通常为回合开始的准备阶段，仍完整保存以支持其他可复用规则入口。
-	var original_phase: String = state.current_phase
-	# 原阶段索引；恢复后界面与阶段守卫继续使用原回合位置。
-	var original_phase_index: int = state.phase_index
-	_active_extra_draw_phase = {
-		"phase_id":_next_inserted_phase_id,
-		"player_id":player_id,
-		"source_id":source_id,
-		"reason":reason,
-		"parent_event_id":state.current_event_id,
-		"completion_context":completion_context.duplicate(true),
-		"original_player_id":original_player_id,
-		"original_phase":original_phase,
-		"original_phase_index":original_phase_index,
-		"original_ai_action_count":_ai_actions_this_turn,
-		"interrupted":false,
-		"status":"begin_before",
-	}
-	_next_inserted_phase_id += 1
-	# 额外阶段使用独立生命周期键，不覆盖相同角色尚在等待的普通摸牌阶段。
-	_active_extra_draw_phase["lifecycle_scope"] = ":extra:%d" % int(_active_extra_draw_phase.phase_id)
-	# 新阶段使用独立AI行动额度；递增驱动令牌会令旧角色尚未执行的异步动作安全失效（与额外出牌阶段一致）。
-	_ai_drive_token += 1
-	_ai_actions_this_turn = 0
-	state.current_player_id = player_id
-	_start_active_extra_draw_phase()
-	return true
+	return _extra_phase_service.request_extra_draw_phase(player_id, source_id, reason, completion_context)
 
 
 ## 建立额外摸牌阶段的完整 phaseDraw 生命周期并复用标准摸牌数量窗口。
 func _start_active_extra_draw_phase(change_completed: bool = false) -> void:
-	if _active_extra_draw_phase.is_empty() or state == null or state.game_over:
-		return
-	# 阶段角色ID；活动上下文是唯一来源，不能从原回合角色推断。
-	var player_id: int = int(_active_extra_draw_phase.get("player_id", -1))
-	# 阶段角色状态；等待开始期间失效时直接结束本阶段并恢复原回合。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		_finish_active_extra_draw_phase()
-		return
-	# 阶段来源角色；用于phaseChange事件与阶段日志追溯技能效果来源。
-	var source_id: int = int(_active_extra_draw_phase.get("source_id", -1))
-	# 前一公开阶段；通常是原回合角色的回合开始阶段。
-	var previous_phase: String = state.current_phase
-	if not change_completed:
-		_change_phase_then("phaseChange", player_id, source_id, player_id, {"from_phase":previous_phase, "to_phase":"draw", "extra_phase":true, "independent_phase":true}, int(_active_extra_draw_phase.get("parent_event_id", -1)), Callable(self, "_start_active_extra_draw_phase").bind(true))
-		return
-	state.current_phase = "draw"
-	state.phase_index = 2
-	# 本阶段基础摸牌数；与标准摸牌阶段共用同一函数，因此机缘摸牌加成与2v2首回合口径完全一致。
-	var base_draw_count: int = _get_phase_draw_base_count(player_id)
-	_record_runtime_event("phaseDraw", "phase", {"player_id":player_id, "base_draw_count":base_draw_count, "extra_phase":true, "independent_phase":true}, {}, int(_active_extra_draw_phase.get("parent_event_id", -1)))
-	# 有意不读取 skipped_phases：本阶段是技能插入的独立阶段，与既有额外出牌/额外弃牌阶段的口径一致，
-	# “跳过摸牌阶段”类效果只作用于该角色自己回合内的普通摸牌阶段。
-	_active_extra_draw_phase["status"] = "body"
-	var phase_service: RefCounted = PHASE_LIFECYCLE_SERVICE_SCRIPT.new(self)
-	phase_service.begin("phaseDraw", player_id, {"draw_count":base_draw_count, "turn_number":state.turn_number, "extra_phase":true}, int(_active_extra_draw_phase.get("parent_event_id", -1)), Callable(self, "_begin_active_extra_draw_body"), Callable(self, "_cancel_active_extra_draw_phase"), str(_active_extra_draw_phase.get("lifecycle_scope", "")), source_id)
+	_extra_phase_service._start_active_extra_draw_phase(change_completed)
 
 
 ## 额外摸牌阶段的 Before 与 Begin 全部完成（且未被取消）后执行唯一一次摸牌。
 func _begin_active_extra_draw_body() -> void:
-	if _active_extra_draw_phase.is_empty():
-		return
-	_continue_active_extra_draw_phase_body()
-
-
-## 在阶段主体内执行摸牌：数量窗口与摸牌共用同一服务，结束后进入统一收尾入口。
-func _continue_active_extra_draw_phase_body() -> void:
-	if _active_extra_draw_phase.is_empty():
-		return
-	# 阶段角色；等待触发期间死亡或离场时不再摸牌，但仍安全结束已经进入Begin的阶段。
-	var player_id: int = int(_active_extra_draw_phase.get("player_id", -1))
-	# 阶段角色状态；用于复核存活与在场。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		_finish_active_extra_draw_phase()
-		return
-	# 摸牌阶段数量窗口与主体共享同一服务；最终数量回读后只摸一次，获得牌时机也在其中派发。
-	var phase_service: RefCounted = PHASE_LIFECYCLE_SERVICE_SCRIPT.new(self)
-	phase_service.draw_phase(player_id, Callable(self, "_finish_active_extra_draw_phase"), str(_active_extra_draw_phase.get("lifecycle_scope", "")))
+	_extra_phase_service._begin_active_extra_draw_body()
 
 
 ## Before 窗口取消额外摸牌阶段：本阶段没有摸到任何牌，但仍回调创建者结束它的阶段链。
 func _cancel_active_extra_draw_phase() -> void:
-	if _active_extra_draw_phase.is_empty():
-		return
-	_active_extra_draw_phase["interrupted"] = true
-	_complete_active_extra_draw_phase()
+	_extra_phase_service._cancel_active_extra_draw_phase()
 
 
 ## 收尾额外摸牌阶段；摸牌尚未开始（阶段角色在Begin之后失效）时补齐End与After，已经摸过牌时直接进入完成回调。
 func _finish_active_extra_draw_phase() -> void:
-	if _active_extra_draw_phase.is_empty():
-		return
-	# 阶段角色与实例范围；两者共同定位本阶段的唯一生命周期记录。
-	var player_id: int = int(_active_extra_draw_phase.get("player_id", -1))
-	# 实例范围；空串表示普通摸牌阶段，额外阶段固定为":extra:<阶段号>"。
-	var lifecycle_scope: String = str(_active_extra_draw_phase.get("lifecycle_scope", ""))
-	# 阶段生命周期记录；不存在表示摸牌与结束时机已经完整派发过，不能重复收尾。
-	var lifecycle_context: Dictionary = _started_phase_lifecycles.get("%d:phaseDraw%s" % [player_id, lifecycle_scope], {}) as Dictionary
-	if not lifecycle_context.is_empty() and not bool(lifecycle_context.get("body_started", false)):
-		_active_extra_draw_phase["status"] = "ending"
-		_active_extra_draw_phase["interrupted"] = true
-		var phase_service: RefCounted = PHASE_LIFECYCLE_SERVICE_SCRIPT.new(self)
-		phase_service.complete("phaseDraw", player_id, {"turn_number":state.turn_number, "extra_phase":true, "reason":str(_active_extra_draw_phase.get("reason", ""))}, int(_active_extra_draw_phase.get("parent_event_id", -1)), Callable(self, "_complete_active_extra_draw_phase"), lifecycle_scope)
-		return
-	_complete_active_extra_draw_phase()
+	_extra_phase_service._finish_active_extra_draw_phase()
 
 
 ## 完成额外摸牌阶段并把控制权交回创建它的技能实例；活动字典先清空以允许回调继续创建下一项阶段。
 func _complete_active_extra_draw_phase() -> void:
-	if _active_extra_draw_phase.is_empty():
-		return
-	# 已完成阶段快照；先清空活动字段，允许技能回调继续创建下一项独立阶段。
-	var completed_phase: Dictionary = _active_extra_draw_phase.duplicate(true)
-	_active_extra_draw_phase.clear()
-	# 原回合角色与公开阶段；恢复发生在技能回调之前，使后续额外阶段拥有正确父流程。
-	var original_player_id: int = int(completed_phase.get("original_player_id", -1))
-	state.current_player_id = original_player_id
-	state.current_phase = str(completed_phase.get("original_phase", "finish"))
-	state.phase_index = int(completed_phase.get("original_phase_index", 5))
-	_ai_actions_this_turn = int(completed_phase.get("original_ai_action_count", 0))
-	_ai_drive_token += 1
-	# 创建阶段的技能上下文；缺失技能表示纯系统调用，只需结束阶段而不执行额外效果。
-	var completion_context: Dictionary = completed_phase.get("completion_context", {}) as Dictionary
-	# 完成回调的技能持有者 ID；用于从权威运行时技能表定位唯一实例。
-	var skill_owner_id: int = int(completion_context.get("skill_owner_id", -1))
-	# 完成回调的稳定技能 ID；空值表示创建者不需要接收阶段完成通知。
-	var skill_id: String = str(completion_context.get("skill_id", ""))
-	# 接收额外阶段完成回调的运行时技能实例；实例失效或武将代次变化时安全跳过回调。
-	var skill: SkillDefinition = get_skill_instance(skill_owner_id, skill_id)
-	if skill != null and skill.matches_character_generation(int(completion_context.get("skill_character_generation", -1))) and skill.can_use_effect(bool(completion_context.get("locked_skill_segment", false))):
-		# 稳定完成上下文；技能可按业务需要读取中断标记，但不能改写核心阶段状态。
-		var stable_completion_context: Dictionary = completion_context.duplicate(true)
-		stable_completion_context["phase_interrupted"] = bool(completed_phase.get("interrupted", false))
-		skill.continue_extra_phase(stable_completion_context)
-	_emit_state()
-	# 技能回调可能登记“然后”步骤或下一项阶段；统一管线和回合尾部守卫会按顺序继续。
-	_resume_settlement_pipeline()
+	_extra_phase_service._complete_active_extra_draw_phase()
 
 
 ## 结束当前出牌阶段；武将技能通过该公开端口实现“跳过出牌阶段”，不直接调用控制器私有流程。
 func end_current_play_phase(player_id: int) -> bool:
-	if state == null or state.game_over or state.current_player_id != player_id or state.current_phase != "play":
-		return false
-	_cancel_active_play_choice("skill_ended_play_phase")
-	_end_play_phase(player_id)
-	return true
+	return _extra_phase_service.end_current_play_phase(player_id)
 
 
 ## 跳过当前角色正在进行的主要阶段；阶段开始技确认后可调用，其他阶段与其他角色请求会被拒绝。
 func skip_current_main_phase(player_id: int, phase_name: String, reason: String = "") -> bool:
-	if state == null or state.game_over or state.current_player_id != player_id or state.current_phase != phase_name or not RuleTimingCatalog.is_main_phase(phase_name):
-		return false
-	# 当前阶段角色；死亡或离场后由各自回合中断入口处理，不再建立阶段跳过转场。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	# 当前阶段 Begin 时机；阶段开始技能完成选择后决定跳过时，必须终止其尚未询问的同层处理器，防止旧时机跨越阶段边界恢复。
-	var phase_begin_timing_name: String = RuleTimingCatalog.get_main_phase_timing_name(phase_name, "Begin")
-	if trigger_manager != null and not phase_begin_timing_name.is_empty():
-		trigger_manager.cancel_matching_dispatches(phase_begin_timing_name, player_id, "phase_skipped")
-	player.skipped_phases[phase_name] = true
-	add_log("%s跳过%s。" % [format_player_state_log_name(player), {"judgment":"判定阶段", "draw":"摸牌阶段", "play":"出牌阶段", "discard":"弃牌阶段"}.get(phase_name, phase_name)])
-	match phase_name:
-		"judgment":
-			_judgment_flow_token += 1
-			_judgment_flow_in_progress = false
-			_clear_pending_judgment_request()
-			_started_phase_lifecycles.erase("%d:phaseJudge" % player_id)
-			_emit_rule_timing("phaseJudgeSkipped", player_id, player_id, player_id, {"turn_number":state.turn_number, "reason":reason}, _current_turn_event_id)
-			state.current_phase = "judgment_skipped"
-			_schedule_phase_transition(player_id, "judgment_skipped", Callable(self, "_enter_draw_phase").bind(player_id))
-		"draw":
-			_started_phase_lifecycles.erase("%d:phaseDraw" % player_id)
-			_emit_rule_timing("phaseDrawSkipped", player_id, player_id, player_id, {"turn_number":state.turn_number, "reason":reason}, _current_turn_event_id)
-			state.current_phase = "draw_skipped"
-			_schedule_phase_transition(player_id, "draw_skipped", Callable(self, "_enter_play_phase").bind(player_id))
-		"play":
-			_cancel_active_play_choice("main_phase_skipped")
-			_started_phase_lifecycles.erase("%d:phaseUse" % player_id)
-			_emit_rule_timing("phaseUseSkipped", player_id, player_id, player_id, {"turn_number":state.turn_number, "reason":reason}, _current_turn_event_id)
-			_end_play_phase(player_id, false, true)
-		"discard":
-			_started_phase_lifecycles.erase("%d:phaseDiscard" % player_id)
-			_emit_rule_timing("phaseDiscardSkipped", player_id, player_id, player_id, {"turn_number":state.turn_number, "reason":reason}, _current_turn_event_id)
-			state.current_phase = "discard_skipped"
-			_schedule_phase_transition(player_id, "discard_skipped", Callable(self, "_enter_finish_phase").bind(player_id))
-	return true
+	return _extra_phase_service.skip_current_main_phase(player_id, phase_name, reason)
 
 
 ## 返回一名玩家装备区的公开候选快照；可选槽位列表为空时按标准顺序返回全部装备。
@@ -8089,75 +5198,27 @@ func finish_processing_card(parent_card_uid: int) -> void:
 
 ## 更新一张活动卡牌共享结算上下文中的单个可序列化字段；装备源码不能直接访问控制器内部字典。
 func set_active_card_resolution_value(parent_card_uid: int, key: String, value: Variant) -> bool:
-	if not _active_card_resolutions.has(parent_card_uid) or key.is_empty():
-		return false
-	# 当前活动结算上下文；更新后写回以保证后续目标读取最新值。
-	var resolution_context: Dictionary = _active_card_resolutions[parent_card_uid] as Dictionary
-	resolution_context[key] = value
-	_active_card_resolutions[parent_card_uid] = resolution_context
-	return true
+	return _card_use_resolution_service.set_active_card_resolution_value(parent_card_uid, key, value)
 
 
 ## 将一张仍处于使用生命周期的牌对指定目标标记为无效；只跳过该目标内容，不取消其他合法目标。
 func exclude_card_target(card_uid: int, target_id: int, _reason: String = "") -> bool:
-	if not _card_use_contexts.has(card_uid):
-		return false
-	# 当前使用牌共享上下文；目标必须仍属于最终目标数组，客户端不能借此排除未指定角色。
-	var card_use_context: Dictionary = _card_use_contexts[card_uid] as Dictionary
-	if not (card_use_context.get("target_ids", []) as Array).has(target_id):
-		return false
-	# 被排除目标数组；重复请求保持幂等并继续返回true，便于多个效果安全表达同一结果。
-	var excluded_target_ids: Array = card_use_context.get("excluded_target_ids", []) as Array
-	if not excluded_target_ids.has(target_id):
-		excluded_target_ids.append(target_id)
-	card_use_context["excluded_target_ids"] = excluded_target_ids
-	_card_use_contexts[card_uid] = card_use_context
-	return true
+	return _card_use_resolution_service.exclude_card_target(card_uid, target_id, _reason)
 
 
 ## 将一张仍处于使用生命周期的牌对指定目标标记为直击；响应流程会跳过该目标的可响应牌询问。
 func add_card_direct_hit_target(card_uid: int, target_id: int, _reason: String = "") -> bool:
-	if not _card_use_contexts.has(card_uid):
-		return false
-	# 当前使用牌共享上下文；只允许最终目标获得直击标记，避免伪造无关角色响应状态。
-	var card_use_context: Dictionary = _card_use_contexts[card_uid] as Dictionary
-	if not (card_use_context.get("target_ids", []) as Array).has(target_id):
-		return false
-	# 直击目标数组；重复追加保持幂等，后续【杀】和锦囊响应统一读取本字段。
-	var direct_hit_target_ids: Array = card_use_context.get("direct_hit_target_ids", []) as Array
-	if not direct_hit_target_ids.has(target_id):
-		direct_hit_target_ids.append(target_id)
-	card_use_context["direct_hit_target_ids"] = direct_hit_target_ids
-	_card_use_contexts[card_uid] = card_use_context
-	return true
+	return _card_use_resolution_service.add_card_direct_hit_target(card_uid, target_id, _reason)
 
 
 ## 为当前使用牌对指定目标累加伤害加值；数据保存在使用牌共享customArgs中并随目标内容读取。
 func add_card_target_damage_bonus(card_uid: int, target_id: int, amount: int, _reason: String = "") -> bool:
-	if amount == 0 or not _card_use_contexts.has(card_uid):
-		return false
-	# 当前使用牌上下文；只能修改仍属于最终目标数组的角色，避免技能向无关角色预埋伤害。
-	var card_use_context: Dictionary = _card_use_contexts[card_uid] as Dictionary
-	if not (card_use_context.get("target_ids", []) as Array).has(target_id):
-		return false
-	# 每目标参数字典；字符串目标ID保证网络与回放序列化后键语义稳定。
-	var custom_args: Dictionary = (card_use_context.get("custom_args", {}) as Dictionary).duplicate(true)
-	var target_args: Dictionary = (custom_args.get(str(target_id), {}) as Dictionary).duplicate(true)
-	target_args["damage_bonus"] = int(target_args.get("damage_bonus", 0)) + amount
-	custom_args[str(target_id)] = target_args
-	card_use_context["custom_args"] = custom_args
-	_card_use_contexts[card_uid] = card_use_context
-	# 同步落到仍在等待提交的用牌修改窗口；只写共享上下文会被随后的结果提交用派发前快照覆盖。
-	_publish_pending_custom_args(card_uid, str(target_id), "damage_bonus", amount)
-	return true
+	return _card_use_resolution_service.add_card_target_damage_bonus(card_uid, target_id, amount, _reason)
 
 
 ## 返回当前使用牌对指定目标已经登记的伤害加值；没有活动上下文时返回0。
 func get_card_target_damage_bonus(card_uid: int, target_id: int) -> int:
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	var custom_args: Dictionary = card_use_context.get("custom_args", {}) as Dictionary
-	var target_args: Dictionary = custom_args.get(str(target_id), {}) as Dictionary
-	return int(target_args.get("damage_bonus", 0))
+	return _card_use_resolution_service.get_card_target_damage_bonus(card_uid, target_id)
 
 
 ## 替换一次正在结算的用牌的目标数组；供技能在异步恢复后把目标改写落到权威结算。
@@ -8166,19 +5227,7 @@ func get_card_target_damage_bonus(card_uid: int, target_id: int) -> int:
 ## 同时写共享上下文与等待窗口，缺一不可：只写共享上下文会被提交时的派发前快照整体覆盖。
 ## 返回值：找到对应的活动用牌上下文并写入时返回true；牌已结算完毕或不存在时返回false且不产生副作用。
 func replace_card_use_targets(card_uid: int, target_ids: Array[int], reason: String = "") -> bool:
-	# 当前用牌共享上下文；牌不在结算中时静默失败，由调用方技能自行决定是否提示。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card_use_context.is_empty():
-		return false
-	# 替换后的目标数组；保持调用方给出的顺序与重复项，控制器不额外排序或归一化。
-	var replaced_target_ids: Array[int] = target_ids.duplicate()
-	card_use_context["target_ids"] = replaced_target_ids
-	# 改写来源标记；只作可追溯数据，不参与任何规则判定，供回放与测试断言确认改写由哪个技能发起。
-	card_use_context["targets_replaced_reason"] = reason
-	_card_use_contexts[card_uid] = card_use_context
-	# 同步落到仍在等待提交的用牌修改窗口；只写共享上下文会被随后的结果提交用派发前快照覆盖。
-	_publish_pending_target_ids(card_uid, replaced_target_ids)
-	return true
+	return _card_use_resolution_service.replace_card_use_targets(card_uid, target_ids, reason)
 
 
 ## 为一名角色的一次用牌补记“不计入使用次数限制”的豁免历史；供技能在使用牌声明之后追加豁免。
@@ -8189,122 +5238,32 @@ func replace_card_use_targets(card_uid: int, target_ids: Array[int], reason: Str
 ## 幂等性由调用方技能负责：同一次用牌重复调用会重复豁免，使该牌族的可使用次数被额外放宽。
 ## 返回值：目标角色不存在或牌定义为空时返回false。
 func mark_card_use_limit_exempt(player_id: int, card_definition_id: String) -> bool:
-	if state == null or card_definition_id.is_empty():
-		return false
-	# 目标角色；不存在时没有任何次数历史可以追加。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return false
-	# 整局使用次数豁免；与声明步骤写入同一字段，保证历史口径完全一致。
-	player.card_use_limit_exempt_history[card_definition_id] = int(player.card_use_limit_exempt_history.get(card_definition_id, 0)) + 1
-	# 出牌阶段使用次数豁免；两份历史必须同时递增，否则整局限次与阶段限次会出现不一致的净计数。
-	if is_play_phase_of(player_id):
-		player.play_phase_card_use_limit_exempt_history[card_definition_id] = int(player.play_phase_card_use_limit_exempt_history.get(card_definition_id, 0)) + 1
-	return true
-
-
-## 把异步恢复期间写入的目标改写同步到仍在等待提交的用牌修改窗口。
-## 与 _publish_pending_custom_args 同一原因：使用牌时机的“派发”与“结果提交”是两个独立步骤，
-## 技能在恢复回调里改写的目标必须同时落到该窗口的事件数据，否则提交时会用派发前快照整体覆盖共享上下文。
-## 没有等待中的窗口时保持纯写入，不影响旧流程。
-func _publish_pending_target_ids(card_uid: int, target_ids: Array[int]) -> void:
-	# 等待中的使用牌修改窗口；同一张牌同一时刻至多有一个窗口处于等待应答状态。
-	var pending_event: RuleEvent = _find_pending_card_timing_event(card_uid)
-	if pending_event == null:
-		return
-	# 事件侧目标数组；与共享上下文使用同一份“保留重复项”协议。
-	pending_event.data["target_ids"] = target_ids.duplicate()
-
-
-## 把异步恢复期间写入的每目标自定义参数同步到仍在等待提交的用牌修改窗口。
-## 使用牌时机的“派发”与“结果提交”是两个独立步骤：可选技能尚未应答时序列不会提交结果，
-## 技能在恢复回调里写入的实时数据必须同时落到该窗口的事件数据，否则提交时会用派发前
-## 快照整体覆盖共享上下文，技能效果静默失效。没有等待中的窗口时保持纯写入，不影响旧流程。
-func _publish_pending_custom_args(card_uid: int, target_key: String, argument_name: String, amount: int) -> void:
-	if amount == 0:
-		return
-	# 等待中的使用牌修改窗口；同一张牌同一时刻至多有一个窗口处于等待应答状态。
-	var pending_event: RuleEvent = _find_pending_card_timing_event(card_uid)
-	if pending_event == null:
-		return
-	# 事件侧每目标参数字典；与共享上下文使用同一套字符串目标键协议。
-	var custom_args: Dictionary = (pending_event.data.get("custom_args", {}) as Dictionary).duplicate(true)
-	var target_args: Dictionary = (custom_args.get(target_key, {}) as Dictionary).duplicate(true)
-	target_args[argument_name] = int(target_args.get(argument_name, 0)) + amount
-	custom_args[target_key] = target_args
-	pending_event.data["custom_args"] = custom_args
-
-
-## 返回当前正等待可选技能应答的使用牌修改窗口；没有等待中的窗口时返回null。
-## 只扫描续接中的步骤序列，不新增需要跨帧维护或进入快照的运行时状态。
-func _find_pending_card_timing_event(card_uid: int) -> RuleEvent:
-	# 最近创建的候选序列身份；嵌套窗口取最内层，确保数据落到真正等待应答的那一个。
-	var latest_sequence_id: int = -1
-	# 最近创建的候选窗口事件；未命中任何序列时为null，调用方据此跳过同步。
-	var latest_event: RuleEvent = null
-	for sequence_id_variant: Variant in _rule_sequences.keys():
-		# 当前序列身份；数值越大表示创建越晚。
-		var sequence_id: int = int(sequence_id_variant)
-		if sequence_id <= latest_sequence_id:
-			continue
-		# 当前序列；已结束或被取消的序列不持有等待窗口。
-		var sequence: RuleStepSequence = _rule_sequences[sequence_id] as RuleStepSequence
-		if sequence == null or sequence.waiting_event == null:
-			continue
-		# 事件数据契约；使用牌修改窗口固定携带卡牌UID与每目标自定义参数两组字段。
-		if int(sequence.waiting_event.data.get("card_uid", -1)) != card_uid:
-			continue
-		if not sequence.waiting_event.data.has("custom_args"):
-			continue
-		latest_sequence_id = sequence_id
-		latest_event = sequence.waiting_event
-	return latest_event
+	return _card_use_resolution_service.mark_card_use_limit_exempt(player_id, card_definition_id)
 
 
 ## 记录一张牌收到的一次直接响应及响应者；只累计直接以该牌为父对象的实际打出，不递归计算响应牌受到的反响应。
 func record_card_direct_response(card_uid: int, responder_id: int = -1) -> bool:
-	if card_uid < 0 or not _card_use_contexts.has(card_uid):
-		return false
-	# 当前使用牌上下文；直接响应数在整张牌的全部目标间共享，适用于【决斗】连续打【杀】等流程。
-	var card_use_context: Dictionary = _card_use_contexts[card_uid] as Dictionary
-	card_use_context["direct_response_count"] = maxi(int(card_use_context.get("direct_response_count", 0)) + 1, 0)
-	# 直接响应者ID序列；保留重复项，使同一角色在【决斗】中连续打出的多张【杀】仍逐张计数。
-	var direct_response_player_ids: Array = (card_use_context.get("direct_response_player_ids", []) as Array).duplicate()
-	direct_response_player_ids.append(responder_id)
-	card_use_context["direct_response_player_ids"] = direct_response_player_ids
-	_card_use_contexts[card_uid] = card_use_context
-	return true
+	return _card_use_resolution_service.record_card_direct_response(card_uid, responder_id)
 
 
 ## 返回一张仍处于使用生命周期中的牌累计收到的直接响应数；生命周期外或无响应时返回0。
 func get_card_direct_response_count(card_uid: int) -> int:
-	return maxi(int((_card_use_contexts.get(card_uid, {}) as Dictionary).get("direct_response_count", 0)), 0)
+	return _card_use_resolution_service.get_card_direct_response_count(card_uid)
 
 
 ## 返回除指定角色外的直接响应牌数量；用于“其他角色响应”语义，未知旧记录按其他角色处理以保持兼容。
 func get_card_direct_response_count_excluding_player(card_uid: int, excluded_player_id: int) -> int:
-	# 当前使用牌上下文；生命周期外没有可统计的响应。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	# 响应者序列；每个元素对应一张实际打出的直接响应牌，同一角色可出现多次。
-	var responder_ids: Array = card_use_context.get("direct_response_player_ids", []) as Array
-	if responder_ids.is_empty():
-		return get_card_direct_response_count(card_uid)
-	# 排除指定角色后的响应牌数量；负数未知ID不会等于任何正常玩家ID。
-	var result: int = 0
-	for responder_id_variant: Variant in responder_ids:
-		if int(responder_id_variant) != excluded_player_id:
-			result += 1
-	return result
+	return _card_use_resolution_service.get_card_direct_response_count_excluding_player(card_uid, excluded_player_id)
 
 
 ## 返回一张仍处于使用生命周期中的牌的最终目标数；使用牌时机增删目标后读取最新权威数组。
 func get_card_use_target_count(card_uid: int) -> int:
-	return (_card_use_contexts.get(card_uid, {}) as Dictionary).get("target_ids", []).size()
+	return _card_use_resolution_service.get_card_use_target_count(card_uid)
 
 
 ## 从响应上下文登记对父牌的一次直接响应；缺少父牌UID的救援、装备询问和独立响应不会误计数。
 func _record_direct_response_from_context(context: Dictionary) -> void:
-	record_card_direct_response(int(context.get("parent_card_uid", -1)), int(context.get("responder_id", -1)))
+	_card_use_resolution_service._record_direct_response_from_context(context)
 
 
 ## 按稳定 UID 弃置玩家手牌区或装备区中被明确选择的牌；不存在或已移动的 UID 会安全跳过。
@@ -8325,100 +5284,27 @@ func get_player_gender(player_id: int) -> String:
 
 ## 从牌堆顶亮出指定数量的公共牌并放入处理区。
 func reveal_top_cards(count: int) -> Array[CardInstance]:
-	# 亮牌结果；顺序与抽取顺序一致。
-	var result: Array[CardInstance] = []
-	for _index: int in range(maxi(count, 0)):
-		if state.draw_pile.is_empty():
-			_reshuffle_discard_pile()
-		if state.draw_pile.is_empty():
-			_end_match_as_draw("deck_empty_reveal")
-			break
-		# 当前亮出的牌；公共处理区不属于任何玩家。
-		_ensure_card_movement()
-		var card: CardInstance = state.draw_pile.back()
-		# 公共牌堆亮出不涉及玩家lose/gain生命周期；此处仅登记公共实体与知识，不存在可暂停规则窗口。
-		if card_movement.move_card(card, "processing", -1, "reveal", _current_rule_parent_event_id()) != null:
-			result.append(card)
-	return result
+	return _pile_operation_service.reveal_top_cards(count)
 
 
 ## 返回仅供指定观察者观看的牌堆顶候选；牌仍留在摸牌堆，选择暂停期间不会公开移动或改变原顺序。
 func get_top_draw_card_candidates(viewer_id: int, count: int) -> Array[Dictionary]:
-	# 私有候选结果；顺序从牌堆最上方到更下方，左侧牌因此对应更早的后续摸牌。
-	var result: Array[Dictionary] = []
-	if state == null or state.game_over or count <= 0:
-		return result
-	# 牌堆不足时先执行统一重洗；重洗事实公开，但观看到的具体牌面只进入选择者私有请求。
-	if state.draw_pile.size() < count and not state.discard_pile.is_empty():
-		_reshuffle_discard_pile()
-	var actual_count: int = mini(count, state.draw_pile.size())
-	for offset: int in range(actual_count):
-		# 当前牌堆顶实体；数组末尾是最顶端，offset递增表示逐步向牌堆下方观看。
-		var card: CardInstance = state.draw_pile[state.draw_pile.size() - 1 - offset]
-		result.append(_serialize_choice_candidate(card, -1, "processing", true))
-	return result
+	return _pile_operation_service.get_top_draw_card_candidates(viewer_id, count)
 
 
 ## 将仍位于摸牌堆中的指定实体交给角色手牌；用于观看牌堆后的精确获得，不要求该牌仍是最顶端。
 func gain_draw_pile_card_by_uid(player_id: int, card_uid: int, reason: String = "gain_viewed_draw_card") -> CardMoveResolutionService:
-	# 获得者与目标实体；离场角色或已离开摸牌堆的旧UID不能完成获得。
-	return _begin_pile_card_gain(player_id, card_uid, ["draw_pile"], reason, false, "%s从观看的牌中获得了一张牌。" % format_player_log_name(player_id))
-
-
-## 单张公共牌堆获得的共同边界；检索只确定UID，所有窗口和私有知识变更均在此后的移动步骤内完成。
-func _begin_pile_card_gain(player_id: int, card_uid: int, source_zones: Array[String], reason: String, allow_out_of_game: bool = false, log_message: String = "") -> CardMoveResolutionService:
-	return begin_card_move(card_uid, "hand", player_id, reason, {"source_player_id":-1, "allowed_source_zones":source_zones, "visible_to":[player_id], "reset_hand_knowledge":true, "allow_out_of_game":allow_out_of_game, "on_complete":_log_successful_card_operation.bind(log_message)})
+	return _pile_operation_service.gain_draw_pile_card_by_uid(player_id, card_uid, reason)
 
 
 ## 记录明确完成的事实文案；失败、取消和无实体请求不写成功日志。
 func _log_successful_card_operation(result: Dictionary, log_message: String) -> void:
-	if bool(result.get("success", false)) and not log_message.is_empty():
-		add_log(log_message)
+	_pile_operation_service._log_successful_card_operation(result, log_message)
 
 
 ## 将指定摸牌堆实体按双行结果放回牌堆顶或牌堆底；ordered_uids中前top_count张属于顶行。
 func arrange_draw_pile_cards(ordered_uids: Array[int], top_count: int, reason: String = "pile_arrangement") -> bool:
-	if state == null or state.game_over or ordered_uids.is_empty() or top_count < 0 or top_count > ordered_uids.size():
-		return false
-	# 当前可重排实体映射；所有UID必须唯一且仍在摸牌堆，旧请求不能重排已经被其他效果移动的牌。
-	var cards_by_uid: Dictionary = {}
-	for card_uid: int in ordered_uids:
-		if cards_by_uid.has(card_uid):
-			return false
-		var matched_card: CardInstance = null
-		for draw_card: CardInstance in state.draw_pile:
-			if draw_card.uid == card_uid:
-				matched_card = draw_card
-				break
-		if matched_card == null:
-			return false
-		cards_by_uid[card_uid] = matched_card
-	# 先移除全部被观看实体；牌堆中未参与本次排序的牌保持相对顺序不变。
-	for card_uid: int in ordered_uids:
-		state.draw_pile.erase(cards_by_uid[card_uid] as CardInstance)
-	# 底行从左到右表示由更上方到更下方；逐张push_front可得到右侧牌更靠近数组底端的实际结构。
-	for ordered_index: int in range(top_count, ordered_uids.size()):
-		state.draw_pile.push_front(cards_by_uid[ordered_uids[ordered_index]] as CardInstance)
-	# 顶行左侧是牌堆最上方；反向append后，最左牌最终位于数组末尾。
-	for ordered_index: int in range(top_count - 1, -1, -1):
-		state.draw_pile.append(cards_by_uid[ordered_uids[ordered_index]] as CardInstance)
-	state.random_history.append({"kind":reason, "ordered_card_uids":ordered_uids.duplicate(), "top_count":top_count})
-	_emit_state()
-	return true
-
-
-## 判断一个位次值是否为受支持的摸牌堆位次；只有 1（牌堆顶第一张）与 2（第二张）合法。
-## 位次语义与「数组末尾为顶」的既有约定绑定，因此本判定是入堆端口与置牌端口共用的唯一前置校验。
-func _is_valid_draw_pile_position(position: int) -> bool:
-	return position == DRAW_PILE_POSITION_TOP or position == DRAW_PILE_POSITION_SECOND
-
-
-## 判断一个位次值能否作为「按定义造牌入堆」的目标位次。
-## 与置牌端口共用的 _is_valid_draw_pile_position 相比，本判定额外接受 DRAW_PILE_POSITION_RANDOM：
-## 置牌端口服务的是玩家明确选择的「第一张/第二张」，而造牌入堆端口还要服务「随机洗入」类效果。
-## 两个判定各自独立而不是互相放宽，避免「随机位次」这种只对造牌有意义的取值泄漏进玩家交互与私有事实。
-func _is_valid_draw_pile_insert_position(position: int) -> bool:
-	return position == DRAW_PILE_POSITION_RANDOM or _is_valid_draw_pile_position(position)
+	return _pile_operation_service.arrange_draw_pile_cards(ordered_uids, top_count, reason)
 
 
 ## 按卡牌定义创建一张实体牌并按位次加入摸牌堆；返回新实体牌的 UID，失败返回 -1 且不产生任何副作用。
@@ -8432,125 +5318,36 @@ func _is_valid_draw_pile_insert_position(position: int) -> bool:
 ## 或 DRAW_PILE_POSITION_RANDOM（0，由权威随机源在整副牌堆中均匀选一个位次）。
 ## 本端口只做「一次确定性地插入一张牌」，**不内置**「随机加入 N 张」的批量语义；插入几张、何时插入由调用方决定。
 func create_and_insert_card_into_draw_pile(definition_id: String, suit: String = "", rank: int = 0, position: int = DRAW_PILE_POSITION_TOP) -> int:
-	# 对局前置；终局后不再允许任何内容向牌堆注入新实体，避免影响已经结算的胜负与已发出的快照。
-	if state == null or state.game_over:
-		return -1
-	# 定义前置；定义不存在时不能造出无法查询牌面与类别的实体牌。
-	if definition_id.is_empty() or GameDatabase.get_card_definition(definition_id) == null:
-		return -1
-	# 位次前置；非法位次必须零副作用地失败，且判定必须发生在任何随机数消费之前。
-	if not _is_valid_draw_pile_insert_position(position):
-		return -1
-	# 卡牌定义副本；只用于读取卡牌自带牌面，不参与任何规则判定。
-	var definition: Dictionary = GameDatabase.get_card(definition_id)
-	# 最终牌面；调用方给出的花色点数不完整或不合法时整体改用同一来源，避免产生半随机的不一致牌面。
-	var resolved_suit: String = suit
-	var resolved_rank: int = rank
-	if not CardInstance.is_valid_suit(resolved_suit) or not CardInstance.is_valid_rank(resolved_rank):
-		# 卡牌自带牌面；专属牌没有牌堆条目，其花色点数由卡牌文件自己声明，属于该牌的内在属性。
-		resolved_suit = str(definition.get(CARD_METADATA_KEY_SUIT, ""))
-		resolved_rank = int(definition.get(CARD_METADATA_KEY_RANK, 0))
-	# 本次是否动用了权威随机源取牌面；只有动用时才写随机历史，使显式指定的牌面也能被复盘核对。
-	var used_authoritative_random: bool = false
-	if not CardInstance.is_valid_suit(resolved_suit) or not CardInstance.is_valid_rank(resolved_rank):
-		resolved_suit = DRAW_PILE_INSERT_SUIT_POOL[_rng.randi_range(0, DRAW_PILE_INSERT_SUIT_POOL.size() - 1)]
-		resolved_rank = _rng.randi_range(DRAW_PILE_INSERT_RANK_MIN, DRAW_PILE_INSERT_RANK_MAX)
-		used_authoritative_random = true
-	# 本次是否动用了权威随机源取位次；洗入结果取决于抽牌时的牌堆张数，因此同样必须记账。
-	var used_random_position: bool = position == DRAW_PILE_POSITION_RANDOM
-	# 最终位次；洗入时在「牌堆顶第一张（1）」到「牌堆最底一张的下一位（size + 1）」之间均匀取值。
-	# 上界取 size + 1 而不是 size，是为了让新牌也能落到牌堆最底部，保证每个位次被选中的概率相同。
-	var resolved_position: int = _rng.randi_range(DRAW_PILE_POSITION_TOP, state.draw_pile.size() + 1) if used_random_position else position
-	# 新实体牌；此时它还不属于任何区域，所以必须走移动服务的「尚无区域的新牌」入口而不是 move_card
-	# （后者对「来源区域等于目标区域且持有者未变」的重复请求会拒绝，新牌默认 zone 就是 draw_pile）。
-	var inserted_card: CardInstance = CardInstance.new(definition_id, resolved_suit, resolved_rank)
-	_ensure_card_movement()
-	if card_movement == null:
-		return -1
-	if used_authoritative_random or used_random_position:
-		# 随机记账；字段与既有 arrange_draw_pile_cards 的写法一致，只保存可序列化数据。
-		state.random_history.append({
-			"kind":EXCLUSIVE_CARD_INSERT_REASON,
-			"definition_id":definition_id,
-			"suit":resolved_suit,
-			"rank":resolved_rank,
-			"position":resolved_position,
-		})
-	# 位次落位；移动服务负责产生恰好一条 card_moved 增量与一条移牌历史。
-	if card_movement.insert_new_card_into_draw_pile(inserted_card, resolved_position, EXCLUSIVE_CARD_INSERT_REASON, state.current_event_id) == null:
-		return -1
-	_emit_state()
-	return inserted_card.uid
-
+	return _pile_operation_service.create_and_insert_card_into_draw_pile(definition_id, suit, rank, position)
 
 
 ## 从游戏外创建一张具有定义牌面的实体牌并交给指定角色；成功返回实体 UID。
 ## 该入口不经过牌堆，适合开局获得专属牌；无效定义或角色返回 -1。
 ## 返回可等待的获得句柄；result.card_uid在completed且success后为真正入手实体UID，失败时没有新实体入区。
 func create_card_in_player_hand(player_id: int, definition_id: String) -> CardMoveResolutionService:
-	# 获得者；目标有效性和角色代次在前置完成后再次校验。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	# 静态牌面；专属牌沿用定义的固定花色、点数，不额外随机。
-	var definition: Dictionary = GameDatabase.get_card(definition_id)
-	if state == null or state.game_over or player == null or not player.alive or player.out_of_game or definition.is_empty():
-		return CardMoveResolutionService.failed(self)
-	# 真实固定花色；非法定义不会创建实体或时机。
-	var suit: String = str(definition.get(CARD_METADATA_KEY_SUIT, ""))
-	# 真实固定点数；合法范围由CardInstance统一定义。
-	var rank: int = int(definition.get(CARD_METADATA_KEY_RANK, 0))
-	if not CardInstance.is_valid_suit(suit) or not CardInstance.is_valid_rank(rank):
-		return CardMoveResolutionService.failed(self)
-	# 服务私有新实体；仅在获得提交后加入权威手牌。
-	var card: CardInstance = CardInstance.new(definition_id, suit, rank)
-	# 普通获得结果；下一个规则步骤等待其完整移动及批次After。
-	var movement: CardMoveResolutionService = CardMoveResolutionService.new(self)
-	movement.resolve_new(card, player_id, "gain_outside_game", {"visible_to":[player_id]})
-	return movement
+	return _pile_operation_service.create_card_in_player_hand(player_id, definition_id)
 
 
 ## 将角色手牌、装备区或判定区的一张牌秘密置于牌堆顶指定位置。
 ## 不公开牌面与位次；移动服务负责维护原区域与装备状态。
 ## 返回可等待结果；私有移动本体原子提交，装备离区子效果结束后才completed。
 func place_player_zone_card_on_draw_pile_top(player_id: int, card_uid: int, position: int) -> CardMoveResolutionService:
-	if state == null or state.game_over or not _is_valid_draw_pile_position(position):
-		return CardMoveResolutionService.failed(self)
-	# 有效持有者与区域内实体；不接受其他来源的牌。
-	var player: PlayerState = state.get_player(player_id)
-	# 原区域实体；提交前由统一服务复核位置、代次及完整材料清单。
-	var card: CardInstance = _find_player_zone_card(player_id, card_uid)
-	if player == null or not player.alive or player.out_of_game or card == null or card.get_physical_card_uids().is_empty():
-		return CardMoveResolutionService.failed(self)
-	return begin_card_move(card_uid, "draw_pile", -1, SECRET_PILE_PLACEMENT_REASON, {"source_player_id":player_id, "source_character_generation":player.character_generation, "allowed_source_zones":["hand", "equipment", "judgment"], "target_slot":"@%d" % position, "private_pile_placement":true, "commit_validation":Callable(self, "_can_commit_secret_placement").bind(player_id, card_uid), "on_complete":Callable(self, "_complete_secret_placement")})
+	return _pile_operation_service.place_player_zone_card_on_draw_pile_top(player_id, card_uid, position)
 
 
 ## 预算让帧后的秘密置牌仍要求持有者在场；普通死亡清区的移牌服务不共享此限制。
 func _can_commit_secret_placement(player_id: int, card_uid: int) -> bool:
-	# 当前原持有者；角色代次、实体位置及完整成员由移动服务分别核对。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	return player != null and player.alive and not player.out_of_game and _find_player_zone_card(player_id, card_uid) != null
+	return _pile_operation_service._can_commit_secret_placement(player_id, card_uid)
 
 
 ## 真实提交时清除全部原材料的知识和一次性手牌状态；不能在取消或等待期间提前隐藏其他角色的牌。
 func _prepare_secret_pile_placement(card: CardInstance) -> void:
-	# 当前全部原材料；主实体与附属成员均不向其他观察者保留旧知识。
-	var materials: Array[CardInstance] = [card]
-	materials.append_array(card.persistent_materials)
-	# 当前需隐藏的原实体；持久复合牌必须覆盖主牌及全部内部材料。
-	for material: CardInstance in materials:
-		material.shown = false
-		material.known_to.clear()
-		material.private_owner_id = -1
-		_hand_view_as_turn_expiries.erase(material.uid)
-		if material.has_hand_view_as():
-			material.clear_hand_view_as()
-		material.clear_hand_view_as_presentation()
-		material.clear_hand_mark_tags()
+	_pile_operation_service._prepare_secret_pile_placement(card)
 
 
 ## 私有放置不写公开牌名、原因或位次日志；全部离区子内容结束后刷新各观察者自己的快照。
 func _complete_secret_placement(result: Dictionary) -> void:
-	if bool(result.get("success", false)):
-		_emit_state()
+	_pile_operation_service._complete_secret_placement(result)
 
 
 ## 写入一条「其他角色不可知」的置牌事实；成功返回 true。
@@ -8558,46 +5355,18 @@ func _complete_secret_placement(result: Dictionary) -> void:
 ## turn_player_id / turn_number 记录放置发生时所在的回合角色与全局回合号，供技能在本回合结束时做双重匹配，
 ## 避免跨回合把过期事实误判成本回合的置牌（与【万死】等既有时机的双重匹配口径一致）。
 func set_private_pile_placement(player_id: int, card_uid: int, position: int, turn_player_id: int, turn_number: int) -> bool:
-	if state == null or player_id < 0 or card_uid < 0 or not _is_valid_draw_pile_position(position):
-		return false
-	# 事实持有者；角色不存在时不写任何残留。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return false
-	player.private_pile_placement = {
-		PRIVATE_PLACEMENT_KEY_CARD_UID:card_uid,
-		PRIVATE_PLACEMENT_KEY_POSITION:position,
-		PRIVATE_PLACEMENT_KEY_TURN_PLAYER_ID:turn_player_id,
-		PRIVATE_PLACEMENT_KEY_TURN_NUMBER:turn_number,
-	}
-	# 私有事实不写日志、不派发公开时机；只刷新快照，且只有本人能读到新增内容。
-	_emit_state()
-	return true
+	return _pile_operation_service.set_private_pile_placement(player_id, card_uid, position, turn_player_id, turn_number)
 
 
 ## 返回指定角色当前待结算的置牌事实副本；没有事实时返回空字典。
 ## 本端口只供权威侧（技能结算、存档、回放）读取，不得把结果转发给其他观察者的界面或 AI。
 func get_private_pile_placement(player_id: int) -> Dictionary:
-	if state == null or player_id < 0:
-		return {}
-	# 事实持有者；角色不存在时按“没有事实”处理。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return {}
-	return player.private_pile_placement.duplicate(true)
+	return _pile_operation_service.get_private_pile_placement(player_id)
 
 
 ## 清除指定角色的置牌事实；确实清除了至少一条事实时返回 true。
 func clear_private_pile_placement(player_id: int) -> bool:
-	if state == null or player_id < 0:
-		return false
-	# 事实持有者；角色不存在或本来就没有事实时不做无意义广播。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or player.private_pile_placement.is_empty():
-		return false
-	player.private_pile_placement = {}
-	_emit_state()
-	return true
+	return _pile_operation_service.clear_private_pile_placement(player_id)
 
 
 ## 把指定玩家的一张**手牌**置于摸牌堆顶第一张或第二张；成功返回 true。
@@ -8606,43 +5375,7 @@ func clear_private_pile_placement(player_id: int) -> bool:
 ## 因此它刻意绕过 `_move_card_with_timings` 而直接调用唯一移牌边界（与 `_refresh_starting_hand` 的既有做法一致）：
 ## 否则「某人的手牌离区、原因是 X」会被派发给全部技能，其他角色即可据此推断出放置事实。
 func place_hand_card_on_draw_pile_top(player_id: int, card_uid: int, position: int) -> bool:
-	if state == null or state.game_over:
-		return false
-	if not _is_valid_draw_pile_position(position):
-		return false
-	# 持有者前置；死亡或离场角色不能再秘密置牌。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	# 目标实体；必须确实是该玩家的**手牌**，装备区、判定区与木牛「粮」都不接受。
-	var placed_card: CardInstance = null
-	for hand_card: CardInstance in player.hand:
-		if hand_card.uid == card_uid:
-			placed_card = hand_card
-			break
-	if placed_card == null:
-		return false
-	_ensure_card_movement()
-	if card_movement == null:
-		return false
-	# 隐秘化处理；必须先清掉这张牌现有的牌面知识与手牌残留，否则它进入牌堆后仍带着「谁知道它」的痕迹。
-	# 对应设计中的残余泄露面：_update_knowledge 对 draw_pile 不清理 known_to，手牌视为与标记也不会自动清理。
-	_prepare_secret_pile_placement(placed_card)
-	# 位次落位；位次标记复用与入堆端口完全相同的 `@N` 口径，禁止在别处另写字面量。
-	if card_movement.move_card(placed_card, "draw_pile", -1, SECRET_PILE_PLACEMENT_REASON, state.current_event_id, "@%d" % position) == null:
-		return false
-	_emit_state()
-	return true
-
-
-## 构建位次询问的三个稳定文字选项；顺序固定为「牌堆顶第一张 / 牌堆顶第二张 / 取消」，与玩家可见描述逐字一致。
-## 选项 ID 是权威校验依据，标签只用于界面呈现；三者都必须存在，否则「取消始终可用」无法表达。
-func _build_pile_slot_control_options() -> Array[Dictionary]:
-	return [
-		{"id":PILE_SLOT_OPTION_TOP, "label":"牌堆顶第一张"},
-		{"id":PILE_SLOT_OPTION_SECOND, "label":"牌堆顶第二张"},
-		{"id":PILE_SLOT_OPTION_CANCEL, "label":"取消"},
-	]
+	return _pile_operation_service.place_hand_card_on_draw_pile_top(player_id, card_uid, position)
 
 
 ## 构建「一张手牌 + 一个牌堆位次」组合请求的完整协议字段；返回可直接交给 request_card_choice 的上下文。
@@ -8651,16 +5384,7 @@ func _build_pile_slot_control_options() -> Array[Dictionary]:
 ## 不会各自维护一份协议字段，也就不会出现「两处选项集合不一致」这类分叉。
 ## 入参 context 中的业务字段（kind、技能恢复参数等）原样保留；同名协议字段由本函数覆盖，调用方不得自行预写。
 func build_card_position_context(context: Dictionary = {}) -> Dictionary:
-	# 协议上下文；深拷贝保证调用方的字典不会被本函数写入。
-	var position_context: Dictionary = context.duplicate(true)
-	position_context["choice_type_override"] = CARD_POSITION_CHOICE_TYPE
-	position_context["control_options"] = _build_pile_slot_control_options()
-	position_context[CONTEXT_KEY_CONTROL_CANCEL_OPTION_ID] = PILE_SLOT_OPTION_CANCEL
-	position_context["min_card_select"] = 1
-	position_context["max_card_select"] = 1
-	position_context["min_target_select"] = 0
-	position_context["max_target_select"] = 0
-	return position_context
+	return _pile_operation_service.build_card_position_context(context)
 
 
 ## 创建「先选一张手牌、再选牌堆位次」的组合请求；返回值形状固定为 `{confirmed, card_uid, position}`。
@@ -8671,72 +5395,32 @@ func build_card_position_context(context: Dictionary = {}) -> Dictionary:
 ## 需要拿到延迟恢复结果的技能请改用 SkillDefinition.request_hand_card_pile_position()，它复用同一份协议上下文。
 ## allow_cancel 与 context 为可选补充参数：context 用于携带调用技能的 `kind` 与恢复上下文（须保持纯可序列化）。
 func request_hand_card_pile_position(player_id: int, title: String, prompt: String, allow_cancel: bool = true, context: Dictionary = {}) -> Dictionary:
-	# 组合选择上下文；协议字段统一由 build_card_position_context 写入，本端口不重复拼装。
-	var position_context: Dictionary = build_card_position_context(context)
-	request_card_choice(player_id, title, prompt, get_hand_candidates(player_id, player_id), 1, 1, allow_cancel, position_context)
-	# 提交结果映射；服务器与纯规则测试会在本调用内完成结算，界面与 AI 的异步路径在恢复阶段读取同一份结果槽。
-	var resolved_position: int = 0
-	if _resolved_control_choice_id == PILE_SLOT_OPTION_TOP:
-		resolved_position = DRAW_PILE_POSITION_TOP
-	elif _resolved_control_choice_id == PILE_SLOT_OPTION_SECOND:
-		resolved_position = DRAW_PILE_POSITION_SECOND
-	# 本轮结算选中的手牌 UID；没有恰好选中一张牌时为 -1，表示本次放置未被确认。
-	var resolved_card_uid: int = int(_resolved_card_choice_uids[0]) if _resolved_card_choice_uids.size() == 1 else -1
-	return {
-		"confirmed":resolved_position > 0 and resolved_card_uid >= 0,
-		"card_uid":resolved_card_uid,
-		"position":resolved_position,
-	}
+	return _pile_operation_service.request_hand_card_pile_position(player_id, title, prompt, allow_cancel, context)
 
 
 ## 将角色普通手牌数调整至指定值；不足时摸牌，超出时由该角色选择并弃置差额。
 func adjust_hand_size(player_id: int, target_count: int, completion_context: Dictionary = {}) -> bool:
-	if state == null or state.game_over:
-		return false
-	# 调整角色；死亡或离场角色不能通过本机制移动手牌。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	var normalized_target_count: int = maxi(target_count, 0)
-	var difference: int = normalized_target_count - player.hand.size()
-	if difference > 0:
-		draw(player_id, difference)
-		# 摸牌产生嵌套选择时由通用调整机制登记调用者后续，避免技能读取控制器私有请求状态。
-		if has_pending_card_choice():
-			var completion_skill_owner_id: int = int(completion_context.get("skill_owner_id", -1))
-			var completion_skill_id: String = str(completion_context.get("skill_id", ""))
-			if completion_skill_owner_id >= 0 and not completion_skill_id.is_empty():
-				defer_skill_settlement(completion_skill_owner_id, completion_skill_id, completion_context)
-		return true
-	if difference == 0:
-		return true
-	# 超出目标的手牌候选；选择上下文不直接绑定具体技能，完成后通过独立completion字段恢复调用者。
-	var discard_count: int = -difference
-	var candidates: Array[Dictionary] = _build_player_zone_candidates(player_id, player_id, true, false, false)
-	var context: Dictionary = {"kind":"adjust_hand_size", "player_id":player_id, "target_count":normalized_target_count, "completion_context":completion_context.duplicate(true)}
-	request_card_choice(player_id, "调整手牌", "请选择%d张手牌弃置" % discard_count, candidates, discard_count, discard_count, false, context)
-	return true
+	return _pile_operation_service.adjust_hand_size(player_id, target_count, completion_context)
 
 
 ## 将五谷丰登亮出的牌交给指定玩家手牌。
 func give_revealed_card(player_id: int, card: CardInstance) -> CardMoveResolutionService:
-	return begin_card_move(card.uid if card != null else -1, "hand", player_id, "gain", {"allowed_source_zones":["processing"], "visible_to":[player_id], "on_committed":Callable(self, "_log_revealed_gain")})
+	return _pile_operation_service.give_revealed_card(player_id, card)
 
 
 ## 展示牌真实进入手牌后记录日志；前置取消不移除候选或宣布获得。
 func _log_revealed_gain(result: Dictionary) -> void:
-	add_log("%s从展示牌中获得了%s。" % [format_player_log_name(int(result.target_player_id)), format_card_log_name((_find_card_location_by_uid(int(result.card_uid)) as Dictionary).get("card"))])
+	_pile_operation_service._log_revealed_gain(result)
 
 
 ## 将未被选择的展示牌移入弃牌堆。
 func discard_revealed_card(card: CardInstance) -> void:
-	_move_to_discard(card)
+	_pile_operation_service.discard_revealed_card(card)
 
 
 ## 将任意已由规则确认归属的实体牌置入弃牌堆；装备附属区清理使用同一权威移动端口。
 func discard_card_instance(card: CardInstance) -> void:
-	if card != null:
-		_move_to_discard(card)
+	_pile_operation_service.discard_card_instance(card)
 
 
 ## 将一张普通手牌移动到指定装备附属区域；返回成功移动的实体牌。
@@ -9185,47 +5869,13 @@ func _get_opportunity_effect_total_from_ids(opportunity_ids: Array[String], effe
 ## 显式实例键（含“#”序号）未命中时**不**回退：调用方明确要那一份实例，静默换一份会改错对象。
 ## 纯查询：不创建实例、不安装时机、不广播状态，因此可在 can_activate、AI 评分与时机回调中反复调用。
 func _resolve_skill_instance_key(player_id: int, key_or_id: String) -> String:
-	if key_or_id.is_empty():
-		return ""
-	# 当前技能实例表；未选将或技能尚未安装时为空字典。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	if player_skills.has(key_or_id):
-		return key_or_id
-	if key_or_id.contains("#"):
-		return ""
-	# 技能ID回退结果；遍历中保留键序最小的匹配项，从而稳定指向首实例。
-	var fallback_key: String = ""
-	for skill_key_variant: Variant in player_skills.keys():
-		# 当前实例键；只有还原后等于目标技能ID的实例才参与回退。
-		var skill_key: String = str(skill_key_variant)
-		if SkillDefinition.base_skill_id_of(skill_key) != key_or_id:
-			continue
-		if fallback_key.is_empty() or skill_key < fallback_key:
-			fallback_key = skill_key
-	return fallback_key
-
-
-## 为即将安装的技能实例分配实例键；首实例占用纯技能ID，后续实例占用最小的空闲序号。
-##
-## 键序规则为「技能ID本身最小，其后依次为 <技能ID>#2、<技能ID>#3……」，因此字符串比较即可得到
-## 「首实例优先」的稳定顺序；界面按钮顺序、AI 候选顺序与存档遍历顺序都依赖该性质。
-## 移除实例后空出的序号会被复用，避免长期对局中编号无限增长。
-func _allocate_skill_instance_key(player_skills: Dictionary, skill_id: String) -> String:
-	if not player_skills.has(skill_id):
-		return skill_id
-	# 候选序号；从2起递增，1被「首实例 == 技能ID」占用故不参与。
-	var index: int = 2
-	while player_skills.has("%s#%d" % [skill_id, index]):
-		index += 1
-	return "%s#%d" % [skill_id, index]
+	return _skill_roster_service._resolve_skill_instance_key(player_id, key_or_id)
 
 
 ## 返回指定玩家当前持有的技能实例；空结果表示玩家未选择武将、未配置该技能或对局尚未完成技能安装。
 ## 参数接受实例键或技能ID：传技能ID时返回该技能的首实例，语义与「同名技能只有一份」时完全一致。
 func get_skill_instance(player_id: int, skill_id: String) -> SkillDefinition:
-	# 玩家技能实例表；键为实例键，值为仅属于该玩家的运行时对象。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	return player_skills.get(_resolve_skill_instance_key(player_id, skill_id)) as SkillDefinition
+	return _skill_roster_service.get_skill_instance(player_id, skill_id)
 
 
 ## 从技能选择、响应或续接上下文里解析出**精确的那一份技能实例**。
@@ -9240,98 +5890,37 @@ func get_skill_instance(player_id: int, skill_id: String) -> SkillDefinition:
 ## 它们的语义就是「该技能的首实例」，因此回落与改动前逐字节一致。
 ## 返回 null 表示技能已不在场（等待期间被移除或换将），调用方必须安全跳过。
 func _resolve_skill_instance_from_context(context: Dictionary) -> SkillDefinition:
-	# 技能持有者；跨角色选择仍由真实持有者实例处理。
-	var skill_owner_id: int = int(context.get("skill_owner_id", -1))
-	if skill_owner_id < 0:
-		return null
-	# 解析用的键；实例键优先，缺失时回落技能ID。
-	var lookup_key: String = str(context.get("instance_key", ""))
-	if lookup_key.is_empty():
-		lookup_key = str(context.get("skill_id", ""))
-	if lookup_key.is_empty():
-		return null
-	return get_skill_instance(skill_owner_id, lookup_key)
+	return _skill_roster_service._resolve_skill_instance_from_context(context)
 
 
 ## 返回指定技能的全部已安装实例，按键序（首实例优先）排列；未安装时返回空数组。
 ## 界面、AI 与「按实例分别结算」的技能用本入口取得同名技能的每一份实例。
 func get_skill_instances(player_id: int, skill_id: String) -> Array[SkillDefinition]:
-	# 强类型返回结果；调用方按顺序逐个处理，不得依赖运行时对象在两次调用之间保持同一。
-	var result: Array[SkillDefinition] = []
-	# 目标技能ID；允许调用方传入实例键，统一还原后再匹配。
-	var base_skill_id: String = SkillDefinition.base_skill_id_of(skill_id)
-	if base_skill_id.is_empty():
-		return result
-	# 当前技能实例表；未选将或技能尚未安装时为空字典。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_key: String in _sorted_skill_instance_keys(player_skills, base_skill_id):
-		# 当前实例对象；容器中可能存在空值，此处跳过以保证调用方无需判空。
-		var skill: SkillDefinition = player_skills.get(skill_key) as SkillDefinition
-		if skill != null:
-			result.append(skill)
-	return result
-
-
-## 返回指定技能在容器中的全部实例键，按键序（首实例优先）排列；纯查询，供界面与存档使用。
-func _sorted_skill_instance_keys(player_skills: Dictionary, base_skill_id: String) -> Array[String]:
-	# 匹配到的实例键；先收集再排序，保证结果与字典插入顺序无关。
-	var matched_keys: Array[String] = []
-	for skill_key_variant: Variant in player_skills.keys():
-		# 当前实例键；只有还原后等于目标技能ID的实例才属于本次查询。
-		var skill_key: String = str(skill_key_variant)
-		if SkillDefinition.base_skill_id_of(skill_key) == base_skill_id:
-			matched_keys.append(skill_key)
-	matched_keys.sort()
-	return matched_keys
+	return _skill_roster_service.get_skill_instances(player_id, skill_id)
 
 
 ## 返回指定角色当前全部已安装技能实例键（含同名技能的每一份实例）；界面按此逐项渲染技能栏。
 ## 与 get_installed_skill_ids 的分工：本入口保留实例粒度，后者按技能ID去重。
 func get_installed_skill_keys(player_id: int) -> Array[String]:
-	# 已安装技能表；固有、模式、临时与局内获得技能均由同一容器维护。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	# 实例键结果；沿用安装字典顺序，调用方不得据此依赖运行时对象。
-	var result: Array[String] = []
-	for skill_key_variant: Variant in player_skills.keys():
-		result.append(str(skill_key_variant))
-	return result
+	return _skill_roster_service.get_installed_skill_keys(player_id)
 
 
 ## 返回指定角色某份技能实例的实例键；传入的实例不在该角色名下时返回空字符串。
 ## 供内容层在保存实例级配置前取得稳定标识，避免自行拼接“技能ID#序号”而猜错实际序号。
 func get_skill_instance_key(player_id: int, skill: SkillDefinition) -> String:
-	if skill == null:
-		return ""
-	# 容器内真实键；技能对象可能已被卸载，此时按对象反查不到任何键。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_key_variant: Variant in player_skills.keys():
-		if player_skills.get(skill_key_variant) == skill:
-			return str(skill_key_variant)
-	return ""
+	return _skill_roster_service.get_skill_instance_key(player_id, skill)
 
 
 ## 读取某项技能实例的运行时配置深拷贝；未配置时返回空字典，调用方按默认行为处理。
 ## 键必须是实例键：同名技能的多份实例各有一份独立配置。
 func get_runtime_skill_data(player_id: int, instance_key: String) -> Dictionary:
-	# 目标角色；不存在时无配置可读。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or instance_key.is_empty():
-		return {}
-	return (player.runtime_skill_data.get(instance_key, {}) as Dictionary).duplicate(true)
+	return _skill_roster_service.get_runtime_skill_data(player_id, instance_key)
 
 
 ## 写入某项技能实例的运行时配置并广播状态；内容层在组合技能确定实例参数后调用。
 ## 传入空字典等价于清除该实例的配置；该数据进入公开快照与权威存档，因此只允许放可序列化值。
 func set_runtime_skill_data(player_id: int, instance_key: String, data: Dictionary) -> void:
-	# 目标角色；不存在时无处写入。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or instance_key.is_empty():
-		return
-	if data.is_empty():
-		player.runtime_skill_data.erase(instance_key)
-	else:
-		player.runtime_skill_data[instance_key] = data.duplicate(true)
-	_emit_state()
+	_skill_roster_service.set_runtime_skill_data(player_id, instance_key, data)
 
 
 ## 为技能安装流程登记轮回技静态配置；非轮回技与无效玩家由服务拒绝且不创建状态。
@@ -9414,87 +6003,36 @@ func notify_reincarnation_state_changed() -> void:
 
 ## 汇总指定玩家全部已安装技能的次数解除钩子；技能只读取卡牌定义，不修改使用历史。
 func skill_ignores_play_count_limit(player_id: int, card_definition: Dictionary) -> bool:
-	# 当前玩家技能实例表；临时技能与武将固有技能共用同一容器，因此会自然参与查询。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；任一技能明确解除限制即可通过，不要求其他技能重复确认。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect() and skill.ignores_play_count_limit(card_definition):
-			return true
-	return false
+	return _skill_rule_query_service.skill_ignores_play_count_limit(player_id, card_definition)
 
 
 ## 汇总指定玩家全部已安装技能的“不计入使用次数限制”钩子；该语义不解除使用前已经达到的上限。
 func skill_card_use_does_not_count_toward_play_limit(player_id: int, card_definition: Dictionary) -> bool:
-	# 当前玩家技能实例表；固有、临时与局内获得技能使用同一纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；查询不得移动牌、创建选择或直接修改次数历史。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect() and skill.does_not_count_toward_play_limit(card_definition):
-			return true
-	return false
+	return _skill_rule_query_service.skill_card_use_does_not_count_toward_play_limit(player_id, card_definition)
 
 
 ## 汇总指定玩家全部已安装技能对某张牌 play_limit 的额外次数加成；返回非负整数，由卡牌规则服务叠加到配置上限。
 func skill_play_count_limit_bonus(player_id: int, card_definition: Dictionary) -> int:
-	# 加成总和；多个技能可同时对同一牌族生效并累加。
-	var total_bonus: int = 0
-	# 当前玩家技能实例表；模式技能与武将技能共用同一容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；无效对象跳过。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect():
-			total_bonus += maxi(skill.get_play_count_limit_bonus(card_definition), 0)
-	# 【杀】次数机缘按共同次数组作用于普通、火与雷【杀】，普通机缘模式与过关斩将使用同一历史查询。
-	if str(card_definition.get("play_limit_group", card_definition.get("id", ""))) == "slash":
-		total_bonus += get_acquired_opportunity_effect_total(player_id, "slash_play_limit_bonus")
-	return total_bonus
+	return _skill_rule_query_service.skill_play_count_limit_bonus(player_id, card_definition)
 
 
 ## 汇总指定玩家全部已安装技能的卡牌距离解除钩子；任一技能生效即可忽略该牌的距离限制。
 func skill_ignores_card_distance_limit(player_id: int, card_definition: Dictionary) -> bool:
-	# 当前玩家技能实例表；临时技能与固有技能通过相同纯查询入口参与距离规则。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；距离钩子不得移动牌、消耗次数或创建选择。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect() and skill.ignores_card_distance_limit(card_definition):
-			return true
-	# 当前逻辑牌族；公开标记可以声明“每个全局回合首次使用该牌族时忽略距离”，使用历史仍由控制器统一判断。
-	var card_group: String = str(card_definition.get("play_limit_group", card_definition.get("id", "")))
-	if player_mark_service != null and player_mark_service.allows_first_group_use_to_ignore_distance(player_id, card_definition) and not has_used_card_group_this_turn(player_id, card_group):
-		return true
-	return false
+	return _skill_rule_query_service.skill_ignores_card_distance_limit(player_id, card_definition)
 
 
 ## 汇总指定玩家全部已安装技能对“某张牌指向某名目标”的距离解除钩子；任一技能生效即可忽略该目标上的距离限制。
 ## 与 skill_ignores_card_distance_limit 的分工：本入口携带目标ID；只看最远目标的技能必须走这里，
 ## 走无目标版本会让同一张牌对所有角色一并解限。两个入口并列取“或”，互不覆盖。
 func skill_ignores_card_distance_limit_to_target(player_id: int, card_definition: Dictionary, target_id: int) -> bool:
-	# 当前玩家技能实例表；与无目标版本共用同一纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；距离钩子不得移动牌、消耗次数或创建选择。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect() and skill.ignores_card_distance_limit_to_target(card_definition, target_id):
-			return true
-	return false
+	return _skill_rule_query_service.skill_ignores_card_distance_limit_to_target(player_id, card_definition, target_id)
 
 
 ## 汇总指定玩家全部已安装技能提供的“自己是自己使用某张牌的合法目标”规则；任一技能生效即可指定自己。
 ## 该入口与两个距离解除入口并列但语义不同：距离解除放宽的是“能打多远”，本入口放宽的是
 ## “使用者本人是否可以进入目标集合”，因此全体目标牌自动展开时也由本入口决定是否保留使用者自己。
 func skill_allows_self_as_card_target(player_id: int, card_definition: Dictionary) -> bool:
-	# 当前玩家技能实例表；固有、模式与临时技能共用同一纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；本钩子不得移动牌、消耗次数或创建选择。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect() and skill.allows_self_as_card_target(card_definition):
-			return true
-	return false
+	return _skill_rule_query_service.skill_allows_self_as_card_target(player_id, card_definition)
 
 
 ## 统计指定角色手牌中“不计入手牌上限”的实体牌数量；只在两个弃牌阶段计算溢出张数时使用。
@@ -9502,58 +6040,19 @@ func skill_allows_self_as_card_target(player_id: int, card_definition: Dictionar
 ## 本函数不移动牌、不改变牌面，也不修改 PlayerState.get_hand_limit()，
 ## 因此界面与AI读取的手牌上限数值保持既有语义，只有“实际需要弃置的张数”被相应减少。
 func count_hand_limit_exempt_cards(player_id: int) -> int:
-	# 目标角色；无效角色没有手牌可统计。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return 0
-	# 当前角色的已安装技能表；为空时全部手牌都计入上限，函数退化为零成本查询。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	if player_skills.is_empty():
-		return 0
-	# 不计入上限的手牌张数；逐张独立判定，同一角色的多个技能可以各自豁免不同的牌。
-	var exempt_count: int = 0
-	for card: CardInstance in player.hand:
-		# 当前手牌的静态定义；未知定义不享受任何豁免，避免异常数据意外放宽上限。
-		var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-		# 豁免范围按持有者全部技能逐层检查；不叠加重复计数，任一技能命中即计入一次。
-		for skill_variant: Variant in player_skills.values():
-			var skill: SkillDefinition = skill_variant as SkillDefinition
-			if skill == null or not skill.can_use_effect():
-				continue
-			if skill.does_not_count_toward_hand_limit(card, definition):
-				exempt_count += 1
-				break
-	return exempt_count
+	return _skill_rule_query_service.count_hand_limit_exempt_cards(player_id)
 
 
 ## 汇总指定玩家全部已安装技能对某张牌的目标改写预览；按技能安装顺序串联，前一项结果作为后一项输入。
 ## 该入口为只读查询：只让界面在提交前看到与规则结算一致的最终目标，不写入任何用牌上下文。
 ## 真实的目标改写发生在整牌 useCard 时机并经 replace_card_use_targets 端口提交，两者必须使用同一份判定条件。
 func preview_skill_card_use_targets(player_id: int, card_definition: Dictionary, target_ids: Array[int]) -> Array[int]:
-	# 串联改写结果；初始为规范化目标，逐技能应用预览改写。
-	var preview_target_ids: Array[int] = target_ids.duplicate()
-	# 当前玩家技能实例表；固有、模式与临时技能共用同一纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；预览钩子不得移动牌、消耗次数或创建选择。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect():
-			preview_target_ids = skill.preview_card_use_targets(card_definition, preview_target_ids)
-	return preview_target_ids
+	return _skill_rule_query_service.preview_skill_card_use_targets(player_id, card_definition, target_ids)
 
 
 ## 汇总指定来源角色全部技能对某名目标的最终距离修正；技能按安装顺序串联，返回值最低为1。
 func modify_skill_distance_to_target(player_id: int, target_id: int, current_distance: int) -> int:
-	# 串联后的距离；每项技能读取上一项结果，允许通用加减与“固定为1”效果自然组合。
-	var modified_distance: int = maxi(current_distance, 1)
-	# 当前玩家技能实例表；固有、模式与临时技能共用纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；距离修正不得移动牌、记录发动或创建选择。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect():
-			modified_distance = maxi(skill.modify_distance_to_target(target_id, modified_distance), 1)
-	return modified_distance
+	return _skill_rule_query_service.modify_skill_distance_to_target(player_id, target_id, current_distance)
 
 
 ## 汇总指定角色全部技能对最终攻击范围的修正；技能按安装顺序串联，返回值最低为1。
@@ -9561,16 +6060,7 @@ func modify_skill_distance_to_target(player_id: int, target_id: int, current_dis
 ## 因此换将、失去技能与再获得技能都会立即反映到攻击范围判定结果，无需额外清理。
 ## 传入的是武器结算后的基础范围（无武器为1），技能在此基础上加减。
 func modify_skill_attack_range(player_id: int, current_range: int) -> int:
-	# 串联后的攻击范围；每项技能读取上一项结果，允许通用加减与「固定为N」效果自然组合。
-	var modified_range: int = maxi(current_range, 1)
-	# 当前玩家技能实例表；固有、模式与临时技能共用同一纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；攻击范围修正不得移动牌、记录发动或创建选择。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.can_use_effect():
-			modified_range = maxi(skill.modify_attack_range(modified_range), 1)
-	return modified_range
+	return _skill_rule_query_service.modify_skill_attack_range(player_id, current_range)
 
 
 ## 汇总指定角色是否被任一已安装技能声明为「武将牌始终背面向上」；无此声明的角色恒返回false。
@@ -9578,18 +6068,7 @@ func modify_skill_attack_range(player_id: int, current_range: int) -> int:
 ## 因此换将、失去技能与再获得技能都会立即反映到判定结果。
 ## 锁定后段不按「非锁定技失效」过滤：半锁定技被压制时，其锁定描述仍然成立。
 func is_face_down_locked(player_id: int) -> bool:
-	# 目标角色状态；不存在的角色没有可判定的技能容器。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return false
-	# 当前玩家技能实例表；固有、模式、临时与局内获得技能共用纯查询容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	for skill_variant: Variant in player_skills.values():
-		# 当前技能实例；翻面锁定查询不得修改任何状态。
-		var skill: SkillDefinition = skill_variant as SkillDefinition
-		if skill != null and skill.locks_face_down():
-			return true
-	return false
+	return _skill_rule_query_service.is_face_down_locked(player_id)
 
 
 ## 把「武将牌始终背面向上」的锁定规则落实到权威状态：仅在角色正面且被锁定时纠正为背面。
@@ -9756,7 +6235,7 @@ func validate_incoming_skill_card_target_selection(target_id: int, actor_id: int
 ## 因此每份实例的每回合/每轮/总次数分别计算（这是「同名技能分别计算」的唯一入口）。
 ## allow_duplicate 为 false 时保持原有语义：只要该技能已有任一实例就直接拒绝并写日志。
 func grant_acquired_skill(player_id: int, skill_id: String, per_turn_limit: int = 0, total_limit: int = 0, source: String = "runtime", allow_out_of_game: bool = false, per_round_limit: int = 0, allow_duplicate: bool = false) -> bool:
-	return not _grant_acquired_skill_instance(player_id, skill_id, {}, per_turn_limit, total_limit, source, allow_out_of_game, per_round_limit, allow_duplicate).is_empty()
+	return _skill_roster_service.grant_acquired_skill(player_id, skill_id, per_turn_limit, total_limit, source, allow_out_of_game, per_round_limit, allow_duplicate)
 
 
 ## 授予一项带**初始运行时配置**的局内技能；成功返回新实例的实例键，失败返回空字符串。
@@ -9769,231 +6248,42 @@ func grant_acquired_skill(player_id: int, skill_id: String, per_turn_limit: int 
 ## 返回值是实例键（而不是布尔）：调用方需要它来写动态正文与后续查询，自行做差集既啰嗦又容易在
 ## 「同名技能已有多个实例」时定位错实例。
 func grant_configured_skill(player_id: int, skill_id: String, runtime_data: Dictionary, per_turn_limit: int = 0, source: String = "runtime", allow_duplicate: bool = true) -> String:
-	return _grant_acquired_skill_instance(player_id, skill_id, runtime_data, per_turn_limit, 0, source, false, 0, allow_duplicate)
-
-
-## 授予并安装技能实例的内部实现；返回新实例键，未安装时返回空字符串。
-## 全部对外授予入口共用本函数，保证「实例键分配、额度记录、初始配置写入、安装顺序」只有一份实现。
-func _grant_acquired_skill_instance(player_id: int, skill_id: String, initial_runtime_data: Dictionary, per_turn_limit: int, total_limit: int, source: String, allow_out_of_game: bool, per_round_limit: int, allow_duplicate: bool) -> String:
-	# 技能获得者；死亡、离场或无效角色不能取得新技能。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or (player.out_of_game and not allow_out_of_game) or skill_id.is_empty():
-		return ""
-	# 当前技能实例表；固有、模式、临时与已获得技能共用同一运行时容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	# 该技能已有的任一实例键；按技能ID语义判定，因此“已有第二份实例”同样算已经拥有。
-	var existing_instance_key: String = _resolve_skill_instance_key(player_id, skill_id)
-	if not allow_duplicate and not existing_instance_key.is_empty():
-		add_log("%s已经拥有【%s】，本次获得未重复安装。" % [format_player_state_log_name(player), format_skill_log_name(skill_id)])
-		return ""
-	# 新技能运行时实例；领袖技不能通过普通局内效果绕过身份限制获得。
-	var skill: SkillDefinition = GameDatabase.create_skill(skill_id)
-	if skill == null or skill.leader_skill:
-		return ""
-	# 本次实例键；首实例占用纯技能ID，重复获得时占用最小空闲序号。
-	var instance_key: String = _allocate_skill_instance_key(player_skills, skill_id)
-	skill.set_instance_key(instance_key)
-	skill.bind(self, player_id)
-	player_skills[instance_key] = skill
-	skill_instances_by_player[player_id] = player_skills
-	# 已获得技能限制记录；0表示不限制，对应普通“获得技能”卡牌。
-	# 键为实例键，因此同名技能的每一份实例各自持有一条额度记录；skill_id 字段保留还原后的技能ID供按技能汇总查询。
-	player.acquired_skills[instance_key] = {
-		"skill_id":skill_id,
-		"source":source,
-		"per_turn_limit":maxi(per_turn_limit, 0),
-		"per_round_limit":maxi(per_round_limit, 0),
-		"total_limit":maxi(total_limit, 0),
-		"tracked_turn_number":state.turn_number,
-		"tracked_round_number":state.round_number,
-		"uses_this_turn":0,
-		"uses_this_round":0,
-		"total_uses":0,
-	}
-	# 初始运行时配置；必须在 install() 之前写入，否则技能安装时读不到自己的参数（组合技能会订阅不到时机）。
-	if not initial_runtime_data.is_empty():
-		player.runtime_skill_data[instance_key] = initial_runtime_data.duplicate(true)
-	skill.install()
-	add_log("%s获得了技能【%s】。" % [format_player_state_log_name(player), format_skill_log_name(skill_id)])
-	_emit_state()
-	return instance_key
+	return _skill_roster_service.grant_configured_skill(player_id, skill_id, runtime_data, per_turn_limit, source, allow_duplicate)
 
 
 ## 判断一项已安装技能是否仍有局内获得来源配置的发动额度；非获得技能不受本接口限制。
 ## 参数接受实例键或技能ID：传技能ID时命中该技能的首实例，因此单实例语义与改动前完全一致。
 func can_use_acquired_skill(player_id: int, skill_id: String) -> bool:
-	# 技能持有者；无效角色不能发动任何技能。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive:
-		return false
-	# 额度记录键；优先取容器中真实存在的实例键，实例已卸载但记录仍在时回落到调用方传入的键。
-	var usage_key: String = _resolve_skill_instance_key(player_id, skill_id)
-	if usage_key.is_empty():
-		usage_key = skill_id
-	if not player.acquired_skills.has(usage_key):
-		return true
-	# 当前限制记录；回合号不同视为本回合尚未使用，不必提前写回重置状态。
-	var usage: Dictionary = player.acquired_skills.get(usage_key, {}) as Dictionary
-	# 当前回合已用次数；跨回合时按0读取。
-	var uses_this_turn: int = int(usage.get("uses_this_turn", 0)) if int(usage.get("tracked_turn_number", -1)) == state.turn_number else 0
-	# 当前轮已用次数；跨轮时按0读取，额外回合保持同一轮的累计限制。
-	var uses_this_round: int = int(usage.get("uses_this_round", 0)) if int(usage.get("tracked_round_number", -1)) == state.round_number else 0
-	# 每回合限制；0表示无限制。
-	var per_turn_limit: int = maxi(int(usage.get("per_turn_limit", 0)), 0)
-	# 每轮限制；0表示无限制，独立于每回合与总次数统计。
-	var per_round_limit: int = maxi(int(usage.get("per_round_limit", 0)), 0)
-	# 总发动限制；0表示不会因累计次数失去技能。
-	var total_limit: int = maxi(int(usage.get("total_limit", 0)), 0)
-	return (per_turn_limit == 0 or uses_this_turn < per_turn_limit) and (per_round_limit == 0 or uses_this_round < per_round_limit) and (total_limit == 0 or int(usage.get("total_uses", 0)) < total_limit)
+	return _skill_roster_service.can_use_acquired_skill(player_id, skill_id)
 
 
 ## 消耗一次已获得技能发动额度；普通固有技能返回true但不记录，达到总次数后立即失去该获得技能。
 ## 额度按实例键记账：同名技能的多份实例各自消耗自己的记录，互不影响。
 func consume_acquired_skill_use(player_id: int, skill_id: String) -> bool:
-	# 技能持有者；无效状态或额度耗尽时拒绝重复记录。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not can_use_acquired_skill(player_id, skill_id):
-		return false
-	# 额度记录键；与 can_use_acquired_skill 使用同一解析规则，保证「能否使用」与「消耗」落在同一条记录上。
-	var usage_key: String = _resolve_skill_instance_key(player_id, skill_id)
-	if usage_key.is_empty():
-		usage_key = skill_id
-	if not player.acquired_skills.has(usage_key):
-		return true
-	# 可写限制记录副本；跨回合先清零单回合计数再累加本次成功发动。
-	var usage: Dictionary = (player.acquired_skills.get(usage_key, {}) as Dictionary).duplicate(true)
-	if int(usage.get("tracked_turn_number", -1)) != state.turn_number:
-		usage["tracked_turn_number"] = state.turn_number
-		usage["uses_this_turn"] = 0
-	# 新轮重置轮内已用次数；额外回合不改变round_number，因此会继续消耗同一轮额度。
-	if int(usage.get("tracked_round_number", -1)) != state.round_number:
-		usage["tracked_round_number"] = state.round_number
-		usage["uses_this_round"] = 0
-	usage["uses_this_turn"] = int(usage.get("uses_this_turn", 0)) + 1
-	usage["uses_this_round"] = int(usage.get("uses_this_round", 0)) + 1
-	usage["total_uses"] = int(usage.get("total_uses", 0)) + 1
-	player.acquired_skills[usage_key] = usage
-	# 总次数耗尽标记；先保存本次发动记录，再卸载技能，保证第五次【行军】完整生效后才失去。
-	# 这里必须传实例键：传技能ID会连带移除同名技能的其他实例。
-	var total_limit: int = maxi(int(usage.get("total_limit", 0)), 0)
-	if total_limit > 0 and int(usage.get("total_uses", 0)) >= total_limit:
-		remove_acquired_skill(player_id, usage_key)
-	return true
+	return _skill_roster_service.consume_acquired_skill_use(player_id, skill_id)
 
 
 ## 移除一项确由局内获得来源安装的技能实例；固有、模式与临时技能不会被本接口误卸载。
 ## 参数接受实例键或技能ID：传技能ID时只移除该技能的首实例，其余同名实例保持安装。
 func remove_acquired_skill(player_id: int, skill_id: String) -> bool:
-	# 技能持有者；不存在获得记录时不改变运行时实例。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return false
-	# 待移除记录的实例键；实例已卸载但记录仍在时回落到调用方传入的键。
-	var instance_key: String = _resolve_skill_instance_key(player_id, skill_id)
-	if instance_key.is_empty():
-		instance_key = skill_id
-	if not player.acquired_skills.has(instance_key):
-		return false
-	player.acquired_skills.erase(instance_key)
-	# 该实例还原后的技能ID；日志与固有/模式来源判定都按技能ID进行。
-	var base_skill_id: String = SkillDefinition.base_skill_id_of(instance_key)
-	# 当前技能是否仍由交换后的武将牌、模式或临时来源提供；存在其他来源时只清除获得记录，不卸载共享实例。
-	# 只有首实例（键 == 技能ID）才可能与固有/模式技能共用同一实例，序号实例必然是独立的一份，必须卸载。
-	var native_skill_ids: Array = GameDatabase.get_character(player.character_id).get("skills", []) as Array
-	var mode_skill_ids: Array[String] = identity_rules.get_mode_skill_ids(player.identity, str(state.match_mode))
-	# 共享实例判定；首实例与固有或模式技能同名时视为同一份实例，仍由武将牌提供。
-	var shared_with_character_source: bool = instance_key == base_skill_id and (native_skill_ids.has(base_skill_id) or mode_skill_ids.has(base_skill_id))
-	if shared_with_character_source or player.temporary_skills.has(instance_key):
-		_emit_state()
-		return true
-	# 当前技能实例；没有其他来源时卸载并移除。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	# 待卸载技能实例；卸载会释放全部时机订阅与修正器。
-	var skill: SkillDefinition = player_skills.get(instance_key) as SkillDefinition
-	if skill != null:
-		skill.uninstall()
-	player_skills.erase(instance_key)
-	# 实例级运行时配置随实例一起清理，避免之后再次获得同名技能时读到上一份实例的残留参数。
-	player.runtime_skill_data.erase(instance_key)
-	skill_instances_by_player[player_id] = player_skills
-	add_log("%s失去了技能【%s】。" % [format_player_state_log_name(player), format_skill_log_name(base_skill_id)])
-	_emit_state()
-	return true
+	return _skill_roster_service.remove_acquired_skill(player_id, skill_id)
 
 
 ## 动态授予一项数据库技能并立即安装；相同技能默认不会重复创建，失效信息记录在玩家公开运行时状态中。
 ## allow_duplicate 为 true 时允许同一角色持有同一临时技能的多个实例，每份实例占用独立实例键与独立失效轮次。
 func grant_temporary_skill(player_id: int, skill_id: String, expires_at_round: int, allow_duplicate: bool = false) -> bool:
-	# 技能获得者；死亡、离场或无效角色不能取得临时技能。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or not player.alive or player.out_of_game or skill_id.is_empty():
-		return false
-	# 当前技能实例表；已经拥有同名固有或临时技能时只延长临时记录，不重复订阅事件。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	# 该技能已有的任一实例键；allow_duplicate 为假时复用首实例，为真时新建独立实例。
-	var existing_instance_key: String = _resolve_skill_instance_key(player_id, skill_id)
-	# 本次临时记录的实例键；未指定重复授予且已有实例时沿用既有实例键，否则分配新的空闲键。
-	var instance_key: String = existing_instance_key if (not allow_duplicate and not existing_instance_key.is_empty()) else _allocate_skill_instance_key(player_skills, skill_id)
-	if not player_skills.has(instance_key):
-		# 新技能运行时实例；数据库工厂保证每名角色拥有独立状态。
-		var skill: SkillDefinition = GameDatabase.create_skill(skill_id)
-		if skill == null or skill.leader_skill:
-			return false
-		skill.set_instance_key(instance_key)
-		skill.bind(self, player_id)
-		player_skills[instance_key] = skill
-		skill_instances_by_player[player_id] = player_skills
-		skill.install()
-	# 临时失效记录；skill_id 字段保留还原后的技能ID，便于按技能汇总查询。
-	player.temporary_skills[instance_key] = {"skill_id":skill_id, "expires_at_round":maxi(expires_at_round, state.round_number + 1)}
-	return true
+	return _skill_roster_service.grant_temporary_skill(player_id, skill_id, expires_at_round, allow_duplicate)
 
 
 ## 移除一项确由临时系统授予的技能实例；武将固有技能即使存在同名临时记录也始终保留。
 ## 参数接受实例键或技能ID：传技能ID时只移除该技能的首实例，其余同名实例保持安装。
 func remove_temporary_skill(player_id: int, skill_id: String) -> bool:
-	# 技能获得者；不存在临时记录时不改变任何技能实例。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return false
-	# 待移除记录的实例键；记录已清理但实例仍在时回落到调用方传入的键。
-	var instance_key: String = _resolve_skill_instance_key(player_id, skill_id)
-	if instance_key.is_empty():
-		instance_key = skill_id
-	if not player.temporary_skills.has(instance_key):
-		return false
-	player.temporary_skills.erase(instance_key)
-	# 该实例还原后的技能ID；固有来源判定与日志都按技能ID进行。
-	var base_skill_id: String = SkillDefinition.base_skill_id_of(instance_key)
-	# 武将固有技能ID；同名固有技能不能因临时期限结束而卸载。
-	# 只有首实例（键 == 技能ID）才可能与固有技能共用同一实例，序号实例必然是独立的一份。
-	var native_skill_ids: Array = GameDatabase.get_character(player.character_id).get("skills", []) as Array
-	if instance_key == base_skill_id and native_skill_ids.has(base_skill_id):
-		return true
-	# 当前技能实例；卸载会同步清理时机订阅与纯查询修正器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	var skill: SkillDefinition = player_skills.get(instance_key) as SkillDefinition
-	if skill != null:
-		skill.uninstall()
-	player_skills.erase(instance_key)
-	# 实例级运行时配置随实例一起清理，避免之后再次获得同名技能时读到上一份实例的残留参数。
-	player.runtime_skill_data.erase(instance_key)
-	skill_instances_by_player[player_id] = player_skills
-	return true
+	return _skill_roster_service.remove_temporary_skill(player_id, skill_id)
 
 
 ## 在新轮的roundStart触发前移除到期临时技能，确保“直到本轮结束”不延续到下一轮任何触发窗口。
 func _expire_temporary_skills_for_round(round_number: int) -> void:
-	for player: PlayerState in state.players:
-		# 待移除技能ID副本；遍历期间会修改temporary_skills，不能直接遍历原字典键视图。
-		var expired_skill_ids: Array[String] = []
-		for skill_id_variant: Variant in player.temporary_skills.keys():
-			# 当前临时技能失效配置；旧格式或无效数据默认在当前轮移除，避免永久残留。
-			var expiry_data: Dictionary = player.temporary_skills.get(skill_id_variant, {}) as Dictionary
-			if int(expiry_data.get("expires_at_round", round_number)) <= round_number:
-				expired_skill_ids.append(str(skill_id_variant))
-		for skill_id: String in expired_skill_ids:
-			remove_temporary_skill(player.player_id, skill_id)
+	_skill_roster_service._expire_temporary_skills_for_round(round_number)
 
 
 ## 查询处理区中的当前使用牌是否为黑色【杀】；供目标触发技能复用，不暴露实体对象写权限。
@@ -10222,80 +6512,21 @@ func _submit_cardless_skill_response_choice(player_id: int, skill_id: String) ->
 ## 本端口是内容层显式调用与核心统一出口的共同入口：技能源码可在效果代码中调用它自定义播放时机。
 ## 同一次发动内的重复请求会被去重表拦截，因此显式调用不会与默认触发重复发声。
 func request_skill_voice(player_id: int, skill_id: String) -> void:
-	if state == null or state.game_over or skill_id.is_empty():
-		return
-	# 去重键；技能以当前规则事件为令牌，同一次发动链路只允许请求一次语音。
-	var dedup_key: String = "%s|%d|%s|%d|%s" % [VOICE_KIND_SKILL, player_id, skill_id, state.current_event_id, ""]
-	if _is_duplicate_voice_request(dedup_key):
-		return
-	# 发动者武将ID；用于优先命中角色专属配音，同一技能被不同角色拥有时音色随之变化。
-	var character_id: String = _resolve_player_character_id(player_id)
-	# 只读表现负载；只包含已公开数据，可安全序列化并随联机表现事件广播。
-	var presentation_data: Dictionary = {
-		"kind": VOICE_KIND_SKILL,
-		"player_id": player_id,
-		"skill_id": skill_id,
-		"character_id": character_id,
-		"sequence": _voice_presentation_sequence,
-	}
-	_voice_presentation_sequence += 1
-	voice_presentation_requested.emit(presentation_data)
+	_voice_event_service.request_skill_voice(player_id, skill_id)
 
 
 ## 请求播放一次卡牌使用或打出语音。
 ## 本端口由核心统一出口调用（使用声明、响应消耗、技能转化响应），卡牌源码也可显式调用以自定义时机。
 ## 同一张牌的“使用”与“打出”共用同一份音效，仅动作模式字段不同。
 func request_card_voice(player_id: int, card_definition_id: String, play_mode: String) -> void:
-	if state == null or state.game_over or card_definition_id.is_empty():
-		return
-	# 卡牌定义；同时提供两套牌名，音频层据当前卡名显示模式选择并回退另一体系。
-	var card_definition: Dictionary = GameDatabase.get_card(card_definition_id)
-	if card_definition.is_empty():
-		return
-	# 去重键；卡牌以当前规则事件与动作模式为令牌，同一张牌的使用与打出各自只请求一次。
-	var dedup_key: String = "%s|%d|%s|%d|%s" % [VOICE_KIND_CARD, player_id, card_definition_id, state.current_event_id, play_mode]
-	if _is_duplicate_voice_request(dedup_key):
-		return
-	# 两套牌名；音频层按当前卡名模式优先取用，缺失时回退另一体系。
-	var card_names: Dictionary = {
-		"custom": str(card_definition.get("custom_name", "")),
-		"original": str(card_definition.get("original_name", "")),
-	}
-	# 使用者性别；音频层据此优先选用 male/female 子目录中的专属配音，未选将或未知性别时跳过该层。
-	var gender: String = get_player_gender(player_id)
-	# 只读表现负载；不包含手牌归属、身份或随机种子等任何隐藏信息。
-	var presentation_data: Dictionary = {
-		"kind": VOICE_KIND_CARD,
-		"player_id": player_id,
-		"card_definition_id": card_definition_id,
-		"card_names": card_names,
-		"gender": gender,
-		"play_mode": play_mode,
-		"sequence": _voice_presentation_sequence,
-	}
-	_voice_presentation_sequence += 1
-	voice_presentation_requested.emit(presentation_data)
+	_voice_event_service.request_card_voice(player_id, card_definition_id, play_mode)
 
 
 ## 请求播放一次全局效果音。
 ## 本端口与技能、卡牌语音共用同一条表现链路：单机本地播放，局域网由房主广播给全部客户端。
 ## 效果音不区分角色与性别，负载因此只含效果标识本身，随联机表现事件广播不会泄露任何隐藏信息。
 func request_effect_voice(player_id: int, effect_id: String) -> void:
-	if state == null or state.game_over or effect_id.is_empty():
-		return
-	# 去重键；以当前规则事件为令牌，避免伤害续接恢复或嵌套结算对同一次事件重复发声。
-	var dedup_key: String = "%s|%d|%s|%d|%s" % [VOICE_KIND_EFFECT, player_id, effect_id, state.current_event_id, ""]
-	if _is_duplicate_voice_request(dedup_key):
-		return
-	# 只读表现负载；效果音是全局素材，因此不需要武将、牌名或性别字段。
-	var presentation_data: Dictionary = {
-		"kind": VOICE_KIND_EFFECT,
-		"player_id": player_id,
-		"effect_id": effect_id,
-		"sequence": _voice_presentation_sequence,
-	}
-	_voice_presentation_sequence += 1
-	voice_presentation_requested.emit(presentation_data)
+	_voice_event_service.request_effect_voice(player_id, effect_id)
 
 
 ## 请求播放一次武将阵亡语音。
@@ -10303,28 +6534,7 @@ func request_effect_voice(player_id: int, effect_id: String) -> void:
 ## 负载只含玩家与武将ID，二者在死亡结算中均已公开，因此可随联机表现事件安全广播。
 ## character_id 留空时按该玩家当前武将回退，使“只传玩家”的调用同样可用。
 func request_die_voice(player_id: int, character_id: String = "") -> void:
-	if state == null or state.game_over:
-		return
-	# 阵亡武将ID；优先采用调用方给出的死亡时武将，避免等待期间换将后取到新武将的音色。
-	var resolved_character_id: String = character_id.strip_edges()
-	if resolved_character_id.is_empty():
-		resolved_character_id = _resolve_player_character_id(player_id)
-	if resolved_character_id.is_empty():
-		return
-	# 去重键；同一事件内同一名武将只允许请求一次阵亡语音。
-	# 武将ID参与去重，因此车轮战等模式中同一玩家先后阵亡的不同武将各自都能发声。
-	var dedup_key: String = "%s|%d|%s|%d|%s" % [VOICE_KIND_DIE, player_id, resolved_character_id, state.current_event_id, ""]
-	if _is_duplicate_voice_request(dedup_key):
-		return
-	# 只读表现负载；不包含手牌归属、身份或随机种子等任何隐藏信息。
-	var presentation_data: Dictionary = {
-		"kind": VOICE_KIND_DIE,
-		"player_id": player_id,
-		"character_id": resolved_character_id,
-		"sequence": _voice_presentation_sequence,
-	}
-	_voice_presentation_sequence += 1
-	voice_presentation_requested.emit(presentation_data)
+	_voice_event_service.request_die_voice(player_id, character_id)
 
 
 ## 推导一次伤害对应的效果音标识；与无名杀的伤害音效命名规则逐项对齐。
@@ -10332,54 +6542,17 @@ func request_die_voice(player_id: int, character_id: String = "") -> void:
 ## 火与雷属性追加属性后缀，2点及以上伤害追加“2”后缀。
 ## 项目只定义普通、火焰与雷电三种伤害属性，其余属性取值一律回退到基础音效，不会命中不存在的素材。
 func _resolve_damage_effect_id(nature: String, amount: int, shield_absorbed: int) -> String:
-	# 效果音基名；护盾参与吸收即视为护甲承受伤害，与无名杀的护甲语义完全对应。
-	var effect_id: String = EFFECT_HUJIA_DAMAGE_BASE if shield_absorbed > 0 else EFFECT_DAMAGE_BASE
-	# 属性后缀；只有火与雷两种属性拥有独立音色，其它属性共用基础音效。
-	if nature == "fire" or nature == "thunder":
-		effect_id += "_%s" % nature
-	# 点数后缀；2点及以上伤害使用加重的第二套音效，1点伤害使用基础音效。
-	if amount > 1:
-		effect_id += "2"
-	return effect_id
+	return _voice_event_service._resolve_damage_effect_id(nature, amount, shield_absorbed)
 
 
 ## 推导装备槽位对应的效果音标识；未登记槽位返回空字符串，由请求端口直接跳过。
 func _resolve_equipment_effect_id(slot: String) -> String:
-	return str(EQUIPMENT_EFFECT_IDS.get(slot, ""))
+	return _voice_event_service._resolve_equipment_effect_id(slot)
 
 
 ## 技能发动的默认音频触发；内容层已显式播放或声明手动接管时跳过，保证不重复发声。
 func _request_auto_skill_voice(player_id: int, skill_id: String, skill_metadata: Dictionary) -> void:
-	# 内容层声明手动接管的技能不自动发声，由技能文件自行选择播放时机与条件。
-	if str(skill_metadata.get("voice_trigger", "")) == VOICE_TRIGGER_MANUAL:
-		return
-	# 技能实例；用于判断内容层是否已在本次发动过程中显式请求过语音。
-	var skill_instance: SkillDefinition = get_skill_instance(player_id, skill_id)
-	if skill_instance != null and skill_instance.consume_explicit_voice_request(EXPLICIT_VOICE_SUPPRESS_WINDOW_SECONDS):
-		return
-	request_skill_voice(player_id, skill_id)
-
-
-## 返回指定玩家的武将ID；玩家不存在或尚未选将时返回空字符串，音频层据此回退到通用音效。
-func _resolve_player_character_id(player_id: int) -> String:
-	if state == null:
-		return ""
-	# 目标玩家状态；已离场或从未创建时无法取得武将信息。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return ""
-	return str(player.character_id)
-
-
-## 记录并判断一次音频请求是否为重复；重复请求返回 true，由调用方直接丢弃。
-func _is_duplicate_voice_request(dedup_key: String) -> bool:
-	if _voice_request_tokens.has(dedup_key):
-		return true
-	# 容量保护；达到上限后清空重建，避免长局中条目无限增长。
-	if _voice_request_tokens.size() >= VOICE_REQUEST_TOKEN_CAPACITY:
-		_voice_request_tokens.clear()
-	_voice_request_tokens[dedup_key] = true
-	return false
+	_voice_event_service._request_auto_skill_voice(player_id, skill_id, skill_metadata)
 
 
 ## 请求桌面把目标指示器指向指定角色；技能可独立调用，不依赖发动提示与日志。
@@ -10516,109 +6689,17 @@ func _resolve_active_entries(player_id: int, context: Dictionary) -> Array[Strin
 ## 传入某玩家条目时只安装列表内的技能，使「已被失去的技能」在读档后不会复活；缺该玩家条目（旧存档或新开局）时按
 ## 武将固有技能 + 模式技能完整安装，与改动前的行为逐字节一致。
 func _install_all_character_skills(saved_installed_skill_ids_by_player: Dictionary = {}) -> void:
-	_uninstall_all_character_skills()
-	for player: PlayerState in state.players:
-		# 当前武将定义；skills 数组由 CharacterDefinition 从直接引用的技能脚本自动生成。
-		var character: Dictionary = GameDatabase.get_character(player.character_id)
-		# 当前玩家技能实例表；不同玩家即使持有同一技能也不会共享次数、标记或临时状态。
-		var player_skills: Dictionary = {}
-		# 待安装技能 ID；武将固有技能后追加模式/身份技能，避免覆盖同名键。
-		var skill_ids_to_install: Array[String] = []
-		for skill_id_variant: Variant in character.get("skills", []):
-			skill_ids_to_install.append(str(skill_id_variant))
-		for mode_skill_id: String in identity_rules.get_mode_skill_ids(player.identity, str(state.match_mode)):
-			if not skill_ids_to_install.has(mode_skill_id):
-				skill_ids_to_install.append(mode_skill_id)
-		# 该玩家存档时实际安装的技能实例键；没有条目表示这是新开局或旧存档，此时不做任何裁剪。
-		var has_saved_installed_skill_ids: bool = saved_installed_skill_ids_by_player.has(player.player_id)
-		var saved_installed_skill_ids: Array = saved_installed_skill_ids_by_player.get(player.player_id, []) as Array
-		for skill_id: String in skill_ids_to_install:
-			# 读档裁剪：存档时未安装的技能（例如已被【留白】失去）不再安装；新开局的完整安装不受影响。
-			if has_saved_installed_skill_ids and not saved_installed_skill_ids.has(skill_id):
-				continue
-			# 当前技能运行时实例；配置校验已保证正常开局时不会为空。
-			var skill: SkillDefinition = GameDatabase.create_skill(skill_id)
-			if skill == null:
-				push_error("无法为玩家%d创建技能：%s" % [player.player_id, skill_id])
-				continue
-			# 领袖技归属校验；非领袖不会安装实例、订阅时机或进入主动技能列表，等价于本局不拥有该技能。
-			if skill.leader_skill and player.identity != "leader":
-				continue
-			# 固有与模式技能永远安装为首实例，实例键即技能ID；显式写入可避免依赖“未设置即回落”的隐式约定。
-			skill.set_instance_key(skill_id)
-			skill.bind(self, player.player_id)
-			player_skills[skill_id] = skill
-			skill.install()
-		# 读档还原同名技能的额外实例：首实例已由上面的固有/模式循环安装，这里只补序号实例。
-		# 旧存档的列表里全是纯技能ID（不含“#”），因此本循环对旧存档完全不执行，行为与改动前逐字节一致。
-		if has_saved_installed_skill_ids:
-			for saved_key_variant: Variant in saved_installed_skill_ids:
-				# 当前存档实例键；首实例（不含“#”序号）已在上一步安装，重复项直接跳过。
-				var saved_key: String = str(saved_key_variant)
-				if saved_key.is_empty() or not saved_key.contains("#") or player_skills.has(saved_key):
-					continue
-				# 还原技能ID后按静态定义新建实例；技能定义缺失时明确报错，不再静默丢弃导致读档后技能数量悄悄变少。
-				var restored_base_skill_id: String = SkillDefinition.base_skill_id_of(saved_key)
-				var restored_skill: SkillDefinition = GameDatabase.create_skill(restored_base_skill_id)
-				if restored_skill == null:
-					push_error("无法为玩家%d还原技能实例：%s" % [player.player_id, saved_key])
-					continue
-				if restored_skill.leader_skill and player.identity != "leader":
-					continue
-				restored_skill.set_instance_key(saved_key)
-				restored_skill.bind(self, player.player_id)
-				player_skills[saved_key] = restored_skill
-				restored_skill.install()
-		skill_instances_by_player[player.player_id] = player_skills
-		# 开局与读档的完整安装同样以本入口收尾，因此在这里统一落实「武将牌始终背面向上」类锁定规则。
-		# 放在映射赋值之后：锁定查询只读取该映射，安装循环内查不到刚落装的新实例。
-		enforce_face_down_lock(player.player_id)
+	_skill_roster_service._install_all_character_skills(saved_installed_skill_ids_by_player)
 
 
 ## 卸载上一局或动态移除的全部技能；事件总线订阅必须在清空实例引用前释放。
 func _uninstall_all_character_skills() -> void:
-	for player_skills_variant: Variant in skill_instances_by_player.values():
-		# 当前玩家技能实例表；遍历副本保证卸载回调可安全调整外部事件注册。
-		var player_skills: Dictionary = player_skills_variant as Dictionary
-		for skill_variant: Variant in player_skills.values():
-			# 当前待卸载技能；无效实例直接跳过，避免场景释放期间重复访问。
-			var skill: SkillDefinition = skill_variant as SkillDefinition
-			if skill != null:
-				skill.uninstall()
-	skill_instances_by_player.clear()
+	_skill_roster_service._uninstall_all_character_skills()
 
 
 ## 仅重新安装指定玩家当前武将的技能；车轮战换将使用该入口，避免卸载并重建对手未变化的技能实例。
 func _reinstall_character_skills_for_player(player: PlayerState) -> void:
-	if player == null:
-		return
-	# 旧武将技能实例；逐个卸载后清空该玩家映射，防止死亡武将的订阅继续响应规则时机。
-	var previous_skills: Dictionary = skill_instances_by_player.get(player.player_id, {}) as Dictionary
-	for skill_variant: Variant in previous_skills.values():
-		var previous_skill: SkillDefinition = skill_variant as SkillDefinition
-		if previous_skill != null:
-			previous_skill.uninstall()
-	skill_instances_by_player[player.player_id] = {}
-	var player_skills: Dictionary = {}
-	var character: Dictionary = GameDatabase.get_character(player.character_id)
-	var skill_ids_to_install: Array[String] = []
-	for skill_id_variant: Variant in character.get("skills", []) as Array:
-		skill_ids_to_install.append(str(skill_id_variant))
-	for mode_skill_id: String in identity_rules.get_mode_skill_ids(player.identity, str(state.match_mode)):
-		if not skill_ids_to_install.has(mode_skill_id):
-			skill_ids_to_install.append(mode_skill_id)
-	for skill_id: String in skill_ids_to_install:
-		# 换将重装完整装配新武将技能；【留白】等效果造成的是**一次性移除**，此处不按任何技能ID名单拦截。
-		var skill: SkillDefinition = GameDatabase.create_skill(skill_id)
-		if skill == null or skill.leader_skill and player.identity != "leader":
-			continue
-		skill.bind(self, player.player_id)
-		player_skills[skill_id] = skill
-		skill.install()
-	skill_instances_by_player[player.player_id] = player_skills
-	# 换将、失去技能后重装与复活都以本入口覆盖武将技能，因此同样在这里落实「武将牌始终背面向上」类锁定规则。
-	# 放在映射赋值之后：锁定查询只读取该映射，安装循环内查不到刚落装的新实例。
-	enforce_face_down_lock(player.player_id)
+	_skill_roster_service._reinstall_character_skills_for_player(player)
 
 
 ## 使指定角色失去一项技能：卸载其实例、释放时机订阅，并清掉“已获得/临时技能”记录。
@@ -10630,47 +6711,7 @@ func _reinstall_character_skills_for_player(player: PlayerState) -> void:
 ##   传技能ID → 移除该技能的**全部**实例（“这个技能没有了”），这是既有调用方（换将、复原武将牌）依赖的语义。
 ## 返回值：确实移除了实例或记录时为true；技能本来就不属于该角色时返回false，不写日志也不广播。
 func remove_skill(player_id: int, skill_id: String, reason: String = "") -> bool:
-	# 目标角色；无效角色没有任何可移除的技能。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null or skill_id.is_empty():
-		return false
-	# 当前技能实例表；固有、模式、临时与局内获得技能共用同一容器。
-	var player_skills: Dictionary = skill_instances_by_player.get(player_id, {}) as Dictionary
-	# 待移除的实例键集合；三个来源容器的键都是实例键，因此统一按同一规则筛选，顺序稳定。
-	var target_keys: Array[String] = []
-	# 调用方是否显式指定了某一份实例；含“#”序号即视为显式实例键。
-	var explicit_instance_key: bool = skill_id.contains("#")
-	for container_variant: Variant in [player_skills, player.acquired_skills, player.temporary_skills]:
-		# 当前来源容器；实例为空但记录仍在时同样算“拥有”，必须一并清除，避免界面与AI读到幽灵技能。
-		var container: Dictionary = container_variant as Dictionary
-		for key_variant: Variant in container.keys():
-			# 当前实例键；显式实例键要求精确相等，技能ID要求还原后相等。
-			var key: String = str(key_variant)
-			var matched: bool = key == skill_id if explicit_instance_key else SkillDefinition.base_skill_id_of(key) == skill_id
-			if matched and not target_keys.has(key):
-				target_keys.append(key)
-	if target_keys.is_empty():
-		return false
-	# 逐份实例卸载：卸载会同步清理该技能声明的持续标记、时机订阅与纯查询修正器；必须先卸载再摘除引用。
-	for key: String in target_keys:
-		var skill: SkillDefinition = player_skills.get(key) as SkillDefinition
-		if skill != null:
-			skill.uninstall()
-		player_skills.erase(key)
-		player.acquired_skills.erase(key)
-		player.temporary_skills.erase(key)
-		# 实例级运行时配置随实例一起清理，避免之后再次获得同名技能时读到上一份实例的残留参数。
-		player.runtime_skill_data.erase(key)
-		# 轮回技公开状态；失去轮回技后不再保留其轮回数、轮回节与永劫标记，否则界面与AI会读到已不存在的进度。
-		# 走轮回服务而非直接删键：该入口同时刷新永劫公开文本，使“技能被卸载”的清理责任只有一份实现。
-		if reincarnation_skill_service != null:
-			reincarnation_skill_service.clear_skill_state(player_id, key)
-		else:
-			player.reincarnation_skills.erase(key)
-	skill_instances_by_player[player_id] = player_skills
-	add_log("%s失去了技能【%s】%s。" % [format_player_state_log_name(player), format_skill_log_name(skill_id), "（%s）" % reason if not reason.is_empty() else ""])
-	_emit_state()
-	return true
+	return _skill_roster_service.remove_skill(player_id, skill_id, reason)
 
 
 ## 使指定角色失去**当前拥有的全部技能**；只清算调用当刻真实存在的技能，不写名单、不做后续维护。
@@ -10679,38 +6720,7 @@ func remove_skill(player_id: int, skill_id: String, reason: String = "") -> bool
 ## （已失去的技能消失、尚未移除的仍在），批量结束后的最后一次广播给出最终状态。
 ## 因此之后通过机缘卡、军功、复原武将牌等来源获得的新技能完全不受影响；重复调用在已无技能时直接返回false。
 func remove_all_skills(player_id: int, reason: String = "") -> bool:
-	# 目标角色；无效对局或无效角色没有可失去的技能。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return false
-	# 本次清算涉及的技能实例键；必须在移除之前采集，否则“曾拥有的技能”这一信息会随实例一起消失。
-	# 这里必须用实例键而非技能ID：技能ID去重后会漏掉同名技能的第二份及以后的实例，导致它们残留。
-	var removed_skill_ids: Array[String] = get_installed_skill_keys(player_id)
-	for acquired_skill_id_variant: Variant in player.acquired_skills.keys():
-		var acquired_skill_id: String = str(acquired_skill_id_variant)
-		if not removed_skill_ids.has(acquired_skill_id):
-			removed_skill_ids.append(acquired_skill_id)
-	for temporary_skill_id_variant: Variant in player.temporary_skills.keys():
-		var temporary_skill_id: String = str(temporary_skill_id_variant)
-		if not removed_skill_ids.has(temporary_skill_id):
-			removed_skill_ids.append(temporary_skill_id)
-	# 没有任何技能可失去时视为无事发生；由此保证重复触发不会产生第二条清算日志与重复状态广播。
-	if removed_skill_ids.is_empty():
-		return false
-	# 逐个走通用接口：四类来源共用同一移除语义，单项移除的清理责任不会在批量路径里被重复实现一遍。
-	for skill_id: String in removed_skill_ids:
-		remove_skill(player_id, skill_id, reason)
-	# 轮回技公开状态与记录牌名：失去全部技能后这两类数据已没有读者，清空以免界面残留入口。
-	# 记录牌名由【解构】等技能产生，武将牌上的“查看记录”按钮据此判定是否可点，因此必须与技能一并清空。
-	player.reincarnation_skills.clear()
-	player.recorded_card_names.clear()
-	# 技能已用牌名同理：技能已被移除，其私有历史不再有读者，保留会让复原后的同名技能误认为已经用过。
-	player.skill_used_card_names.clear()
-	# 实例级技能运行时配置同理：没有任何技能实例后这些配置已无读者，保留会让之后重新获得的同名技能读到残留参数。
-	player.runtime_skill_data.clear()
-	add_log("%s失去了全部技能%s。" % [format_player_state_log_name(player), "（%s）" % reason if not reason.is_empty() else ""])
-	_emit_state()
-	return true
+	return _skill_roster_service.remove_all_skills(player_id, reason)
 
 
 ## 为指定角色记录一个牌名；已存在时不重复记录并返回 false，供技能区分“首次记录”与“重复记录”。
@@ -10831,15 +6841,7 @@ func _get_skill_used_card_names_array(player: PlayerState, skill_id: String) -> 
 ## 局内获得技能的额度记录在 acquired_skills 中，不随实例重建复原，因此在此显式归零已用次数。
 ## 返回值：被重置的固有技能数量，供测试断言与AI估值复用；排除项不计入。
 func reset_all_other_skills(player_id: int, exclude_skill_id: String = "") -> int:
-	# 目标角色；不存在时没有任何可重置内容。
-	# 曾被【留白】等效果失去技能的角色同样可被重置：失去技能是一次性移除，此处按当前状态正常复原固有技能。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return 0
-	var reset_count: int = _rebuild_character_skills_and_zero_usage(player, exclude_skill_id, "reset_all_other_skills")
-	add_log("%s重置了除【%s】以外的全部技能。" % [format_player_state_log_name(player), format_skill_log_name(exclude_skill_id)])
-	_emit_state()
-	return reset_count
+	return _skill_roster_service.reset_all_other_skills(player_id, exclude_skill_id)
 
 
 ## 重置指定角色的全部技能，不保留任何排除项；【揭质】以自身为目标重复【逐虚】效果时通过该端口发动。
@@ -10847,938 +6849,103 @@ func reset_all_other_skills(player_id: int, exclude_skill_id: String = "") -> in
 ## reason 只写入技能变化时机数据与日志，不参与规则判定；为空时回退为端口名，保证日志始终可读。
 ## 返回值：被重置的固有技能数量，供测试断言与AI估值复用。
 func reset_all_skills(player_id: int, reason: String = "") -> int:
-	# 目标角色；不存在时没有任何可重置内容。
-	# 与 reset_all_other_skills 同理：失去技能是一次性移除，重置按当前状态正常复原，不做任何按角色整体拦截。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return 0
-	# 重置原因；缺省回退为端口名，使日志与技能变化时机始终带有可读来源。
-	var reset_reason: String = reason if not reason.is_empty() else "reset_all_skills"
-	var reset_count: int = _rebuild_character_skills_and_zero_usage(player, "", reset_reason)
-	add_log("%s重置了全部技能（%s）。" % [format_player_state_log_name(player), reset_reason])
-	_emit_state()
-	return reset_count
-
-
-## 两个重置端口共用的底层实现：重建固有技能实例，并把局内获得技能的已用次数与统计基准归零。
-## exclude_skill_id 非空时回填该技能的原实例，保留其限定技与阶段额度等全部私有状态；为空表示不保留任何技能。
-## reason 透传给复原武将牌技能入口，用于写入 changeSkillsAfter 时机数据。
-## 返回值：被重置的固有技能数量；排除项不计入，因为它没有被重置。
-func _rebuild_character_skills_and_zero_usage(player: PlayerState, exclude_skill_id: String, reason: String) -> int:
-	# 排除项原实例；先取引用，复原结束后回填，保留其限定技与阶段额度等全部私有状态。
-	var current_skills: Dictionary = skill_instances_by_player.get(player.player_id, {}) as Dictionary
-	var excluded_skill: SkillDefinition = current_skills.get(exclude_skill_id) as SkillDefinition
-	# 复原武将牌上的全部固有技能；该入口会卸载旧实例并新建未使用实例，同时重置对应轮回进度。
-	if not restore_character_card_skills(player.player_id, reason):
-		return 0
-	# 复原后的技能表；排除项的新实例必须卸载后回填旧实例，否则两者会重复订阅同一时机。
-	var rebuilt_skills: Dictionary = skill_instances_by_player.get(player.player_id, {}) as Dictionary
-	# 被重置的固有技能数量；排除项不计入，因为它没有被重置。
-	var reset_count: int = rebuilt_skills.size()
-	if excluded_skill != null:
-		var rebuilt_excluded: SkillDefinition = rebuilt_skills.get(exclude_skill_id) as SkillDefinition
-		rebuilt_skills[exclude_skill_id] = excluded_skill
-		if rebuilt_excluded != null and rebuilt_excluded != excluded_skill:
-			# 复原过程已经统一卸载了排除项的旧实例；此处卸载重建出的新实例并重新安装旧实例，
-			# 否则回填进来的旧实例不会持有任何时机订阅，其第二段延迟效果将永远不会执行。
-			rebuilt_excluded.uninstall()
-			excluded_skill.install()
-			reset_count -= 1
-	# 局内获得技能；额度定义与已用次数同存于 acquired_skills，复原实例不会清空这些计数，必须逐项归零。
-	for acquired_skill_id_variant: Variant in player.acquired_skills.keys():
-		# 当前获得技能稳定ID；仅改写已用次数与统计基准，保留来源与三类上限定义。
-		var acquired_skill_id: String = str(acquired_skill_id_variant)
-		var usage: Dictionary = (player.acquired_skills.get(acquired_skill_id, {}) as Dictionary).duplicate(true)
-		usage["uses_this_turn"] = 0
-		usage["uses_this_round"] = 0
-		usage["total_uses"] = 0
-		usage["tracked_turn_number"] = state.turn_number
-		usage["tracked_round_number"] = state.round_number
-		player.acquired_skills[acquired_skill_id] = usage
-	return reset_count
+	return _skill_roster_service.reset_all_skills(player_id, reason)
 
 
 ## 完成其他玩家同时选将、统一亮将、发4张起始手牌并由领袖开始首回合。
 func _finish_character_selection() -> void:
-	# 完成时统一写入全部选将结果。身份局旧路径会跳过 leader_player_id（依赖领袖阶段已亮将），
-	# 斗地主没有领袖优先亮将，且自选提交发生在 PHASE_OTHERS，跳过/不批量应用会导致地主或全员 character_id 为空并显示“未选武将”。
-	if character_selection.custom_assignment_enabled:
-		# 自选：先把最终座次与身份落到玩家状态，再写武将，保证地主体力+1 等模式加值按最终身份计算。
-		_apply_custom_assignment_preview()
-	for player: PlayerState in state.players:
-		# 服务中已确认的稳定武将 ID；空值表示该玩家未能完成选将（不应在 PHASE_COMPLETE 出现）。
-		var selected_character_id: String = character_selection.get_selection(player.player_id)
-		if selected_character_id.is_empty():
-			push_error("选将完成时玩家%d缺少已确认武将（mode=%s identity=%s）。" % [player.player_id, str(state.match_mode), player.identity])
-			continue
-		_apply_character(player, selected_character_id, true)
-	add_log("所有玩家完成选将并同时亮出武将。")
-	if _begin_ai_character_adjustment():
-		return
-	_continue_game_start_after_character_adjustment()
+	_pregame_service._finish_character_selection()
 
 
 ## 将未确认的自选座次身份即时投射到开局前牌桌；每名玩家最终确认时也复用本函数投射座次身份，只应用本次确认的武将。
 func _apply_custom_assignment_preview() -> void:
-	if state == null or character_selection == null:
-		return
-	# 当前可分配座次；已确认或主动预览的玩家先占用，剩余玩家随后按首次随机分配稳定补位。
-	var available_seats: Array[int] = []
-	for seat_number: int in range(1, state.players.size() + 1):
-		available_seats.append(seat_number)
-	# 当前可分配身份池；身份数量只从首次随机分配读取，连续预览不会把上一帧预览误作新的规则名额。
-	var available_identities: Array[String] = []
-	for player: PlayerState in state.players:
-		available_identities.append(character_selection.get_initial_identity(player.player_id))
-	# 玩家 ID 到预览结果的映射；每项只保存稳定座次和身份，不保存节点或角色对象。
-	var assignments_by_player: Dictionary = {}
-	for player: PlayerState in state.players:
-		# 当前是否已有最终确认；确认结果和主动预览都优先于首次随机分配。
-		var has_final_assignment: bool = character_selection.get_selected_seat_number(player.player_id) >= 1 and not character_selection.get_selected_identity(player.player_id).is_empty()
-		var has_preview_assignment: bool = character_selection.has_custom_assignment_preview(player.player_id)
-		if not has_final_assignment and not has_preview_assignment:
-			continue
-		# 当前固定座次与身份；服务已在提交或预览入口完成一号位与领袖联动及互斥校验。
-		var fixed_seat_number: int = character_selection.get_preview_seat_number(player.player_id)
-		var fixed_identity: String = character_selection.get_preview_identity(player.player_id)
-		if not available_seats.has(fixed_seat_number) or not available_identities.has(fixed_identity):
-			continue
-		assignments_by_player[player.player_id] = {"seat_number":fixed_seat_number, "identity":fixed_identity}
-		available_seats.erase(fixed_seat_number)
-		available_identities.erase(fixed_identity)
-	# 未固定首任一号位身份；保留首次公开角色优先级，若其已经被其他预览占用则按当前玩家数组选择首名可用角色。
-	var first_seat_identity: String = character_selection.get_first_seat_identity()
-	if available_seats.has(1) and available_identities.has(first_seat_identity):
-		var fallback_leader_player_id: int = -1
-		for player: PlayerState in state.players:
-			if assignments_by_player.has(player.player_id):
-				continue
-			if character_selection.get_initial_identity(player.player_id) == first_seat_identity:
-				fallback_leader_player_id = player.player_id
-				break
-		if fallback_leader_player_id < 0:
-			for player: PlayerState in state.players:
-				if not assignments_by_player.has(player.player_id):
-					fallback_leader_player_id = player.player_id
-					break
-		if fallback_leader_player_id >= 0:
-			assignments_by_player[fallback_leader_player_id] = {"seat_number":1, "identity":first_seat_identity}
-			available_seats.erase(1)
-			available_identities.erase(first_seat_identity)
-	# 其余未确认玩家；尽量保留首次随机座次与身份，冲突时使用剩余池中的首个稳定值。
-	# 斗地主额外约束：剩余地主名额只落到固定地主座（1/3），农民名额不占地主座。
-	var landlord_seats: Array[int] = character_selection.get_landlord_seat_numbers()
-	for player: PlayerState in state.players:
-		if assignments_by_player.has(player.player_id) or available_seats.is_empty() or available_identities.is_empty():
-			continue
-		var preferred_seat_number: int = character_selection.get_initial_seat_number(player.player_id)
-		var preferred_identity: String = character_selection.get_initial_identity(player.player_id)
-		var remaining_seat_number: int = preferred_seat_number if available_seats.has(preferred_seat_number) else available_seats[0]
-		var remaining_identity: String = preferred_identity if available_identities.has(preferred_identity) else str(available_identities[0])
-		if character_selection.is_doudizhu_mode() and not landlord_seats.is_empty():
-			# 若剩余池仍有地主位且有地主名额，优先把偏好为地主的玩家（或任意剩余）填到地主位。
-			var free_landlord_seats: Array[int] = []
-			for seat_option: int in landlord_seats:
-				if available_seats.has(seat_option):
-					free_landlord_seats.append(seat_option)
-			var free_peasant_seats: Array[int] = []
-			for seat_option: int in available_seats:
-				if not landlord_seats.has(seat_option):
-					free_peasant_seats.append(seat_option)
-			if preferred_identity == "landlord" and available_identities.has("landlord") and not free_landlord_seats.is_empty():
-				remaining_seat_number = preferred_seat_number if free_landlord_seats.has(preferred_seat_number) else free_landlord_seats[0]
-				remaining_identity = "landlord"
-			elif preferred_identity == "peasant" and available_identities.has("peasant") and not free_peasant_seats.is_empty():
-				remaining_seat_number = preferred_seat_number if free_peasant_seats.has(preferred_seat_number) else free_peasant_seats[0]
-				remaining_identity = "peasant"
-			elif available_identities.has("landlord") and not free_landlord_seats.is_empty():
-				remaining_seat_number = free_landlord_seats[0]
-				remaining_identity = "landlord"
-			elif available_identities.has("peasant") and not free_peasant_seats.is_empty():
-				remaining_seat_number = free_peasant_seats[0]
-				remaining_identity = "peasant"
-			else:
-				# 兜底：座次决定身份，保证预览桌面不出现“2号位地主”等非法组合。
-				remaining_seat_number = available_seats[0]
-				remaining_identity = "landlord" if landlord_seats.has(remaining_seat_number) else "peasant"
-				if not available_identities.has(remaining_identity):
-					remaining_identity = str(available_identities[0])
-		elif character_selection.is_team2v2_mode():
-			# 2v2：剩余补位必须遵守开局座次→蓝/红绑定表，禁止出现“3号蓝位却显示红方”等错位预览。
-			var bound_for_preferred: String = character_selection.get_team2v2_identity_for_seat(preferred_seat_number)
-			if available_seats.has(preferred_seat_number) and available_identities.has(bound_for_preferred if not bound_for_preferred.is_empty() else preferred_identity):
-				remaining_seat_number = preferred_seat_number
-				remaining_identity = bound_for_preferred if not bound_for_preferred.is_empty() else preferred_identity
-			else:
-				var filled_preview: bool = false
-				var preview_bound_identity: String = ""
-				# 尽量保留偏好颜色的绑定座。
-				var preferred_team_seats: Array[int] = character_selection.get_team2v2_seats_for_identity(preferred_identity)
-				for team_seat: int in preferred_team_seats:
-					if available_seats.has(team_seat) and available_identities.has(preferred_identity):
-						remaining_seat_number = team_seat
-						remaining_identity = preferred_identity
-						filled_preview = true
-						break
-				if not filled_preview:
-					for seat_option: int in available_seats:
-						preview_bound_identity = character_selection.get_team2v2_identity_for_seat(seat_option)
-						if not preview_bound_identity.is_empty() and available_identities.has(preview_bound_identity):
-							remaining_seat_number = seat_option
-							remaining_identity = preview_bound_identity
-							filled_preview = true
-							break
-				if not filled_preview:
-					remaining_seat_number = available_seats[0]
-					remaining_identity = character_selection.get_team2v2_identity_for_seat(remaining_seat_number)
-					if remaining_identity.is_empty() or not available_identities.has(remaining_identity):
-						remaining_identity = str(available_identities[0])
-		assignments_by_player[player.player_id] = {"seat_number":remaining_seat_number, "identity":remaining_identity}
-		available_seats.erase(remaining_seat_number)
-		available_identities.erase(remaining_identity)
-	# 按预览座次构建显示顺序；所有位置都在服务与补位规则下得到一个稳定玩家对象。
-	var reordered_players: Array[PlayerState] = []
-	reordered_players.resize(state.players.size())
-	for player: PlayerState in state.players:
-		# 当前玩家预览数据；缺失时保留首次随机分配，防御异常快照导致数组出现空位。
-		var assignment: Dictionary = assignments_by_player.get(player.player_id, {"seat_number":character_selection.get_initial_seat_number(player.player_id), "identity":character_selection.get_initial_identity(player.player_id)}) as Dictionary
-		player.identity = str(assignment.get("identity", character_selection.get_initial_identity(player.player_id)))
-		player.identity_revealed = identity_rules.is_identity_public_at_start(player.identity, str(state.match_mode))
-		var applied_seat_number: int = int(assignment.get("seat_number", -1))
-		if applied_seat_number >= 1 and applied_seat_number <= reordered_players.size():
-			reordered_players[applied_seat_number - 1] = player
-	for seat_index: int in range(reordered_players.size()):
-		if reordered_players[seat_index] == null:
-			return
-	state.players = reordered_players
-	# 首任领袖在仍占一号位时保留首次公开武将；其余未确认角色必须恢复未亮将，不能在背景抢先展示所有AI武将。
-	# 首任领袖公开武将已是最终选择，即使预览后暂不位于一号位也不能清空或重新随机。
-	# 斗地主无领袖优先选将：自选预览只重排座次/身份，任何角色均不得提前亮将（含一号位 AI 地主）。
-	var uses_leader_preview: bool = character_selection.uses_leader_priority_selection()
-	var preview_leader_before_clear: PlayerState = state.players[0] if not state.players.is_empty() else null
-	for player: PlayerState in state.players:
-		# 保留条件；仅身份局下同一名首任领袖仍是当前预览领袖且尚未提交最终新武将时，才沿用其已经公开的牌面。
-		var preserves_initial_leader_character: bool = (
-			uses_leader_preview
-			and player == preview_leader_before_clear
-			and player.player_id == character_selection.leader_player_id
-			and player.identity == character_selection.get_first_seat_identity()
-			and not player.character_id.is_empty()
-		)
-		if character_selection.get_selection(player.player_id).is_empty() and not preserves_initial_leader_character:
-			_clear_pre_game_character_preview(player)
-	# 当前预览领袖；仅身份局在领袖由 AI 控制且尚未最终确认时公开候选，斗地主全程保持未亮将。
-	if uses_leader_preview:
-		var preview_leader: PlayerState = state.players[0] if not state.players.is_empty() else null
-		if preview_leader != null and ai_coordinator.is_ai_controlled(preview_leader.player_id) and character_selection.get_selection(preview_leader.player_id).is_empty() and preview_leader.character_id.is_empty():
-			var preview_character_id: String = _get_preview_ai_character_id(preview_leader)
-			if not preview_character_id.is_empty():
-				_apply_character(preview_leader, preview_character_id, true)
-	_refresh_player_display_names_for_current_seats()
-
-
-## 清空开局预览产生的临时武将；最终确认前不保留武将、体力或公开状态，避免背景亮将泄露候选流程。
-func _clear_pre_game_character_preview(player: PlayerState) -> void:
-	if player == null:
-		return
-	player.character_id = ""
-	player.character_revealed = false
-	player.max_hp = 4
-	player.hp = 4
-	player.shield = 0
-
-
-## 从当前AI私有候选中挑选一张领袖预览武将；只有当前预览领袖调用，其他AI保持未亮将。
-func _get_preview_ai_character_id(player: PlayerState) -> String:
-	if player == null or character_selection == null:
-		return ""
-	# 当前AI私有随机候选；优先保持正式选将阶段已经生成的随机结果，不额外消耗换将卡或重洗候选。
-	var candidates: Array[String] = character_selection.get_candidates(player.player_id)
-	for candidate_id: String in candidates:
-		if candidate_id != player.character_id:
-			return candidate_id
-	if not candidates.is_empty():
-		return candidates[0]
-	# 全局回退候选；候选为空时仍保证AI领袖拥有一张可公开的武将。
-	for character_id_variant: Variant in GameDatabase.get_selectable_character_ids():
-		var character_id: String = str(character_id_variant)
-		if character_id != player.character_id:
-			return character_id
-	return ""
-
-
-## 在需要时进入房主调整 AI 武将阶段；返回true表示开局流程已经暂停等待房主操作。
-func _begin_ai_character_adjustment() -> bool:
-	if not _customize_ai_characters_enabled or ai_character_adjustment == null:
-		return false
-	# 当前全部 AI 玩家；按当前玩家数组顺序保存，真人和掉线托管尚未进入对局，不属于内置 AI 调整对象。
-	var ai_player_ids: Array[int] = []
-	for player: PlayerState in state.players:
-		if ai_coordinator.is_ai_controlled(player.player_id):
-			ai_player_ids.append(player.player_id)
-	# 全部武将 ID；调整服务使用副本重新随机候选。
-	var available_character_ids: Array[String] = GameDatabase.get_selectable_character_ids()
-	# 房主权威玩家；离线为本地真人，局域网房主同样使用已经绑定的本地玩家 ID。
-	var authority_player_id: int = local_human_player_id
-	ai_character_adjustment.begin(ai_player_ids, available_character_ids, _character_candidate_count, _custom_character_assignment_enabled, authority_player_id, _rng)
-	if not ai_character_adjustment.active:
-		return false
-	# 普通身份局原本在起始手牌后旋转领袖座次；调整阶段需要先显示最终一号位，因此提前执行同一幂等排序。
-	_reorder_players_from_leader()
-	state.current_phase = "ai_character_adjustment"
-	state.pre_game_setup = {
-		"kind":"ai_character_adjustment",
-		"host_player_id":authority_player_id,
-		"target_player_ids":ai_character_adjustment.get_ai_player_ids(),
-	}
-	add_log("初次选将完成，等待房主调整 AI 武将。")
-	_emit_state()
-	return true
-
-
-## 完成武将调整后继续安装技能、派发开局时机并发放起始手牌。
-func _continue_game_start_after_character_adjustment() -> void:
-	state.pre_game_setup.clear()
-	# 选将完成后的过渡阶段；先离开character_selection并同步全部亮将结果，避免开局时机创建的技能询问被选将遮罩拦截。
-	state.current_phase = "game_start"
-	_emit_state()
-	_install_all_character_skills()
-	for entered_player: PlayerState in state.players:
-		_emit_rule_timing("enterGame", entered_player.player_id, entered_player.player_id, entered_player.player_id, {"character_id":entered_player.character_id})
-	var game_draw_data: Dictionary = {"cards_per_player":4, "player_count":state.players.size()}
-	# 最终起始手牌数；默认4，允许 gameDrawBefore 与 gameDrawBegin 在不直接访问牌堆的情况下修改。
-	var starting_hand_count: int = 4
-	# 是否执行起始手牌分发；取消 gameDrawBefore 或 gameDrawBegin 只跳过发牌，不能令选将完成后的对局永久停住。
-	var should_deal_starting_cards: bool = true
-	var game_draw_before_event: RuleEvent = _emit_rule_timing("gameDrawBefore", -1, -1, -1, game_draw_data)
-	if game_draw_before_event != null and (game_draw_before_event.cancelled or game_draw_before_event.neutralized):
-		should_deal_starting_cards = false
-	if should_deal_starting_cards:
-		var game_draw_begin_event: RuleEvent = _emit_rule_timing("gameDrawBegin", -1, -1, -1, game_draw_before_event.data if game_draw_before_event != null else game_draw_data)
-		if game_draw_begin_event != null and (game_draw_begin_event.cancelled or game_draw_begin_event.neutralized):
-			should_deal_starting_cards = false
-		else:
-			starting_hand_count = maxi(int(game_draw_begin_event.data.get("cards_per_player", starting_hand_count)) if game_draw_begin_event != null else starting_hand_count, 0)
-	if should_deal_starting_cards:
-		# 2v2：四号位初始手牌 +1；胜者为王：按开局座次追加座次补偿手牌；其他模式与各座次统一使用 starting_hand_count。
-		var is_team2v2_start: bool = identity_rules.normalize_mode(str(state.match_mode)) == IdentityRules.MODE_TEAM2V2
-		# 开局前分发窗口：起始手牌是开局前的准备行为，不能被“当你获得牌时”类技能（如【风口】）当成一次获得。
-		# 若在这里触发询问，控制器会进入“等待选择”并把阶段改成 choice，手气卡阶段随即失效（提示“当前不在手气卡阶段”）。
-		# 循环结束立刻恢复标记，因此随后 gameStart 时机的技能摸牌（例如【筹码】）照常构成获得批次。
-		_before_match_start_deal_active = true
-		for seat_index: int in range(state.players.size()):
-			# 当前座次玩家；seat_index 0 为一号位，3 为四号位。
-			var seated_player: PlayerState = state.players[seat_index]
-			# 当前角色实际起始手牌数；座次补偿、难度灰色机缘与2v2四号位加值在统一基础数量上累加。
-			var seat_hand_count: int = starting_hand_count + (1 if is_team2v2_start and seat_index == 3 else 0) + _get_seat_compensation_hand_bonus_for_seat(seat_index) + get_acquired_opportunity_effect_total(seated_player.player_id, "initial_hand_bonus")
-			draw(seated_player.player_id, seat_hand_count, false)
-		_before_match_start_deal_active = false
-		var game_draw_result_data: Dictionary = {"cards_per_player":starting_hand_count, "player_count":state.players.size(), "team2v2_seat4_bonus":1 if is_team2v2_start else 0}
-		_record_runtime_event("gameDraw", "draw", game_draw_result_data)
-		_emit_rule_timing("gameDrawAfter", -1, -1, -1, game_draw_result_data)
-	_starting_hand_count = starting_hand_count
-	_starting_cards_were_dealt = should_deal_starting_cards
-	# 身份确认后重新旋转物理座次；领袖固定为一号位，后续数组顺序就是顺时针座次。
-	_reorder_players_from_leader()
-	if should_deal_starting_cards and _begin_starting_hand_mulligan():
-		return
-	_complete_pre_game_start()
-
-
-## 创建所有玩家的手气卡确认阶段；返回true表示仍有真人需要决定是否刷新。
-func _begin_starting_hand_mulligan() -> bool:
-	if starting_hand_mulligan == null or _mulligan_limit == 0:
-		return false
-	# 按最终座次保存参与玩家 ID；服务只管理次数，不持有玩家或卡牌引用。
-	var player_ids: Array[int] = []
-	for player: PlayerState in state.players:
-		player_ids.append(player.player_id)
-	starting_hand_mulligan.begin(player_ids, _mulligan_limit, _ai_uses_mulligan_enabled)
-	if not starting_hand_mulligan.active:
-		return false
-	state.current_phase = "starting_hand_mulligan"
-	state.pre_game_setup = {"kind":"starting_hand_mulligan"}
-	_drive_ai_starting_hand_mulligan()
-	if not starting_hand_mulligan.active:
-		return false
-	add_log("起始手牌发放完成，等待所有玩家确认是否使用手气卡。")
-	_emit_state()
-	return true
+	_pregame_service._apply_custom_assignment_preview()
 
 
 ## 完成全部开局前设置并由领袖开始首回合；普通开局和手气卡结束共用本唯一出口。
 func _complete_pre_game_start() -> void:
-	state.pre_game_setup.clear()
-	# 游戏开始时机的权威派发点：此时起始手牌已经发完、手气卡阶段已经全部结束，且第一轮尚未开始。
-	# 该时机的内容（例如【言灵】往牌堆加入五张专属牌）因此不会参与任何一次手气卡重发，
-	# 玩家也就无法用手气卡刷到「本该在开局之后才进入牌堆」的牌。
-	# 派发期间阶段回到 game_start：本时机仍属于开局配置阶段，保持真人与内置AI控制，不参与动态接管。
-	state.current_phase = "game_start"
-	_record_runtime_event("gameStart", "mode", {"player_count":state.players.size()})
-	_emit_rule_timing("gameStart", -1, -1, -1, {"player_count":state.players.size()})
-	# 开局时机可能产生选择、嵌套规则续接或技能的延后步骤；全部结束前不能开始首回合。
-	if has_pending_card_choice() or has_pending_judgment_request() or not _queued_equipment_triggers.is_empty() or _rule_continuations.has_pending() or not _deferred_skill_settlements.is_empty() or (trigger_manager != null and trigger_manager.has_deferred_dispatches()) or (game_flow_pacer != null and game_flow_pacer.has_pending_skill_interval()):
-		defer_after_settlement("pre_game_start_complete", {})
-		return
-	_begin_first_turn_after_game_start()
+	_pregame_service._complete_pre_game_start()
 
 
 ## 开局时机及其嵌套结算全部完成后，从模式对应的先手进入首回合。
 func _begin_first_turn_after_game_start() -> void:
-	if state == null or state.game_over:
-		return
-	# 手气卡阶段已经由最后一名玩家完成；先切换到首轮roundStart窗口，避免该时机的技能选择继续沿用开局确认界面。
-	state.current_phase = "round_start"
-	# 首回合稳定玩家ID；车轮战固定先手红方，其他模式继续读取普通选将服务的首任角色。
-	var configured_first_player_id: int = state.players[0].player_id if identity_rules.starts_from_first_seat(str(state.match_mode)) and not state.players.is_empty() else character_selection.leader_player_id
-	_record_runtime_event("phaseLoop", "phase_loop", {"first_player_id":configured_first_player_id})
-	# 首回合玩家状态；身份局/斗地主由首任身份决定，2v2 固定一号位。
-	var first_turn_player: PlayerState = null
-	if identity_rules.starts_from_first_seat(str(state.match_mode)):
-		first_turn_player = state.players[0] if not state.players.is_empty() else null
-	else:
-		first_turn_player = _find_player_by_identity(identity_rules.get_first_player_identity(str(state.match_mode)))
-	if first_turn_player == null:
-		push_error("对局缺少首回合角色，无法开始首回合。")
-		return
-	if _starting_cards_were_dealt:
-		add_log("对局开始：%d名玩家，牌堆%d张，每名玩家起始手牌%d张。" % [state.players.size(), state.draw_pile.size(), _starting_hand_count])
-	else:
-		add_log("对局开始：%d名玩家，起始手牌分发被规则取消。" % state.players.size())
-	# 座次补偿生效摘要；不扩展 gameDraw 运行时事件结构，避免影响既有回放兼容性。
-	if _starting_cards_were_dealt and is_seat_compensation_enabled():
-		add_log("座次补偿已生效：初始手牌按座次每三人递增1张，5至8号体力上限+1，9号及以后体力上限+2。")
-	# 首回合可能在roundStart立即创建技能询问；开始回合前必须先同步最终座次与起始手牌，保证本地内联候选已经存在于牌桌快照中。
-	_emit_state()
-	if conquest_mode != null and opportunity_system != null:
-		# 过关斩将开局由全体玩家按“投票选择/各自选择”设置完成一次机缘；完成后通过专用恢复类型开始固定先手的第一回合。
-		if _begin_conquest_group_opportunity("conquest_initial_opportunity", {"first_player_id":first_turn_player.player_id}):
-			return
-	_start_turn(first_turn_player.player_id)
-
-
-## 返回过关斩将当前仍存活的全部玩家方稳定ID；按座次顺序排列，供机缘参与名单与全体奖励复用。
-func _get_alive_conquest_player_ids() -> Array[int]:
-	# 存活玩家方结果；死亡且复活耗尽的玩家不再参与机缘选择或投票。
-	var result: Array[int] = []
-	if conquest_mode == null or state == null:
-		return result
-	for conquest_player_id: int in conquest_mode.get_player_ids():
-		# 当前玩家方角色状态；离场但存活角色继续参与机缘流程。
-		var conquest_player: PlayerState = state.get_player(conquest_player_id)
-		if conquest_player != null and conquest_player.alive:
-			result.append(conquest_player_id)
-	return result
+	_pregame_service._begin_first_turn_after_game_start()
 
 
 ## 返回过关斩将当前仍存活的全部敌方稳定ID；按座次顺序排列，供关卡奖励同步写入每名敌人。
 func _get_alive_conquest_enemy_ids() -> Array[int]:
-	# 存活敌方结果；换将过渡中的阵亡敌人由调用方按上下文单独处理。
-	var result: Array[int] = []
-	if conquest_mode == null or state == null:
-		return result
-	for conquest_enemy_id: int in conquest_mode.get_enemy_ids():
-		# 当前敌方角色状态；只统计仍然存活的敌人。
-		var conquest_enemy: PlayerState = state.get_player(conquest_enemy_id)
-		if conquest_enemy != null and conquest_enemy.alive:
-			result.append(conquest_enemy_id)
-	return result
+	return _conquest_encounter_service._get_alive_conquest_enemy_ids()
 
 
 ## 以本局锁定的“机缘选择”设置为过关斩将全体存活玩家发起一次机缘；返回是否成功进入机缘流程。
 ## 投票选择：全体玩家共享候选并投票，当选机缘人人获得；各自选择：每名玩家独立三选一。
 ## 单人局或仅剩一名存活玩家时两种设置行为一致，保持既有单人流程与存档回放不变。
 func _begin_conquest_group_opportunity(resume_kind: String, resume_context: Dictionary) -> bool:
-	if conquest_mode == null or opportunity_system == null or state == null or state.game_over:
-		return false
-	# 本次机缘参与者；全部存活玩家按座次顺序参与，全部阵亡时跳过机缘直接恢复流程。
-	var participant_ids: Array[int] = _get_alive_conquest_player_ids()
-	if participant_ids.is_empty():
-		return false
-	# 本局锁定的机缘选择方式；vote为投票选择，individual为各自选择，开局时从设置复制后不再变化。
-	var choice_mode: String = str(state.match_options.get("conquest_opportunity_choice_mode", GameSettings.CONQUEST_OPPORTUNITY_CHOICE_MODE_VOTE))
-	# 是否走投票流程；只有多名存活玩家且设置为投票时才建立共享候选。
-	var uses_vote: bool = choice_mode == GameSettings.CONQUEST_OPPORTUNITY_CHOICE_MODE_VOTE and participant_ids.size() > 1
-	# 机缘流程启动结果；组件持有活动流程或终局时返回false，调用方继续原有恢复路径。
-	var opportunity_started: bool = false
-	if uses_vote:
-		opportunity_started = opportunity_system.force_trigger_vote_for_players(participant_ids[0], participant_ids, resume_kind, resume_context)
-	else:
-		opportunity_started = opportunity_system.force_trigger_for_players(participant_ids[0], participant_ids, resume_kind, resume_context)
-	if opportunity_started:
-		if participant_ids.size() > 1:
-			add_log("第%d关%s，全体玩家%s一次机缘。" % [conquest_mode.get_level(), "开始" if resume_kind == "conquest_initial_opportunity" else "敌方整组入场", "投票选择" if uses_vote else "各自选择"])
-		elif resume_kind == "conquest_initial_opportunity":
-			# 单人开局保持既有日志文案；换将后的单人机缘继续沿用机缘组件自身的通用日志。
-			add_log("第%d关开始，玩家选择一次机缘。" % conquest_mode.get_level())
-	return opportunity_started
+	return _conquest_encounter_service._begin_conquest_group_opportunity(resume_kind, resume_context)
 
 
 ## 处理房主点击 AI 武将牌；目标合法后生成一组新的随机候选并通过私有选将快照打开选将框。
 func _select_ai_adjustment_target(action: PlayerAction) -> bool:
-	if state == null or state.current_phase != "ai_character_adjustment" or ai_character_adjustment == null:
-		return _reject("当前不在 AI 武将调整阶段。")
-	# 当前目标玩家 ID；只允许来自公共可调整 AI 集合。
-	var target_player_id: int = int(action.payload.get("target_player_id", -1))
-	# 调整服务校验结果；只有房主和内置 AI 目标可以通过。
-	var selection_error: String = ai_character_adjustment.select_ai_target(action.actor_id, target_player_id)
-	if not selection_error.is_empty():
-		return _reject(selection_error)
-	state.action_sequence += 1
-	_emit_state()
-	return true
+	return _pregame_service._select_ai_adjustment_target(action)
 
 
 ## 应用房主为当前 AI 选择的武将；技能尚未安装，因此只需重新初始化该玩家武将与基础体力。
 func _set_ai_character(action: PlayerAction) -> bool:
-	if state == null or state.current_phase != "ai_character_adjustment" or ai_character_adjustment == null:
-		return _reject("当前不在 AI 武将调整阶段。")
-	# 当前 AI 玩家与武将 ID；均由选将框提交稳定值。
-	var target_player_id: int = int(action.payload.get("target_player_id", -1))
-	var character_id: String = str(action.payload.get("character_id", ""))
-	# 服务校验结果；空字符串表示房主、目标与候选均有效。
-	var selection_error: String = ai_character_adjustment.select_character(action.actor_id, target_player_id, character_id)
-	if not selection_error.is_empty():
-		return _reject(selection_error)
-	# 当前 AI 玩家状态；服务已经确认目标属于本局 AI，仍防御性检查状态存在。
-	var target_player: PlayerState = state.get_player(target_player_id)
-	if target_player == null:
-		return _reject("需要调整的 AI 玩家不存在。")
-	_apply_character(target_player, character_id, true)
-	state.action_sequence += 1
-	state.random_history.append({"kind":"ai_character_adjustment", "player_id":target_player_id, "character_id":character_id})
-	add_log("房主将%s的武将调整为【%s】。" % [target_player.display_name, GameDatabase.resolve_character_name(character_id)])
-	_emit_state()
-	return true
+	return _pregame_service._set_ai_character(action)
 
 
 ## 处理房主结束 AI 武将调整的动作；完成后立即进入统一开局与起始手牌流程。
 func _finish_ai_character_adjustment_action(action: PlayerAction) -> bool:
-	if state == null or state.current_phase != "ai_character_adjustment" or ai_character_adjustment == null:
-		return _reject("当前不在 AI 武将调整阶段。")
-	# 服务结束结果；非房主提交会被明确拒绝。
-	var finish_error: String = ai_character_adjustment.finish(action.actor_id)
-	if not finish_error.is_empty():
-		return _reject(finish_error)
-	state.action_sequence += 1
-	add_log("房主完成 AI 武将调整。")
-	_continue_game_start_after_character_adjustment()
-	return true
+	return _pregame_service._finish_ai_character_adjustment_action(action)
 
 
 ## 处理玩家使用一次手气卡；成功后旧手牌洗回牌堆并重新发放相同数量的起始手牌。
 func _submit_mulligan_refresh(action: PlayerAction) -> bool:
-	if state == null or state.current_phase != "starting_hand_mulligan" or starting_hand_mulligan == null:
-		return _reject("当前不在手气卡阶段。")
-	if not starting_hand_mulligan.can_refresh(action.actor_id):
-		return _reject("当前玩家没有剩余手气卡张数。")
-	if not _refresh_starting_hand(action.actor_id, false):
-		return _reject("起始手牌刷新失败。")
-	state.action_sequence += 1
-	add_log("%s使用手气卡刷新了起始手牌。" % format_player_log_name(action.actor_id))
-	_emit_state()
-	return true
+	return _pregame_service._submit_mulligan_refresh(action)
 
 
 ## 处理玩家确认保留当前起始手牌；全部玩家完成后才进入领袖首回合。
 func _submit_mulligan_finish(action: PlayerAction) -> bool:
-	if state == null or state.current_phase != "starting_hand_mulligan" or starting_hand_mulligan == null:
-		return _reject("当前不在手气卡阶段。")
-	if not starting_hand_mulligan.finish_player(action.actor_id):
-		return _reject("当前玩家已经完成手气卡确认。")
-	state.action_sequence += 1
-	if starting_hand_mulligan.active:
-		_emit_state()
-	else:
-		_complete_pre_game_start()
-	return true
+	return _pregame_service._submit_mulligan_finish(action)
 
 
 ## 让全部内置 AI 按最终座次评估起始手牌；关闭 AI 手气卡时直接确认保留。
 func _drive_ai_starting_hand_mulligan() -> void:
-	if starting_hand_mulligan == null or not starting_hand_mulligan.active:
-		return
-	for seat_index: int in range(state.players.size()):
-		# 当前最终座次玩家；只有内置 AI 自动处理，真人与局域网玩家等待各自提交。
-		var player: PlayerState = state.players[seat_index]
-		if not ai_coordinator.is_ai_controlled(player.player_id):
-			continue
-		while starting_hand_mulligan.can_choose(player.player_id):
-			# 当前 AI 是否需要刷新；后置位防御需求通过服务按座次连续提高。
-			var should_refresh: bool = starting_hand_mulligan.should_ai_refresh(player, seat_index + 1, state.players.size())
-			if should_refresh and _refresh_starting_hand(player.player_id, true):
-				continue
-			starting_hand_mulligan.finish_player(player.player_id)
-			break
-
-
-## 把一名玩家当前全部起始手牌洗回牌堆、重洗并重新发放；不进入弃牌堆、不触发普通摸牌时机且不改变手牌数量。
-func _refresh_starting_hand(player_id: int, is_ai: bool) -> bool:
-	# 当前刷新玩家；无效、死亡或手气卡服务拒绝时不移动任何牌。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or starting_hand_mulligan == null or not starting_hand_mulligan.can_refresh(player_id):
-		return false
-	_ensure_card_movement()
-	if card_movement == null:
-		return false
-	# 当前旧手牌副本；逐张通过唯一移动服务返回牌堆，避免直接清空数组留下区域字段不一致。
-	var returned_cards: Array[CardInstance] = player.hand.duplicate()
-	# 本次需要重新发放的牌数；使用实际起始手牌数量，兼容开局规则调整后的非4张初始手牌。
-	var redeal_count: int = returned_cards.size()
-	for card: CardInstance in returned_cards:
-		if card_movement.move_card(card, "draw_pile", -1, "mulligan_return", state.current_event_id) == null:
-			return false
-		card.known_to.clear()
-		card.shown = false
-		card.private_owner_id = -1
-	# 牌堆重新洗牌；固定种子下每次手气卡结果可由 random_history 复现。
-	_shuffle_array(state.draw_pile)
-	var shuffled_card_uids: Array[int] = []
-	for shuffled_card: CardInstance in state.draw_pile:
-		shuffled_card_uids.append(shuffled_card.uid)
-	state.random_history.append({"kind":"mulligan_shuffle", "player_id":player_id, "card_uids":shuffled_card_uids})
-	if not starting_hand_mulligan.consume_refresh(player_id, is_ai):
-		return false
-	# 手气卡重发只属于开局配置替换，不是回合内摸牌；直接移动实体牌可避免触发摸牌技能或被摸牌修正改变数量。
-	for _card_index: int in range(redeal_count):
-		if state.draw_pile.is_empty():
-			return false
-		# 当前牌堆顶实体；数组末尾与普通摸牌入口保持相同牌堆方向。
-		var redealt_card: CardInstance = state.draw_pile.back()
-		if card_movement.move_card(redealt_card, "hand", player_id, "mulligan_deal", state.current_event_id, "", [player_id]) == null:
-			return false
-	return player.hand.size() == redeal_count
+	_pregame_service._drive_ai_starting_hand_mulligan()
 
 
 ## 按斗地主模式固定座次身份表重排玩家数组，使地主固定一号位（五人局另固定三号位）。
 ## 本局随机源只决定“哪些玩家成为地主”，座次由身份表决定；本函数不改变任何玩家的身份，只改变其占用座次。
 ## 幂等：数组已经按身份表排列时结果不变，因此创建玩家与选将完成后重复调用都安全。
 func _reorder_doudizhu_players_by_seat_identity() -> void:
-	if state == null or state.players.size() < 2:
-		return
-	# 当前玩家身份序列；索引为数组下标，值取自玩家状态而非静态表，因此本函数只做重排不重写身份。
-	var seat_identity_pool: Array[String] = []
-	for seated_player: PlayerState in state.players:
-		seat_identity_pool.append(seated_player.identity)
-	# 目标座次顺序；身份数量与模式身份表不一致时返回空数组，此时整体放弃重排以免写出半成品座次。
-	var seat_order: Array[int] = _resolve_doudizhu_seat_order(seat_identity_pool)
-	if seat_order.is_empty():
-		return
-	# 重排结果；按目标座次顺序回收原玩家对象，player_id 与身份字段原样保留。
-	var ordered_players: Array[PlayerState] = []
-	for player_index: int in seat_order:
-		ordered_players.append(state.players[player_index])
-	state.players = ordered_players
+	_pregame_service._reorder_doudizhu_players_by_seat_identity()
 
 
 ## 计算斗地主“地主固定一号位（五人局另占三号位）”重排后的座次顺序，返回“座次索引 → 玩家数组下标”。
 ## 与 _reorder_doudizhu_players_by_seat_identity 共用同一套贪心规则，供重排发生前的跨局去重预判复用。
 func _resolve_doudizhu_seat_order(seat_identity_pool: Array[String]) -> Array[int]:
-	if seat_identity_pool.is_empty():
-		return []
-	# 座次身份模板；索引即座次索引，值为该座次应当持有的身份。
-	var seat_template: Array[String] = identity_rules.get_distribution(seat_identity_pool.size(), IdentityRules.MODE_DOUDIZHU)
-	if seat_template.size() != seat_identity_pool.size():
-		return []
-	# 尚未排座的玩家数组下标；逐座次取走第一名身份匹配者，使地主一定落在模板为地主的座次上。
-	var remaining_indices: Array[int] = []
-	for index: int in range(seat_identity_pool.size()):
-		remaining_indices.append(index)
-	# 座次顺序结果；模板中任一身份无人匹配时返回空数组，表示身份池与模板不兼容。
-	var ordered_indices: Array[int] = []
-	for seat_identity: String in seat_template:
-		# 当前座次匹配到的候选下标；-1表示剩余玩家中已没有该身份。
-		var matched_position: int = -1
-		for position: int in range(remaining_indices.size()):
-			if seat_identity_pool[remaining_indices[position]] == seat_identity:
-				matched_position = position
-				break
-		if matched_position < 0:
-			return []
-		ordered_indices.append(remaining_indices[matched_position])
-		remaining_indices.remove_at(matched_position)
-	return ordered_indices
+	return _pregame_service._resolve_doudizhu_seat_order(seat_identity_pool)
 
 
 ## 以领袖为数组首位旋转普通身份局玩家，保留稳定 player_id 供网络、回放和实体牌所有权使用。
 func _reorder_players_from_leader() -> void:
-	# 斗地主：身份池洗牌只决定“哪些玩家成为地主”，座次必须按模式固定身份表排列，即地主固定一号位（五人局另占三号位）。
-	# 本入口与创建玩家时的重排共用同一函数，重复调用保持幂等，不会把地主再次移出一号位。
-	if identity_rules.normalize_mode(str(state.match_mode)) == IdentityRules.MODE_DOUDIZHU:
-		_reorder_doudizhu_players_by_seat_identity()
-		_refresh_player_display_names_for_current_seats()
-		return
-	# 首任公开身份；普通身份局为领袖，非斗地主模式继续沿用领袖一号位的既有规则。
-	var first_identity: String = identity_rules.get_first_player_identity(str(state.match_mode))
-	# 首任身份在当前数组中的索引；身份分配完成前不调用此函数。
-	var leader_index: int = -1
-	for index: int in range(state.players.size()):
-		if state.players[index].identity == first_identity:
-			leader_index = index
-			break
-	if leader_index > 0:
-		# 旋转后的座次数组；首任身份角色为一号位，其原下家按顺时针依次成为后续座次。
-		var reordered_players: Array[PlayerState] = []
-		for offset: int in range(state.players.size()):
-			reordered_players.append(state.players[(leader_index + offset) % state.players.size()])
-		state.players = reordered_players
-	# 玩家显示编号属于当前对局座次，不属于稳定 player_id；旋转完成后统一刷新，日志与牌面名称保持一致。
-	for seat_index: int in range(state.players.size()):
-		# 当前座次玩家；AI 控制权决定显示名前缀，网络或本地真实玩家不添加 AI 标记。
-		var seated_player: PlayerState = state.players[seat_index]
-		seated_player.display_name = _resolve_seat_display_name(seated_player, seat_index)
-
-
-## 按当前玩家数组顺序刷新座次显示名；自选座次已经完成排序时不再旋转数组。
-func _refresh_player_display_names_for_current_seats() -> void:
-	for seat_index: int in range(state.players.size()):
-		# 当前座次玩家；局域网真人沿用大厅名称，离线真人与 AI 使用最终座次编号。
-		var seated_player: PlayerState = state.players[seat_index]
-		seated_player.display_name = _resolve_seat_display_name(seated_player, seat_index)
-
-
-## 解析单名角色在当前座次下的统一显示名；局域网真人沿用大厅昵称，其余按模式与AI控制权生成座次名称。
-## 过关斩将使用“玩家K/[AI]敌人K”的交替命名，其他模式保持“玩家N/[AI]玩家N”的既有规则。
-func _resolve_seat_display_name(seated_player: PlayerState, seat_index: int) -> String:
-	if seated_player == null:
-		return "玩家%d" % (seat_index + 1)
-	# 局域网真人昵称优先；房主与远端真人在任何模式下都沿用大厅显示名。
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.get_lan_human_player_ids().has(seated_player.player_id):
-		return network_gateway.get_lan_player_display_name(seated_player.player_id)
-	# 当前角色是否由内置 AI 控制；决定显示名的 AI 前缀。
-	var is_ai_seat: bool = ai_coordinator != null and ai_coordinator.is_ai_controlled(seated_player.player_id)
-	if identity_rules.normalize_mode(str(state.match_mode)) == IdentityRules.MODE_CONQUEST:
-		return _make_conquest_seat_display_name(seat_index, not is_ai_seat)
-	return ("[AI]玩家%d" if is_ai_seat else "玩家%d") % (seat_index + 1)
+	_pregame_service._reorder_players_from_leader()
 
 
 ## 生成过关斩将的交替座位默认名：偶数座位为红方“玩家K”，奇数座位为蓝方“[AI]敌人K”。
 ## K 为同阵营内的序号（从1开始）；未被真人占用的玩家座位显示“[AI]玩家K”。
 func _make_conquest_seat_display_name(seat_index: int, is_human_player: bool) -> String:
-	# 同阵营序号；玩家1对应座位0，敌人1对应座位1，玩家2对应座位2，以此类推。显式向下取整避免整数除法告警。
-	var side_ordinal: int = int(floorf(float(seat_index) / 2.0)) + 1
-	if seat_index % 2 == 0:
-		return ("玩家%d" if is_human_player else "[AI]玩家%d") % side_ordinal
-	return "[AI]敌人%d" % side_ordinal
-
-
-## 判断此刻内置 AI 是否必须让真人先完成选将；判定只由**阶段性质**与**实时控制权**共同决定。
-## 放在控制器是因为它是唯一同时持有选将服务与AI协调器的地方；把AI概念放进规则服务会破坏分层。
-## 判定条件全项目只有这一处实现，避免「进入前」与「循环内」两份条件漂移。
-func _should_defer_ai_character_selection() -> bool:
-	if character_selection == null or ai_coordinator == null:
-		# 协调器缺失时无法判定控制权，此时宁可少等也不可卡死；注意这与「协调器存在但策略表为空」不同，
-		# 后者表示该座位确实不由内置AI控制（生产环境即真人或网络玩家），必须继续等待。
-		return false
-	# 只有「多名玩家同时选将」阶段与最终自选阶段需要等待；领袖阶段与已完成阶段直接放行。
-	if not character_selection.is_simultaneous_selection_phase() and character_selection.phase != CharacterSelectionService.PHASE_CUSTOM:
-		return false
-	# 待确认集合中存在不由内置AI控制的座位时，该座位需要真人输入，AI必须等待。
-	# 由于创建玩家时只为非真人座位注册AI，这里的「非AI待确认者」必然恰好是需要真人输入的座位，不会死锁。
-	for pending_player_id: int in character_selection.get_pending_player_ids():
-		if not ai_coordinator.is_ai_controlled(pending_player_id):
-			return true
-	return false
+	return _pregame_service._make_conquest_seat_display_name(seat_index, is_human_player)
 
 
 ## 让内置 AI 在当前选将阶段从自己的候选中确认首张；所有 AI 仍通过同一 select_character 校验入口。
 func _drive_ai_character_selection() -> void:
-	if is_gameplay_paused() or _is_driving_character_selection or character_selection == null or character_selection.phase == CharacterSelectionService.PHASE_COMPLETE:
-		return
-	# 自选模式优先等待全部真人确认，避免 AI 抢占真人希望选择的座次与身份名额。
-	# 斗地主全员同时选将也使用同一等待策略（阶段为 PHASE_OTHERS，而非身份局 PHASE_CUSTOM）。
-	# 补充：等待判据不再由自选座次身份开关决定，而只由阶段性质与实时控制权决定——
-	# 该开关关闭时身份局同样处于「多名玩家同时选将」阶段，AI 提前确认会把武将变成「已被其他玩家选择」。
-	if _should_defer_ai_character_selection():
-		return
-	_is_driving_character_selection = true
-	while character_selection.phase != CharacterSelectionService.PHASE_COMPLETE:
-		# 自选阶段每轮都重新检查真人完成状态；首任领袖由 AI 确认后可能在同一循环内刚进入该阶段。
-		# 斗地主同时选将同样需等待真人，防止 AI 先占座次/身份导致五人局卡死。
-		# 补充：每轮复用同一门禁函数，避免「进入前」与「循环内」两份条件各自演化而漂移。
-		if _should_defer_ai_character_selection():
-			break
-		# 当前轮是否提交了至少一项 AI 选择；没有进展表示正在等待人类或网络玩家。
-		var made_progress: bool = false
-		# 当前待确认玩家副本；每轮结束后重新获取，安全覆盖领袖到其他玩家的阶段切换。
-		var pending_player_ids: Array[int] = character_selection.get_pending_player_ids()
-		# 首任AI领袖已经锁定公开武将，但仍等待最终座次身份。真人全部确认后，它必须先取得仍空缺的一号位与领袖，
-		# 否则按稳定玩家ID排序的其他AI会先抢占领袖，使已公开武将被错误降为其他身份。
-		var retained_initial_leader_player_id: int = character_selection.leader_player_id
-		if character_selection.is_retaining_initial_leader_character(retained_initial_leader_player_id):
-			pending_player_ids.erase(retained_initial_leader_player_id)
-			pending_player_ids.push_front(retained_initial_leader_player_id)
-		for player_id: int in pending_player_ids:
-			if not ai_coordinator.is_ai_controlled(player_id):
-				continue
-			# AI 候选武将；优先从尚未被其他玩家确认的私有候选中选择，避免所有 AI 继承同一张武将牌。
-			var character_id: String = _get_ai_character_selection_candidate(player_id)
-			if character_id.is_empty():
-				# 当前候选若全部已被其他玩家确认，重建不占用换将卡的未占用候选后重试一次。
-				character_selection.reroll_unclaimed_candidates(player_id)
-				character_id = _get_ai_character_selection_candidate(player_id)
-			if character_id.is_empty():
-				continue
-			# AI 选将动作；与人类和网络玩家共用标准 PlayerAction 入口及服务校验。
-			var action: PlayerAction = PlayerAction.new("select_character", player_id)
-			action.payload = {"character_id":character_id}
-			# 当前 AI 是否必须同时提交座次身份；身份局最终自选与斗地主同时选将均需完整分配。
-			var requires_custom_assignment: bool = character_selection.custom_assignment_enabled and (
-				character_selection.phase == CharacterSelectionService.PHASE_CUSTOM
-				or (character_selection.uses_simultaneous_selection() and character_selection.phase == CharacterSelectionService.PHASE_OTHERS)
-			)
-			if requires_custom_assignment:
-				# 当前剩余座次与身份；斗地优先占满固定地主座（1/3），2v2 按开局成队表绑定蓝/红，身份局优先一号位与领袖。
-				var available_seats: Array[int] = character_selection.get_available_seat_numbers(player_id)
-				var available_identities: Array[String] = character_selection.get_available_identities(player_id)
-				var selected_seat_number: int = -1
-				var selected_identity: String = ""
-				var first_seat_identity: String = character_selection.get_first_seat_identity()
-				var landlord_seats: Array[int] = character_selection.get_landlord_seat_numbers()
-				if character_selection.is_doudizhu_mode() and not landlord_seats.is_empty():
-					# 优先给空闲地主位填地主，再给空闲农民位填农民。
-					var filled: bool = false
-					if available_identities.has("landlord"):
-						for landlord_seat: int in landlord_seats:
-							if available_seats.has(landlord_seat):
-								selected_seat_number = landlord_seat
-								selected_identity = "landlord"
-								filled = true
-								break
-					if not filled and available_identities.has("peasant"):
-						for seat_option: int in available_seats:
-							if not landlord_seats.has(seat_option):
-								selected_seat_number = seat_option
-								selected_identity = "peasant"
-								filled = true
-								break
-					if not filled and not available_seats.is_empty() and not available_identities.is_empty():
-						selected_seat_number = available_seats[0]
-						selected_identity = available_identities[0]
-				elif character_selection.is_team2v2_mode():
-					# 2v2：座次与蓝/红按开局成队表绑定；优先沿用首次随机座次（其身份由绑定表决定）。
-					var preferred_seat_number: int = character_selection.get_initial_seat_number(player_id)
-					var preferred_identity: String = character_selection.get_initial_identity(player_id)
-					var filled: bool = false
-					var seat_bound_identity: String = ""
-					if available_seats.has(preferred_seat_number):
-						seat_bound_identity = character_selection.get_team2v2_identity_for_seat(preferred_seat_number)
-						if seat_bound_identity.is_empty():
-							seat_bound_identity = preferred_identity
-						if available_identities.has(seat_bound_identity):
-							selected_seat_number = preferred_seat_number
-							selected_identity = seat_bound_identity
-							filled = true
-					if not filled:
-						# 偏好座已被占用：先找仍可用的同色座，再任意合法绑定对。
-						var team_seats: Array[int] = character_selection.get_team2v2_seats_for_identity(preferred_identity)
-						for team_seat: int in team_seats:
-							if available_seats.has(team_seat) and available_identities.has(preferred_identity):
-								selected_seat_number = team_seat
-								selected_identity = preferred_identity
-								filled = true
-								break
-					if not filled:
-						for seat_option: int in available_seats:
-							seat_bound_identity = character_selection.get_team2v2_identity_for_seat(seat_option)
-							if not seat_bound_identity.is_empty() and available_identities.has(seat_bound_identity):
-								selected_seat_number = seat_option
-								selected_identity = seat_bound_identity
-								filled = true
-								break
-					if not filled and not available_seats.is_empty() and not available_identities.is_empty():
-						selected_seat_number = available_seats[0]
-						selected_identity = character_selection.get_team2v2_identity_for_seat(selected_seat_number)
-						if selected_identity.is_empty() or not available_identities.has(selected_identity):
-							selected_identity = available_identities[0]
-				elif not first_seat_identity.is_empty() and available_seats.has(1) and available_identities.has(first_seat_identity):
-					# 身份局/需绑定一号位的模式：优先同时占住一号位与首任身份。
-					selected_seat_number = 1
-					selected_identity = first_seat_identity
-				else:
-					# 仅当仍有“唯一首任身份”尚未落定，才预留一号位给后续玩家。
-					# 2v2 已在上方专用分支处理，绝不能 erase(1) 导致最后一名 AI 提交 seat=-1。
-					if (
-						not first_seat_identity.is_empty()
-						and character_selection.has_unique_first_seat_identity()
-						and available_identities.has(first_seat_identity)
-					):
-						available_seats.erase(1)
-						available_identities.erase(first_seat_identity)
-					if not available_seats.is_empty() and not available_identities.is_empty():
-						var preferred_seat_number: int = character_selection.get_initial_seat_number(player_id)
-						var preferred_identity: String = character_selection.get_initial_identity(player_id)
-						selected_seat_number = preferred_seat_number if available_seats.has(preferred_seat_number) else available_seats[0]
-						selected_identity = preferred_identity if available_identities.has(preferred_identity) else available_identities[0]
-						if (
-							selected_seat_number == 1
-							and not first_seat_identity.is_empty()
-							and available_identities.has(first_seat_identity)
-						):
-							selected_identity = first_seat_identity
-				action.payload["seat_number"] = selected_seat_number
-				action.payload["identity"] = selected_identity
-			made_progress = _submit_ai_action(action) or made_progress
-		if not made_progress:
-			break
-	_is_driving_character_selection = false
-
-
-## 返回 AI 当前可安全确认的一张候选武将；当前已公开的预览领袖优先确认同一武将，避免进入对局时重新随机。
-func _get_ai_character_selection_candidate(player_id: int) -> String:
-	if character_selection == null:
-		return ""
-	# 首任领袖的公开武将已经写入最终选择；自选阶段只差座次身份确认时，AI必须提交同一ID，不能因候选列表已清空而停住或重新抽取。
-	var retained_initial_leader_character_id: String = character_selection.get_selection(player_id)
-	if character_selection.is_retaining_initial_leader_character(player_id):
-		return retained_initial_leader_character_id
-	# 当前公开预览领袖；最终自选中该AI已经有向玩家展示的武将时，确认必须复用该结果而不是改取另一张随机候选。
-	var preview_leader: PlayerState = state.players[0] if state != null and not state.players.is_empty() else null
-	if character_selection.phase == CharacterSelectionService.PHASE_CUSTOM and preview_leader != null and preview_leader.player_id == player_id and preview_leader.identity == character_selection.get_first_seat_identity() and not preview_leader.character_id.is_empty():
-		# 公开领袖武将是否已经被其他玩家确认；若发生冲突则继续走普通候选筛选，避免AI提交无效重复武将。
-		var preview_character_already_selected: bool = false
-		for player: PlayerState in state.players:
-			if player.player_id != player_id and character_selection.get_selection(player.player_id) == preview_leader.character_id:
-				preview_character_already_selected = true
-				break
-		if not preview_character_already_selected:
-			return preview_leader.character_id
-	# 当前 AI 私有候选；候选仍由选将服务生成，控制器只过滤已经落定的稳定武将 ID。
-	var candidates: Array[String] = character_selection.get_candidates(player_id)
-	# 当前尚未被其他玩家确认的合法候选；普通AI继续使用首张随机候选，首任AI领袖会在完整集合中随机选择。
-	var available_candidates: Array[String] = []
-	for candidate_id: String in candidates:
-		var already_selected: bool = false
-		for player: PlayerState in state.players:
-			if player.player_id != player_id and character_selection.get_selection(player.player_id) == candidate_id:
-				already_selected = true
-				break
-		if not already_selected:
-			available_candidates.append(candidate_id)
-	# 首任AI领袖的领袖技候选虽然固定排在列表前端，但不应形成取将优先级。
-	# 它从本次全部合法候选中使用对局随机源取一张，使普通候选与领袖技候选拥有相同的被选择机会。
-	if character_selection.phase == CharacterSelectionService.PHASE_LEADER and player_id == character_selection.leader_player_id and not available_candidates.is_empty():
-		return available_candidates[_rng.randi_range(0, available_candidates.size() - 1)]
-	if not available_candidates.is_empty():
-		return available_candidates[0]
-	return ""
+	_pregame_service._drive_ai_character_selection()
 
 
 ## 根据牌堆配置创建实体牌、设置区域并洗牌。
 func _create_and_shuffle_deck() -> void:
-	for entry_variant: Variant in GameDatabase.get_deck_cards(state.deck_id):
-		# 紧凑牌堆条目；格式为花色、点数、卡牌定义 ID。
-		var entry: Array = entry_variant as Array
-		# 新建实体牌；唯一 UID 由 CardInstance 自动分配。
-		var card: CardInstance = CardInstance.new(str(entry[2]), str(entry[0]), int(entry[1]))
-		card.zone = "draw_pile"
-		card.owner_id = -1
-		state.draw_pile.append(card)
-	_shuffle_array(state.draw_pile)
-	var shuffled_card_uids: Array[int] = []
-	for shuffled_card: CardInstance in state.draw_pile:
-		shuffled_card_uids.append(shuffled_card.uid)
-	state.random_history.append({"kind":"deck_shuffle", "deck_id":state.deck_id, "card_uids":shuffled_card_uids})
+	_pregame_service._create_and_shuffle_deck()
 
 
 ## 安排一次相邻阶段切换；当前阶段先广播给界面，计时结束后仍匹配同一对局、角色和阶段才执行。
@@ -11875,7 +7042,7 @@ func _start_turn(player_id: int) -> void:
 	_judgment_flow_in_progress = false
 	_clear_pending_judgment_request()
 	# 本回合是否开启新轮：仅普通回合可开新轮，额外回合即使落在一号位也不得递增 round_number 或再发 roundStart。
-	# 轮锚点取座次数组中第一名存活且未离场的角色（一号位死亡时顺延），时机顺序保持 roundStart 早于该角色的回合开始初始化。
+	# 轮锚点取座次数组中第一名存活且未离场的角色（一号位死亡时顺延），轮通知在回合的 phaseBefore 完成后发布。
 	var starts_new_round: bool = _will_start_new_round(player_id)
 	if starts_new_round:
 		state.round_number += 1
@@ -12006,13 +7173,13 @@ func _continue_turn_start(context: Dictionary) -> void:
 	turn_service.resolve(context)
 
 
-## 初始化新回合事实；只在轮开始子内容全部结束后执行一次，不发布可暂停时机。
+## 在第一个回合前窗口之前建立唯一父事件，并清空旧回合事实。
 func _initialize_turn_context(context: Dictionary) -> void:
 	# 本回合角色ID；初始化前已经由回合内容组件校验。
 	var player_id: int = int(context.get("player_id", -1))
 	# 当前角色；这里只清理回合级事实，不持有跨选择的实体引用。
 	var player: PlayerState = state.get_player(player_id)
-	# 当前回合运行时事件 ID；只在轮开始触发全部完成后创建一次，后续所有阶段时机共享该父事件。
+	# 当前回合运行时事件 ID；回合前窗口、轮开始与所有阶段时机共享该父事件。
 	var turn_event_id: int = _record_runtime_event("phase", "turn", {"player_id":player_id, "turn_number":state.turn_number, "round_number":state.round_number})
 	context["turn_event_id"] = turn_event_id
 	_current_turn_event_id = turn_event_id
@@ -12068,7 +7235,7 @@ func _continue_turn_after_preparation_phase(player_id: int) -> void:
 ## 统一规则：翻面本质是跳过一整个回合，不伪造准备、判定、摸牌、出牌、弃牌或结束阶段，
 ## 也不执行任何“回合结束”收尾（手牌临时牌名到期、卡牌定义的回合结束清理），更不派发 phaseAfter；
 ## 只有真正进入六阶段的回合才存在回合结束，内容层因此可以放心用 phaseAfter / phaseJieshu 表达“本回合结束/你的回合结束”。
-func _complete_face_down_skipped_turn(player_id: int) -> void:
+func _complete_skipped_turn(player_id: int) -> void:
 	if state == null or state.game_over or state.current_player_id != player_id:
 		return
 	state.current_phase = "finish"
@@ -12194,14 +7361,8 @@ func _resume_play_phase_body(player_id: int) -> void:
 
 ## 发布单个阶段通知并等待其子内容；调用方不再根据是否存在选牌猜测事件是否完成。
 func _run_phase_notification(timing_name: String, player_id: int, event_data: Dictionary, on_completed: Callable) -> void:
-	# 两步通知内容；回调只在本局持有，不写入上下文和快照。
-	var steps: Array[Callable] = [
-		func(sequence: RuleStepSequence) -> void: emit_sequence_timing(sequence, timing_name, player_id, player_id, player_id, event_data, _current_turn_event_id),
-		func(_sequence: RuleStepSequence) -> void:
-			if on_completed.is_valid():
-				on_completed.call(),
-	]
-	run_rule_sequence(steps)
+	# 与主动切换共享对局、回合、行动者和阶段校验，避免普通跳过通知跨回合恢复。
+	_change_phase_then(timing_name, player_id, player_id, player_id, event_data, _current_turn_event_id, on_completed)
 
 
 ## 把一个原主要阶段直接作为普通出牌阶段执行；结束后进入指定原阶段后继，不产生extra_phase标记或跳过时机。
@@ -12940,336 +8101,50 @@ func _pass_delayed_card(from_player_id: int, delayed_card: CardInstance) -> void
 		discard_delayed_card(delayed_card)
 
 
-## 判断卡牌是否使用统一逐目标游标结算；装备、延时锦囊与五谷保留各自的整牌上下文。
-func _uses_active_target_resolution(definition: Dictionary, target_ids: Array[int]) -> bool:
-	# 卡牌文件声明的结算模式；per_target 逐目标创建 content，whole 一次读取完整目标数组。
-	var resolution_mode: String = str(definition.get("resolution_mode", "per_target"))
-	return not target_ids.is_empty() and resolution_mode == "per_target"
-
-
-## 建立一张牌的逐目标结算上下文；目标游标在创建任何异步请求前写入，恢复时不会重复处理上一目标。
-func _begin_active_card_resolution(card: CardInstance, actor_id: int, target_ids: Array[int], card_use_event_id: int = -1) -> void:
-	# 当前卡牌定义；【杀】需要把酒加值、属性和无视防具状态保存为整张牌共享参数。
-	var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-	# 活动结算上下文；target_index 指向下一名未开始结算的目标，current_target_id 表示正在等待响应的目标。
-	var resolution_context: Dictionary = {
-		"parent_card_uid":card.uid,
-		"card_use_event_id":card_use_event_id,
-		"actor_id":actor_id,
-		"card_definition_id":card.definition_id,
-		"target_ids":target_ids.duplicate(),
-		"target_index":0,
-		"current_target_id":-1,
-		"virtual_storage":((_card_use_contexts.get(card.uid, {}) as Dictionary).get("virtual_storage", {}) as Dictionary).duplicate(true),
-	}
-	# 完整目标语义始终保留；普通牌无需读取，角色顺序敏感的卡牌可直接复用。
-	resolution_context["effect_target_ids"] = target_ids.duplicate()
-	# 当前卡牌源码；牌族共享参数由对应文件或共享组件写入，控制器不识别 effect_id。
-	var source_definition: CardDefinition = GameDatabase.get_card_definition(card.definition_id)
-	if source_definition != null:
-		source_definition.configure_resolution_context(self, card, actor_id, resolution_context)
-		# 完整声明目标；角色语义辅助目标只在此写入共享上下文，后续目标时机继续只遍历实际结算目标。
-		var requested_targets_context: Dictionary = _card_use_contexts.get(card.uid, {}) as Dictionary
-		source_definition.configure_requested_target_context(self, card, actor_id, requested_targets_context.get("requested_target_ids", target_ids) as Array[int], resolution_context)
-	_active_card_resolutions[card.uid] = resolution_context
-	if source_definition != null and source_definition.on_resolution_started(self, card, actor_id, resolution_context):
-		return
-
-
 ## 标记活动卡牌的当前目标已经完成并继续下一目标；没有活动上下文时兼容旧单目标调用并直接收尾。
 func _complete_active_card_target(parent_card_uid: int) -> void:
-	if not _active_card_resolutions.has(parent_card_uid):
-		_finalize_processing_card(parent_card_uid)
-		return
-	# 当前活动上下文；清除目标标记后保留已经递增的下一目标游标。
-	var resolution_context: Dictionary = _active_card_resolutions[parent_card_uid] as Dictionary
-	# 当前目标 ID；异步响应或选择结束时在清除标记前补齐 useCardToEnd、After 与【杀】尾部。
-	var completed_target_id: int = int(resolution_context.get("current_target_id", -1))
-	if completed_target_id >= 0:
-		_finish_card_target_lifecycle(parent_card_uid, completed_target_id, int(resolution_context.get("card_use_event_id", -1)))
-	resolution_context["current_target_id"] = -1
-	_active_card_resolutions[parent_card_uid] = resolution_context
-
-
-## 构造使用牌与逐目标时机共享的标准数据；数组和字典均深复制，触发器修改后必须由专用执行函数显式写回。
-func _build_card_use_timing_data(card_uid: int, target_id: int = -1) -> Dictionary:
-	# 当前使用牌上下文；缺失时返回最小 UID 数据供取消或异常收尾记录。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	return {
-		"card_uid":card_uid,
-		"card_id":str(card_use_context.get("card_definition_id", "")),
-		# 逻辑牌花色与颜色；供“成为某花色/颜色牌的目标”类内容读取，例如【弃和】比较来牌花色与手牌花色。
-		# 取值按多材料聚合结果：同花色材料取该花色，多花色同色材料取颜色且花色为 none，无材料虚拟牌两者均为 none。
-		"card_suit":str(card_use_context.get("card_suit", "none")),
-		"card_color":str(card_use_context.get("card_color", "none")),
-		"target_id":target_id,
-		"target_ids":(card_use_context.get("target_ids", []) as Array).duplicate(),
-		"excluded_target_ids":(card_use_context.get("excluded_target_ids", []) as Array).duplicate(),
-		"direct_hit_target_ids":(card_use_context.get("direct_hit_target_ids", []) as Array).duplicate(),
-		"custom_args":(card_use_context.get("custom_args", {}) as Dictionary).duplicate(true),
-		"virtual_storage":(card_use_context.get("virtual_storage", {}) as Dictionary).duplicate(true),
-	}
+	_card_use_resolution_service._complete_active_card_target(parent_card_uid)
 
 
 ## 返回当前使用牌保存的虚拟扩展存储副本；实体牌或已完成牌效返回空字典，调用方不得修改核心上下文。
 func get_card_virtual_storage(card_uid: int) -> Dictionary:
-	# 使用牌生命周期上下文；只有仍在结算中的逻辑牌保留扩展存储。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	return (card_use_context.get("virtual_storage", {}) as Dictionary).duplicate(true)
+	return _card_use_resolution_service.get_card_virtual_storage(card_uid)
 
 
 ## 开始一名目标的牌效生命周期；同时为【杀】派发 shaBefore 与 shaBegin，任一取消都会产生对应取消时机。
 func _begin_card_target_lifecycle(card_uid: int, target_id: int, parent_event_id: int) -> bool:
-	# 当前逐目标共享上下文；同一目标异步恢复时不会重复派发 Before 与 Begin。
-	var resolution_context: Dictionary = _active_card_resolutions.get(card_uid, {}) as Dictionary
-	if bool(resolution_context.get("target_lifecycle_started", false)) and not bool(resolution_context.get("target_lifecycle_finished", false)) and int(resolution_context.get("current_target_id", -1)) == target_id:
-		return true
-	# 当前使用牌上下文与使用者；player 角色对应使用者，target 角色对应当前生效目标。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	# 当前目标的时机数据；后续窗口读取前一窗口的最终修改。
-	var timing_data: Dictionary = _build_card_use_timing_data(card_uid, target_id)
-	# 当前牌定义；effect_id=slash 的三种【杀】共享专属时机。
-	var definition: Dictionary = GameDatabase.get_card(str(card_use_context.get("card_definition_id", "")))
-	# 本目标的生命周期窗口；数据声明次序，公共步骤负责逐个等待。
-	var timing_names: Array[String] = ["useCardToBefore", "useCardToBegin"]
-	if str(definition.get("effect_id", "")) == "slash":
-		timing_names.append_array(["shaBefore", "shaBegin"])
-	resolution_context["target_lifecycle_started"] = true
-	resolution_context["target_lifecycle_finished"] = false
-	_active_card_resolutions[card_uid] = resolution_context
-	_run_card_lifecycle_timings(card_uid, target_id, parent_event_id, timing_names, timing_data, true)
-	return not (_card_use_contexts.get(card_uid, {}) as Dictionary).get("excluded_target_ids", []).has(target_id)
+	return _card_use_resolution_service._begin_card_target_lifecycle(card_uid, target_id, parent_event_id)
+
 
 ## 完成一名目标的牌效生命周期；异步和同步路径共用标记，确保 useCardToEnd、After 与 shaEnd、After 只派发一次。
 func _finish_card_target_lifecycle(card_uid: int, target_id: int, parent_event_id: int) -> void:
-	# 当前逐目标共享上下文；未开始或已经完成时不补造事件。
-	var resolution_context: Dictionary = _active_card_resolutions.get(card_uid, {}) as Dictionary
-	if not bool(resolution_context.get("target_lifecycle_started", false)) or bool(resolution_context.get("target_lifecycle_finished", false)):
-		return
-	# 当前使用牌上下文与使用者；用于角色关系匹配和牌族判断。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	# 当前目标的结束数据；尾部技能按固定次序逐项完成。
-	var timing_data: Dictionary = _build_card_use_timing_data(card_uid, target_id)
-	# 牌定义；杀族追加专属End与After，其余牌只使用公共逐目标窗口。
-	var definition: Dictionary = GameDatabase.get_card(str(card_use_context.get("card_definition_id", "")))
-	# 本目标的收尾窗口；先登记完成标记，防止嵌套结算重新进入同一尾部。
-	var timing_names: Array[String] = []
-	if str(definition.get("effect_id", "")) == "slash":
-		timing_names.append_array(["shaEnd", "shaAfter"])
-	timing_names.append_array(["useCardToEnd", "useCardToAfter"])
-	resolution_context["target_lifecycle_finished"] = true
-	_active_card_resolutions[card_uid] = resolution_context
-	_run_card_lifecycle_timings(card_uid, target_id, parent_event_id, timing_names, timing_data)
-
-## 把一个生命周期组展开为可暂停的内容步骤；每次时机结果读取都发生在其子结算结束后。
-func _run_card_lifecycle_timings(card_uid: int, target_id: int, parent_event_id: int, timing_names: Array[String], timing_data: Dictionary, cancel_body: bool = false) -> void:
-	# 当前原生内容持有生命周期结果；内部子牌仍可继续。
-	var pause_owner_id: int = event_scheduler.get_current_event_id()
-	# 独立内容令牌；仅此生命周期释放，不恢复选择或全局暂停。
-	var pause_token_id: int = event_scheduler.pause_registry.acquire("rule_content", pause_owner_id, "card_lifecycle", false)
-	# 声明式步骤；每个窗口单独派发，最后一项也必须读取异步取消结果。
-	var steps: Array[Callable] = []
-	# 当前生命周期时机名；声明顺序就是等待与发布顺序，不在恢复时重排。
-	for timing_name: String in timing_names:
-		steps.append(Callable(self, "_emit_card_lifecycle_step").bind(timing_name))
-	steps.append(_finish_card_lifecycle_step)
-	steps.append(Callable(self, "_release_card_content_sequence").bind(pause_token_id))
-	if run_rule_sequence(steps, {"card_uid":card_uid, "target_id":target_id, "parent_event_id":parent_event_id, "timing_data":timing_data, "cancel_body":cancel_body, "pause_token_id":pause_token_id}) < 0:
-		event_scheduler.pause_registry.resolve(pause_token_id, "card_lifecycle_unavailable")
+	_card_use_resolution_service._finish_card_target_lifecycle(card_uid, target_id, parent_event_id)
 
 
 ## 等待前一窗口后派发下一窗口；只读规则数据与稳定ID，不保存实体卡牌引用。
 func _emit_card_lifecycle_step(sequence: RuleStepSequence, timing_name: String) -> void:
-	if not _read_card_lifecycle_result(sequence):
-		return
-	# 当前使用牌上下文；清理后的旧序列没有权力重新创建时机。
-	var card_use_context: Dictionary = _card_use_contexts.get(int(sequence.context.get("card_uid", -1)), {}) as Dictionary
-	if card_use_context.is_empty():
-		_release_card_content_sequence(sequence, int(sequence.context.get("pause_token_id", -1)))
-		sequence.finish()
-		return
-	# 使用者；全局窗口和目标窗口采用同一角色归属。
-	var actor_id: int = int(card_use_context.get("actor_id", -1))
-	sequence.wait_for_timing(_emit_rule_timing(timing_name, actor_id, actor_id, int(sequence.context.get("target_id", -1)), sequence.context.get("timing_data", {}) as Dictionary, int(sequence.context.get("parent_event_id", -1))))
-
-
-## 最后一个窗口同样需要等待后提交结果；不能因为没有下个窗口而遗漏取消。
-func _finish_card_lifecycle_step(sequence: RuleStepSequence) -> void:
-	_read_card_lifecycle_result(sequence)
-
-
-## 读取上一窗口最终数据；主体取消只排除对应范围，保留牌材料回收与取消通知。
-func _read_card_lifecycle_result(sequence: RuleStepSequence) -> bool:
-	if bool(sequence.context.get("lifecycle_stopped", false)):
-		return false
-	# 原始规则窗口；首次步骤没有前置结果，直接继续。
-	var event: RuleEvent = sequence.waiting_event
-	if event == null:
-		return true
-	sequence.waiting_event = null
-	sequence.context["timing_data"] = event.data.duplicate(true)
-	if not bool(sequence.context.get("cancel_body", false)) or not (event.cancelled or event.neutralized):
-		return true
-	# 原牌身份；目标取消不能结束其他目标的效果。
-	var card_uid: int = int(sequence.context.get("card_uid", -1))
-	# 目标范围；负数代表整牌主体取消。
-	var target_id: int = int(sequence.context.get("target_id", -1))
-	# 暂停后重新读取的共享上下文；避免旧快照覆盖其他子技能的合法修改。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	sequence.context["lifecycle_stopped"] = true
-	if card_use_context.is_empty():
-		return false
-	if target_id < 0:
-		card_use_context["cancelled"] = true
-		card_use_context["cancel_reason"] = event.termination_reason
-	else:
-		# 当前已排除目标；重复取消只保留一次身份。
-		var excluded_target_ids: Array = card_use_context.get("excluded_target_ids", []) as Array
-		if not excluded_target_ids.has(target_id):
-			excluded_target_ids.append(target_id)
-		card_use_context["excluded_target_ids"] = excluded_target_ids
-		# 被取消目标不再派发成功End/After；取消通知仍可包含自己的子选择。
-		var resolution_context: Dictionary = _active_card_resolutions.get(card_uid, {}) as Dictionary
-		resolution_context["target_lifecycle_finished"] = true
-		_active_card_resolutions[card_uid] = resolution_context
-	_card_use_contexts[card_uid] = card_use_context
-	if target_id >= 0:
-		sequence.wait_for_timing(_emit_rule_timing("shaCancelled" if event.name.begins_with("sha") else "useCardToCancelled", event.player_id, event.source_id, target_id, event.data, int(sequence.context.get("parent_event_id", -1))))
-	return false
+	_card_use_resolution_service._emit_card_lifecycle_step(sequence, timing_name)
 
 
 ## 从无懈可击未抵消的当前目标重新进入效果；恢复键保证本次不会再次创建相同目标的无懈询问。
 func _resume_active_card_target(parent_card_uid: int) -> void:
-	if not _active_card_resolutions.has(parent_card_uid):
-		_finalize_processing_card(parent_card_uid)
-		return
-	# 当前活动上下文；current_target_id 在目标响应完成前保持不变。
-	var resolution_context: Dictionary = _active_card_resolutions[parent_card_uid] as Dictionary
-	# 原始处理区卡牌；旧选择恢复时牌已离区则终止上下文。
-	var parent_card: CardInstance = _find_processing_card(parent_card_uid)
-	if parent_card == null:
-		_active_card_resolutions.erase(parent_card_uid)
-		return
-	# 当前目标 ID；无有效目标说明上下文已经由其他恢复路径推进。
-	var target_id: int = int(resolution_context.get("current_target_id", -1))
-	if target_id < 0:
-		return
-	# 恢复后的单目标效果结果；卡牌源码可从共享上下文恢复双目标或整张牌特有语义。
-	var destination: String = effect_resolver.resolve_target(parent_card, int(resolution_context.get("actor_id", -1)), target_id, resolution_context)
-	if destination == "pending" or has_pending_card_choice() or state.game_over:
-		return
-	_complete_active_card_target(parent_card_uid)
+	_card_use_resolution_service._resume_active_card_target(parent_card_uid)
 
 
 ## 按配置 ID 返回玩家当前装备实体；可选装备触发使用实体 UID 防止等待期间替换装备后误发动。
 func _get_equipment_card_by_definition(player_id: int, definition_id: String) -> CardInstance:
-	# 指定玩家；不存在时没有可发动装备。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return null
-	for card_variant: Variant in player.equipment.values():
-		# 当前装备实体；定义 ID 匹配时返回原对象供只读校验和候选序列化。
-		var equipment_card: CardInstance = card_variant as CardInstance
-		if equipment_card.definition_id == definition_id:
-			return equipment_card
-	return null
+	return _card_use_resolution_service._get_equipment_card_by_definition(player_id, definition_id)
 
 
 ## 创建一张虚拟牌并使用；单材料转化继承材料花色点数，多材料转化按材料聚合花色与颜色。
 ## 可选规则覆写只表达技能的距离、次数或目标上限修正，材料真实花色与颜色由本入口强制写入并参与最终目标校验。
 func execute_virtual_card_use(actor_id: int, virtual_card_definition_id: String, material_card_uids: Array[int], target_ids: Array[int], log_message: String, rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
-	if virtual_card_definition_id.is_empty() or material_card_uids.is_empty():
-		return false
-	# 单材料转化牌的花色；多材料时改由材料聚合结果覆盖。
-	var virtual_suit: String = "none"
-	# 单材料转化牌的点数；默认0表示多材料虚拟牌没有可继承点数。
-	var virtual_rank: int = 0
-	# 多材料聚合颜色；空字符串表示颜色可直接由聚合花色推导，例如两张黑桃当【杀】。
-	var virtual_color_override: String = ""
-	if material_card_uids.size() == 1:
-		# 唯一材料牌；允许来自手牌、木牛“粮”或装备区，lose子事件仍会再次复核区域。
-		var single_material: CardInstance = _find_owned_virtual_material(actor_id, material_card_uids[0])
-		if single_material == null:
-			return false
-		virtual_suit = single_material.suit
-		virtual_rank = single_material.rank
-	else:
-		# 多材料牌实体；每张材料必须在创建代理前仍归使用者所有，否则无法确定本次真实花色与颜色。
-		var material_cards: Array[CardInstance] = []
-		for material_card_uid: int in material_card_uids:
-			# 当前材料实体；缺失即拒绝本次使用，避免按猜测颜色指定目标。
-			var material_card: CardInstance = _find_owned_virtual_material(actor_id, material_card_uid)
-			if material_card == null:
-				return false
-			material_cards.append(material_card)
-		# 材料聚合结果；同花色视为该花色，同色不同花色保留颜色但无花色，异色无色。
-		var material_aggregate: Dictionary = VirtualCard.resolve_material_aggregate(material_cards)
-		virtual_suit = str(material_aggregate.get("suit", "none"))
-		# 聚合颜色覆写；花色已能表达颜色时保持空字符串，只有“某色无花色”才写入。
-		if virtual_suit == "none" and str(material_aggregate.get("color", "none")) != "none":
-			virtual_color_override = str(material_aggregate.get("color", "none"))
-	# 逻辑代理实体；只在本次CardUseEvent的处理区生命周期内存在。
-	# 它只承担规则语义（聚合花色、聚合颜色、点数与目标合法性），展示身份全部交给逐张材料载体，
-	# 因此不再在代理上写入 last_hand_view_as_* 展示字段——那会让“逻辑牌本身”变成额外的第二张牌面。
-	var virtual_card: CardInstance = CardInstance.new(virtual_card_definition_id, virtual_suit, virtual_rank)
-	virtual_card.color_override = virtual_color_override
-	virtual_card.zone = "void"
-	virtual_card.owner_id = -1
-	# 本次被消耗的材料实体；必须在任何材料离开原区域之前收集：
-	# 材料一旦离开手牌区，其花色点数与“手牌视为”状态会被移牌服务复位，届时读不到真实牌面。
-	var presentation_materials: Array[CardInstance] = []
-	for material_card_uid: int in material_card_uids:
-		# 当前材料实体；缺失表示材料已不可用，直接拒绝本次使用，而不是按猜测牌面生成表现。
-		var presentation_material: CardInstance = _find_owned_virtual_material(actor_id, material_card_uid)
-		if presentation_material == null:
-			return false
-		presentation_materials.append(presentation_material)
-	# 逐张材料展示牌面；有实体材料的转化牌一律按“材料牌面 + 逻辑牌标签”呈现，不再额外绘制逻辑牌本身。
-	# 单材料与多材料共用同一构造路径，因此单材料转化的视觉结果与改动前逐字段一致。
-	var presentation_faces: Array[Dictionary] = ConvertedCardPresentation.build_faces(presentation_materials, virtual_card_definition_id)
-	# 虚拟牌规范目标；技能附加目标数后的多目标【杀】同样必须按使用者起算的顺时针顺序结算，不能保留点击顺序。
-	var normalized_target_ids: Array[int] = card_rules.normalize_targets(actor_id, virtual_card, target_ids)
-	# 最终规则覆写；复制技能参数后用真实代理牌颜色覆盖同名字段，禁止调用方伪造材料颜色绕过来牌限制。
-	var validated_rule_overrides: Dictionary = rule_overrides.duplicate(true)
-	validated_rule_overrides["card_color"] = virtual_card.get_color()
-	# 虚拟牌最终合法性；在移动任何材料或创建处理区表现前统一复核次数、距离、目标组合与目标技能免疫。
-	if card_rules.validate_virtual_use(actor_id, virtual_card_definition_id, normalized_target_ids, validated_rule_overrides) != "":
-		return false
-	_ensure_card_movement()
-	# 新代理未登记任何标准区域；进入处理区是无lose/gain的原子实体创建，真实材料由父用牌序列独立消费。
-	if card_movement.move_card(virtual_card, "processing", -1, "virtual_card_begin", state.current_event_id) == null:
-		return false
-	if not log_message.is_empty():
-		add_log(log_message)
-	_execute_card_use(actor_id, virtual_card, normalized_target_ids, material_card_uids, true, target_ids, virtual_storage, presentation_faces)
-	return true
+	return _card_use_resolution_service.execute_virtual_card_use(actor_id, virtual_card_definition_id, material_card_uids, target_ids, log_message, rule_overrides, virtual_storage)
 
 
 ## 使用一张没有实体材料的虚拟牌；用于以体力等非牌资源为费用的“视为使用”技能，virtual_storage可携带连续结算稳定标签。
 func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id: String, target_ids: Array[int], log_message: String = "", rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
-	if state == null or state.game_over or virtual_card_definition_id.is_empty():
-		return false
-	# 无花色无点数代理牌；其只存在于本次CardUseEvent处理区生命周期，不会成为牌堆实体。
-	var virtual_card: CardInstance = CardInstance.new(virtual_card_definition_id, "none", 0)
-	virtual_card.zone = "void"
-	virtual_card.owner_id = -1
-	# 经卡牌规则排序后的最终目标ID；后续用牌事件只消费该强类型数组。
-	# 规则覆写必须一并传入：视为牌的目标模式可能取自另一张牌的定义补丁，
-	# 若这里用未打补丁的定义展开，就会与紧随其后的合法性复核各用一套 target_mode 而互相否决。
-	var normalized_target_ids: Array[int] = card_rules.normalize_targets(actor_id, virtual_card, target_ids, rule_overrides)
-	# 本次无材料虚拟牌的规则覆写副本；加入无色事实后进行最终合法性复核。
-	var validated_rule_overrides: Dictionary = rule_overrides.duplicate(true)
-	validated_rule_overrides["card_color"] = "none"
-	if card_rules.validate_virtual_use(actor_id, virtual_card_definition_id, normalized_target_ids, validated_rule_overrides) != "":
-		return false
-	_ensure_card_movement()
-	# 新代理未登记任何标准区域；进入处理区是无lose/gain的原子实体创建，真实材料由父用牌序列独立消费。
-	if card_movement.move_card(virtual_card, "processing", -1, "virtual_card_begin", state.current_event_id) == null:
-		return false
-	if not log_message.is_empty():
-		add_log(log_message)
-	_execute_card_use(actor_id, virtual_card, normalized_target_ids, [], true, target_ids, virtual_storage)
-	return true
+	return _card_use_resolution_service.execute_cardless_virtual_card_use(actor_id, virtual_card_definition_id, target_ids, log_message, rule_overrides, virtual_storage)
 
 
 ## 把位于摸牌堆或弃牌堆的实体牌作为一次**真实用牌**结算。
@@ -13287,56 +8162,7 @@ func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id
 ## 手牌、装备区、判定区的牌各自有既有通路，混用会让「这张牌到底从哪来」变得不可追溯。
 ## 返回true表示请求已受理；处理区移动和原生用牌子树由父步骤等待，提交前再次复核原角色与目标。
 func execute_pile_card_use(actor_id: int, card_uid: int, target_ids: Array[int], rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
-	if state == null or state.game_over:
-		return false
-	# 行动者状态；死亡或离场角色不能使用任何牌。
-	var actor: PlayerState = state.get_player(actor_id)
-	if actor == null or not actor.alive or actor.out_of_game:
-		return false
-	# 牌的权威位置；缺失表示该 UID 不在任何区域。
-	var location: Dictionary = _find_card_location_by_uid(card_uid)
-	if location.is_empty():
-		return false
-	# 被使用的实体牌；位置查询已保证存在，此处仍显式判空以防御异常历史数据。
-	var card: CardInstance = location.get("card") as CardInstance
-	if card == null:
-		return false
-	# 所在区域；只允许牌堆两个区域，其他区域走各自的既有通路。
-	var zone: String = str(location.get("zone", ""))
-	if zone != "draw_pile" and zone != "discard_pile":
-		return false
-	# 目标归一化；规则覆写必须一并传入，否则会与紧随其后的复核各用一套 target_mode 而互相否决。
-	var normalized_target_ids: Array[int] = card_rules.normalize_targets(actor_id, card, target_ids, rule_overrides)
-	# 完整合法性复核（含次数上限、距离、目标存活）；非空字符串即拒绝原因。
-	# 牌堆实体不属于使用者手牌，不能使用要求持牌的 validate_use；复用不要求材料的同源目标和次数校验。
-	# 颜色取实际实体牌，并先执行使用禁令，避免牌堆路径绕过作用于非手牌的技能限制。
-	var pile_rule_overrides: Dictionary = rule_overrides.duplicate(true)
-	pile_rule_overrides["card_color"] = card.get_color()
-	if not validate_skill_card_action_permission(actor_id, card, CardDefinition.CARD_ACTION_USE).is_empty():
-		return false
-	if not card_rules.validate_virtual_use(actor_id, card.definition_id, normalized_target_ids, pile_rule_overrides).is_empty():
-		return false
-	# 原角色与牌堆来源快照；先等待入处理区，再提交原生用牌子树。
-	var generation: int = actor.character_generation
-	# 声明目标数组；异步前置结束后按原目标复核，不重新选取替代目标。
-	var declared_target_ids: Array[int] = target_ids.duplicate()
-	run_rule_sequence([
-		func(sequence: RuleStepSequence) -> void: sequence.effect_result = begin_card_move(card_uid, "processing", -1, "pile_card_use", {"source_zone":zone, "source_player_id":-1}),
-		func(sequence: RuleStepSequence) -> void:
-			if sequence.effect_result == null or sequence.effect_result.count != 1:
-				return
-			# 原使用者；入处理区期间死亡或换将时只回收已移入的原材料。
-			var current_actor: PlayerState = state.get_player(actor_id)
-			# 当前原实体；其他效果取得后不再消费。
-			var current_card: CardInstance = _find_processing_card(card_uid)
-			if current_card == null:
-				return
-			if current_actor == null or not current_actor.alive or current_actor.out_of_game or current_actor.character_generation != generation or not validate_skill_card_action_permission(actor_id, current_card, CardDefinition.CARD_ACTION_USE).is_empty() or not card_rules.validate_virtual_use(actor_id, current_card.definition_id, normalized_target_ids, pile_rule_overrides).is_empty():
-				_move_to_discard(current_card, -2, false)
-				return
-			_execute_card_use(actor_id, current_card, normalized_target_ids, [], false, declared_target_ids, virtual_storage, [], true),
-	])
-	return true
+	return _card_use_resolution_service.execute_pile_card_use(actor_id, card_uid, target_ids, rule_overrides, virtual_storage)
 
 
 ## 随机使用摸牌堆中的一张装备牌；没有装备牌时返回 false 且不消耗随机数。
@@ -13345,708 +8171,70 @@ func execute_pile_card_use(actor_id: int, card_uid: int, target_ids: Array[int],
 ## 否则回放与联机对局无法复现同一张被使用的牌（本项目禁止在规则层直接调用 `randi()`）。
 ## 【目标】装备牌的目标模式固定为 `self`，因此目标数组恒为使用者本人。
 func use_random_equipment_card_from_draw_pile(player_id: int, reason: String = "use_random_pile_equipment") -> bool:
-	if state == null or state.game_over:
-		return false
-	# 行动者状态；死亡或离场角色不能使用任何牌。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or player.out_of_game:
-		return false
-	# 摸牌堆中的全部装备牌 UID；顺序固定为牌堆顺序，保证候选枚举可复现。
-	var candidate_uids: Array[int] = []
-	for card: CardInstance in state.draw_pile:
-		if str(GameDatabase.get_card(card.definition_id).get("type", "")) == "equipment":
-			candidate_uids.append(card.uid)
-	if candidate_uids.is_empty():
-		add_log("%s的%s未找到可使用的装备牌。" % [format_player_state_log_name(player), format_log_reason(reason)])
-		return false
-	# 权威随机下标；历史数据记录来源与候选数，便于回放核对。
-	var selected_index: int = pick_random_candidate_index(candidate_uids.size(), "use_random_pile_equipment", {"player_id":player_id, "reason":reason, "candidate_count":candidate_uids.size()})
-	if selected_index < 0 or selected_index >= candidate_uids.size():
-		return false
-	# 被选中的装备牌 UID；随后走与普通出牌同源的真实用牌管线。
-	var selected_uid: int = candidate_uids[selected_index]
-	# 装备牌的目标模式为 self，因此目标固定为使用者本人。
-	var equipment_target_ids: Array[int] = [player_id]
-	if not execute_pile_card_use(player_id, selected_uid, equipment_target_ids, {"ignore_phase_limit":true}, {"source_skill_id":reason}):
-		return false
-	add_log("%s因%s随机使用了摸牌堆中的一张装备牌。" % [format_player_state_log_name(player), format_log_reason(reason)])
-	return true
+	return _card_use_resolution_service.use_random_equipment_card_from_draw_pile(player_id, reason)
 
 
 ## 按 UID 查找玩家可作为转化材料的当前拥有牌；支持普通手牌、木牛“粮”与已装备牌。
 func _find_owned_virtual_material(player_id: int, card_uid: int) -> CardInstance:
-	# 材料持有者；不存在时不能从任何区域提供转化材料。
-	var player: PlayerState = state.get_player(player_id) if state != null else null
-	if player == null:
-		return null
-	# 手牌与木牛“粮”属于统一可使用牌源；命中后直接返回实体对象供只读校验或统一移动。
-	var playable_card: CardInstance = player.find_playable_card(card_uid)
-	if playable_card != null:
-		return playable_card
-	for equipment_variant: Variant in player.equipment.values():
-		# 当前装备实体；只按稳定 UID 命中，不依赖槽位或卡牌定义名称。
-		var equipment_card: CardInstance = equipment_variant as CardInstance
-		if equipment_card.uid == card_uid and not bool(equipment_card.persistent_view_as.get("ephemeral", false)):
-			return equipment_card
-	return null
+	return _card_use_resolution_service._find_owned_virtual_material(player_id, card_uid)
 
 
 ## 执行已通过合法性校验的出牌动作。
 ## presentation_faces 为“有实体材料的转化牌”逐张材料的展示牌面数据；空数组表示绘制逻辑牌本身（真实牌与无材料视为使用）。
 func _execute_card_use(actor_id: int, card: CardInstance, target_ids: Array[int], material_card_uids: Array[int] = [], virtual_proxy: bool = false, requested_target_ids: Array[int] = [], virtual_storage: Dictionary = {}, presentation_faces: Array[Dictionary] = [], materials_already_moved: bool = false) -> void:
-	if state == null or state.game_over or card == null:
-		return
-	if card_use_event_service == null:
-		card_use_event_service = CardUseEventService.new()
-	# 当前卡牌定义；用于次数计数与日志。
-	# 当前逻辑牌；真实牌也通过 VirtualCard 描述逻辑属性，实体材料 UID 始终独立保存。
-	# 当前卡牌定义快照；提供逻辑属性、效果类型和默认自然属性，不持有运行时状态。
-	var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-	# 完整声明目标；未提供辅助目标时与实际目标完全一致，确保普通牌不维护第二套数组。
-	var declared_target_ids: Array[int] = requested_target_ids.duplicate() if not requested_target_ids.is_empty() else target_ids.duplicate()
-	# 本次使用的逻辑牌快照；后续视为牌与多材料牌可以复用完全相同的事件字段。
-	var virtual_card: VirtualCard = VirtualCard.new(card.definition_id, card.suit, card.rank, str(definition.get("nature", "normal")))
-	# 本次逻辑牌颜色；实体牌、单材料转化与多材料聚合牌统一读取代理实体颜色，回放可据此还原来牌颜色。
-	virtual_card.color = card.get_color()
-	# 本次逻辑牌扩展存储；仅允许基础可序列化值，技能可借此把多材料花色等规则数据传递到后续时机。
-	virtual_card.storage = virtual_storage.duplicate(true)
-	# 实体牌默认以自身作为唯一材料；无材料虚拟牌必须保持空数组，避免后续lose子事件把处理区代理误校验为发动者持有的费用牌。
-	if material_card_uids.is_empty() and not virtual_proxy:
-		virtual_card.add_material(card.uid)
-	else:
-		for material_card_uid: int in material_card_uids:
-			virtual_card.add_material(material_card_uid)
-	# 使用牌事件上下文；仅包含可序列化规则数据，不保存 CardInstance、节点或 Callable。
-	# 声明角色代次；异步材料处理不得把原用牌请求转交给同座位的新武将。
-	var use_actor: PlayerState = state.get_player(actor_id)
-	var event_context: Dictionary = {
-		"actor_id":actor_id,
-		"actor_character_generation":use_actor.character_generation if use_actor != null else -1,
-		"card_id":card.definition_id,
-		"card_uid":card.uid,
-		"target_ids":target_ids.duplicate(),
-		"requested_target_ids":declared_target_ids.duplicate(),
-		"virtual_card":virtual_card.to_dict(),
-		"material_card_uids":virtual_card.material_card_uids.duplicate(),
-		"virtual_storage":virtual_card.storage.duplicate(true),
-		"virtual_proxy":virtual_proxy,
-		"presentation_faces":presentation_faces.duplicate(true),
-	}
-	# CardUseEvent 的固定内容步骤；每一步只安排下一层子事件或推进一个明确规则边界。
-	var content_steps: Array[Callable] = [
-		_card_use_step_declare,
-		_card_use_step_begin_lifecycle,
-		_card_use_step_enqueue_use_timings,
-		_card_use_step_enqueue_target_timings,
-		_card_use_step_enqueue_content_before,
-		_card_use_step_resolve_content,
-		_card_use_step_enqueue_content_after,
-		_card_use_step_finish_lifecycle,
-		_card_use_step_prepare_after,
-	]
-	# 正式对局挂到长期根事件；独立规则测试没有根事件时让 CardUseEvent 自身成为本次调度根。
-	# 规则内容内优先归属当前原生事件，仅无活动事件时回退长期根，确保父内容等待子牌完整after。
-	var parent_event_id: int = event_scheduler.get_current_event_id()
-	if parent_event_id < 0:
-		parent_event_id = event_scheduler.root_event_id
-	# 卡牌使用父事件；逻辑牌与实体材料牌分开记录，当前实体牌 UID 是唯一材料。
-	# 真实使用牌父事件；它会一直留在栈中等待全部选择、目标内容和 after 回收结束。
-	var use_event: GameEvent = card_use_event_service.create_use_event(event_scheduler, parent_event_id, event_context, content_steps)
-	if use_event == null:
-		return
-	# 发起用牌的直接父步骤；跨帧只等待本次创建的事件身份。
-	var parent_sequence: RuleStepSequence = _sequence_runtime.current()
-	if parent_sequence != null:
-		parent_sequence.pending_native_event_ids.append(use_event.event_id)
-	if not _active_rule_timing_events.is_empty():
-		_active_rule_timing_events.back().pending_native_event_ids.append(use_event.event_id)
-	use_event.card["virtual_id"] = use_event.event_id
-	# 卡牌使用生命周期上下文；contentAfter 必须等待全部同步或异步目标效果完成后再写入。
-	# 使用牌生命周期共享上下文；字典只保存稳定 ID、游标和规则标记，异步恢复不持有牌对象。
-	_card_use_contexts[card.uid] = {
-		"event_id":use_event.event_id,
-		"actor_id":actor_id,
-		"card_definition_id":card.definition_id,
-		# 逻辑牌花色与颜色；写入后由 _build_card_use_timing_data 导出到全部为牌时机，
-		# 使“成为某花色/颜色牌的目标”类技能无需在处理区反查实体牌，也不受多材料转化与无材料虚拟牌差别影响。
-		"card_suit":virtual_card.suit,
-		"card_color":virtual_card.color,
-		"target_ids":target_ids.duplicate(),
-		"requested_target_ids":declared_target_ids.duplicate(),
-		"excluded_target_ids":[],
-		"direct_hit_target_ids":[],
-		"direct_response_count":0,
-		"direct_response_player_ids":[],
-		"custom_args":{},
-		"material_card_uids":virtual_card.material_card_uids.duplicate(),
-		"virtual_storage":virtual_card.storage.duplicate(true),
-		"virtual_proxy":virtual_proxy,
-		# 牌堆用牌在入口已通过权威移牌进入处理区；避免后续 lose 子事件错误要求材料仍在使用者手中。
-		"materials_moved":materials_already_moved,
-		# 逐张材料展示牌面；非空时声明步骤按材料逐张发表现，空数组表示仍绘制逻辑牌本身。
-		"presentation_faces":presentation_faces.duplicate(true),
-		"destination":"pending",
-		"content_complete":false,
-		"enclosing_play_phase_id":int(_active_independent_play_phase.get("phase_id", -1)),
-	}
-	if parent_event_id < 0:
-		event_scheduler.start(use_event.event_id)
-	else:
-		event_scheduler.drain()
-
-
-## CardUseEvent 第一步：创建真实 lose 子事件；材料进入处理区后才声明使用次数、日志与牌面表现。
-func _card_use_step_declare(event: GameEvent, scheduler: EventScheduler) -> void:
-	# 当前实体材料 UID；基础牌只有一个材料，后续多材料牌仍从同一逻辑牌数组读取。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前共享生命周期；事件已失效时中止，防止旧事件移动新对局中的同 UID 牌。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card_use_context.is_empty() or state == null or state.game_over:
-		event.abort("card_use_context_missing")
-		return
-	if not bool(card_use_context.get("materials_moved", false)):
-		# lose 子事件上下文；移动原因和材料 UID 可直接供回放重建处理区变化。
-		var lose_context: Dictionary = event.context.duplicate(true)
-		lose_context["to_zone"] = "processing"
-		lose_context["reason"] = "use"
-		scheduler.create_child(event.event_id, "lose", "card_move", [_execute_use_card_lose_event], lose_context)
-		card_use_context["materials_moved"] = true
-		_card_use_contexts[card_uid] = card_use_context
-		event.redo()
-		return
-	if bool(card_use_context.get("declared", false)) or bool(card_use_context.get("cancelled", false)):
-		return
-	# 处理区中的使用牌；lose 子事件失败或材料已被其他规则移动时不能继续伪造声明。
-	var card: CardInstance = _find_processing_card(card_uid)
-	# 使用者状态；死亡或不存在时取消本次牌效，但材料仍由 after 队列按规则回收。
-	# 使用牌的玩家状态；从其手牌移至处理区。
-	var actor_id: int = int(card_use_context.get("actor_id", -1))
-	# 当前使用者状态；用于次数统计、日志和卡牌展示来源。
-	var actor: PlayerState = state.get_player(actor_id)
-	if card == null or actor == null:
-		card_use_context["cancelled"] = true
-		card_use_context["cancel_reason"] = "material_or_actor_missing"
-		_card_use_contexts[card_uid] = card_use_context
-		return
-	# 声明使用完整的实际物理材料；区域装备拆组后不再沿用仅主实体的初始选择数组。
-	event.card_uids.assign(card_use_context.get("material_card_uids", []) as Array)
-	event.card["material_card_uids"] = event.card_uids.duplicate()
-	event.context["material_card_uids"] = event.card_uids.duplicate()
-	# 当前卡牌定义；次数统计和最终区域所有权均来自统一配置。
-	var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-	# 本次牌是否不计入配置化次数限制；使用前已经通过基础上限校验，声明后仍保留完整使用事实。
-	var does_not_count_toward_play_limit: bool = skill_card_use_does_not_count_toward_play_limit(actor_id, definition)
-	actor.card_use_history[card.definition_id] = int(actor.card_use_history.get(card.definition_id, 0)) + 1
-	_record_card_used_this_turn(actor_id, card.definition_id)
-	# 当前出牌阶段使用历史；只服务 phase 作用域限次查询，不替代完整回合使用记录。
-	# 阶段外使用不属于使用者自己的出牌阶段；选择窗口覆盖阶段名时由 is_play_phase_of 还原真实阶段。
-	if is_play_phase_of(actor_id):
-		actor.play_phase_card_use_history[card.definition_id] = int(actor.play_phase_card_use_history.get(card.definition_id, 0)) + 1
-	if does_not_count_toward_play_limit:
-		actor.card_use_limit_exempt_history[card.definition_id] = int(actor.card_use_limit_exempt_history.get(card.definition_id, 0)) + 1
-		if is_play_phase_of(actor_id):
-			actor.play_phase_card_use_limit_exempt_history[card.definition_id] = int(actor.play_phase_card_use_limit_exempt_history.get(card.definition_id, 0)) + 1
-	# 当前卡牌源码；牌族兼容统计与声明时触发由对应文件维护。
-	var source_definition: CardDefinition = GameDatabase.get_card_definition(card.definition_id)
-	if source_definition != null:
-		source_definition.on_card_declared(self, actor, card)
-	# 使用牌目标日志；空目标（如【酒】【无中生有】）不追加目标片段。
-	var use_target_text: String = format_target_log_names(event.target_ids)
-	if use_target_text.is_empty():
-		add_log("%s使用了%s。" % [format_player_state_log_name(actor), format_card_log_name(card)])
-	else:
-		add_log("%s使用了%s，目标为%s。" % [format_player_state_log_name(actor), format_card_log_name(card), use_target_text])
-	# 只有正常规则终点为弃牌堆的牌接管后续 processing -> discard 表现，装备与延时锦囊保留未来真实离区动画。
-	var owns_discard_transfer: bool = str(definition.get("final_zone", "discard")) == "discard" and not bool(card_use_context.get("virtual_proxy", false))
-	# 卡牌展示请求只携带序列化数据与稳定玩家 ID，界面可据此播放飞牌和目标指示动画，不持有权威状态对象。
-	# 使用时完整声明目标；借刀杀人等角色语义牌可据此生成多段顺序指示线。
-	var requested_presentation_target_ids: Array[int] = _int_array(card_use_context.get("requested_target_ids", event.target_ids) as Array)
-	# 分阶段指示线；普通牌返回空数组并继续使用实际目标单段表现。
-	var presentation_indicator_stages: Array[Dictionary] = source_definition.get_presentation_indicator_stages(actor_id, requested_presentation_target_ids, event.target_ids) if source_definition != null else []
-	# 逐张材料展示牌面；有实体材料的转化牌按“材料牌面 + 逻辑牌标签”逐张呈现，不再额外绘制逻辑牌本身。
-	var presentation_faces: Array = card_use_context.get("presentation_faces", []) as Array
-	if presentation_faces.is_empty():
-		_request_card_presentation(card, actor_id, event.target_ids, "useCard", event.event_id, owns_discard_transfer, presentation_indicator_stages)
-	else:
-		for presentation_face_variant: Variant in presentation_faces:
-			# 单张材料的展示牌面；弃牌所有权一律为 false：
-			# 材料自身的 processing -> discard_pile 增量已被表现层判定为处理区收尾，
-			# 且展示载体 UID 与材料 UID 不同，无法也不应登记弃牌认领。
-			_emit_card_presentation(presentation_face_variant as Dictionary, actor_id, event.target_ids, "useCard", event.event_id, false, presentation_indicator_stages)
-	# 音频表现：声明使用后请求一次卡牌语音；与“打出”共用同一份音效，虚拟牌按实际结算定义取音。
-	request_card_voice(actor_id, card.definition_id, VOICE_PLAY_MODE_USE)
-	# 兼容扩展事件；现有独立技能仍可监听 card_used，新的源码级技能应优先监听真实 useCard 时机子事件。
-	_dispatch_rule_event(RuleEvent.new("card_used", actor_id, event.target_ids[0] if not event.target_ids.is_empty() else -1, {"card_uid":card.uid, "card_id":card.definition_id, "target_ids":event.target_ids.duplicate()}))
-	card_use_context["declared"] = true
-	_card_use_contexts[card_uid] = card_use_context
-
-
-## 在 lose 子事件内把全部实体材料移动到 processing；移动历史直接关联真实 lose 事件 ID。
-func _execute_use_card_lose_event(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 用牌材料服务；真实牌和多材料虚拟牌均由lose事件持有完整等待边界。
-	var material_service: RefCounted = preload("res://scripts/core/card_use_material_resolution_service.gd").new(self)
-	material_service.resolve(event, true)
+	_card_use_resolution_service._execute_card_use(actor_id, card, target_ids, material_card_uids, virtual_proxy, requested_target_ids, virtual_storage, presentation_faces, materials_already_moved)
 
 
 ## 在牌进入处理区并完成声明后派发 useCardBefore 与 useCardBegin；取消会保留材料收尾但跳过后续牌效。
 func _card_use_step_begin_lifecycle(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 当前使用牌 UID；用于取得跨全部目标共享的生命周期上下文。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 使用牌共享上下文；声明失败时仍按取消路径收尾处理区材料。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card_use_context.is_empty() or bool(card_use_context.get("lifecycle_started", false)):
-		return
-	# 使用牌时机数据；与后续 useCard0 至 useCard 保持相同标准字段。
-	var timing_data: Dictionary = _build_card_use_timing_data(card_uid)
-	card_use_context["lifecycle_started"] = true
-	_card_use_contexts[card_uid] = card_use_context
-	_run_card_lifecycle_timings(card_uid, -1, event.event_id, ["useCardBefore", "useCardBegin"], timing_data, true)
-
-## 安排 useCard0/useCard1/yingbian/useCard2/useCard 五组真实时机子事件。
-func _card_use_step_enqueue_use_timings(event: GameEvent, scheduler: EventScheduler) -> void:
-	card_use_event_service.enqueue_use_timings(scheduler, event, _execute_card_use_timing_event)
-
-
-## 逐目标触发顺序；无名杀会先让全部目标经过同一阶段，再进入下一阶段，不能对单个目标连续跑完四个时机。
-## 在全部全局时机结束后按最新目标数组逐次安排四组时机；每个子事件结束后重新读取动态目标。
-func _card_use_step_enqueue_target_timings(event: GameEvent, scheduler: EventScheduler) -> void:
-	# 当前使用牌 UID；用于读取唯一共享生命周期上下文。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 使用牌共享上下文；全局或上一目标时机都可调整目标数组，每次 redo 必须重新读取。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	event.target_ids.clear()
-	for target_id_variant: Variant in card_use_context.get("target_ids", event.context.get("target_ids", [])) as Array:
-		event.target_ids.append(int(target_id_variant))
-	# 当前逐目标阶段索引；范围0至3，达到数组长度表示四组时机均已结束。
-	var timing_stage_index: int = int(card_use_context.get("target_timing_stage_index", 0))
-	if timing_stage_index >= CardUseEventService.TARGET_TIMING_NAMES.size():
-		card_use_context.erase("target_timing_stage_index")
-		card_use_context.erase("target_timing_processed_ids")
-		_card_use_contexts[card_uid] = card_use_context
-		return
-	# 本阶段已经创建过时机的目标 ID；数组保留重复项，使同一角色在目标数组出现多次时按出现次数分别触发。
-	var processed_target_ids: Array = card_use_context.get("target_timing_processed_ids", []) as Array
-	# 本轮目标遍历副本；普通多目标按当前行动座次重排，借刀等具有位置语义的目标继续由规则服务保留原顺序。
-	var target_iteration_ids: Array[int] = event.target_ids.duplicate()
-	# 处理区实体；动态目标排序复用与动作提交相同的卡牌规则，缺失时保持共享数组现有顺序完成防御性收口。
-	var card: CardInstance = _find_processing_card(card_uid)
-	if card != null:
-		target_iteration_ids = card_rules.normalize_targets(int(card_use_context.get("actor_id", -1)), card, event.target_ids)
-	# 下一名未处理目标；按 noname getTriggerTarget 的计数语义比较当前目标数与已触发数，动态增删和重复目标都不依赖漂移下标。
-	var next_target_id: int = -1
-	for target_id: int in target_iteration_ids:
-		if processed_target_ids.count(target_id) < event.target_ids.count(target_id):
-			next_target_id = target_id
-			break
-	if next_target_id < 0:
-		card_use_context["target_timing_stage_index"] = timing_stage_index + 1
-		card_use_context["target_timing_processed_ids"] = []
-		_card_use_contexts[card_uid] = card_use_context
-		event.redo()
-		return
-	processed_target_ids.append(next_target_id)
-	card_use_context["target_timing_processed_ids"] = processed_target_ids
-	_card_use_contexts[card_uid] = card_use_context
-	# 当前稳定时机名称；只有全部当前目标完成后才会递增到下一阶段。
-	var timing_name: String = CardUseEventService.TARGET_TIMING_NAMES[timing_stage_index]
-	card_use_event_service.enqueue_target_timing(scheduler, event, timing_name, next_target_id, _execute_card_use_timing_event)
-	event.redo()
-
-
-## 安排唯一 contentBefore 子事件；卡牌定义可在该时机准备整牌共享数据。
-func _card_use_step_enqueue_content_before(event: GameEvent, scheduler: EventScheduler) -> void:
-	card_use_event_service.enqueue_content_before(scheduler, event, _execute_card_content_before_event)
+	_card_use_resolution_service._card_use_step_begin_lifecycle(event, _scheduler)
 
 
 ## 执行一个真实使用牌时机并把触发器修改写回 CardUseEvent 的共享可序列化上下文。
 func _execute_card_use_timing_event(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 时机稳定名称；由 CardUseEventService 按源码顺序写入。
-	var timing_name: String = str(event.context.get("timing_name", event.name))
-	# 原使用牌 UID；用于取得跨时机共享的目标排除、直击和自定义参数。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前使用牌共享上下文；全部时机只通过该字典交换可序列化规则字段。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card_use_context.is_empty():
-		event.abort("card_use_context_missing")
-		return
-	# 当前目标 ID；全局使用牌时机使用-1，逐目标时机在每次执行前重新校验角色仍在场。
-	var target_id: int = int(event.context.get("target_id", -1))
-	if target_id >= 0:
-		# 当前目标状态；死亡或离场目标结束自身时机，不影响其他目标继续。
-		var target: PlayerState = state.get_player(target_id)
-		if target == null or not target.alive or target.out_of_game:
-			event.cancel("target_out_of_game")
-			return
-	# 触发器可修改的数据副本；标准键与无名杀 excluded/directHit/customArgs 保持一一对应。
-	var timing_data: Dictionary = {
-		"card_uid":card_uid,
-		"card_id":str(card_use_context.get("card_definition_id", "")),
-		# 逻辑牌花色与颜色；与 _build_card_use_timing_data 保持同名同义，逐目标时机与使用牌时机读取同一份事实。
-		"card_suit":str(card_use_context.get("card_suit", "none")),
-		"card_color":str(card_use_context.get("card_color", "none")),
-		"target_ids":(card_use_context.get("target_ids", []) as Array).duplicate(),
-		"excluded_target_ids":(card_use_context.get("excluded_target_ids", []) as Array).duplicate(),
-		"direct_hit_target_ids":(card_use_context.get("direct_hit_target_ids", []) as Array).duplicate(),
-		"custom_args":(card_use_context.get("custom_args", {}) as Dictionary).duplicate(true),
-		"virtual_storage":(card_use_context.get("virtual_storage", {}) as Dictionary).duplicate(true),
-	}
-	# 同步规则事件；处理器仍使用 RuleEvent 端口，但生命周期、父子关系和暂停位置由当前 GameEvent 承载。
-	# 派发入口同步返回不代表处理器已全部结束；下方序列单独等待最终修改结果。
-	var rule_event: RuleEvent = RuleEvent.new(timing_name, int(card_use_context.get("actor_id", -1)), target_id, timing_data, int(card_use_context.get("actor_id", -1)))
-	rule_event.event_id = event.event_id
-	rule_event.parent_id = event.parent_id
-	# 时机派发与结果提交分为两步；可选技能尚未应答时不能提前复制目标或取消结果。
-	# 内容暂停只持有父主体，子牌可执行；结果提交后才释放。
-	var pause_token_id: int = event_scheduler.pause_registry.acquire("rule_content", event.event_id, "card_timing_children", false)
-	if run_rule_sequence([
-		Callable(self, "_dispatch_card_rule_timing").bind(rule_event),
-		Callable(self, "_apply_card_rule_timing").bind(card_uid, target_id, event.event_id),
-		Callable(self, "_release_card_content_sequence").bind(pause_token_id),
-	]) < 0:
-		event_scheduler.pause_registry.resolve(pause_token_id, "card_timing_unavailable")
+	_card_use_resolution_service._execute_card_use_timing_event(event, _scheduler)
 
 
 ## 派发使用牌修改窗口并保留原对象；结果步骤等待同一时机的全部触发器结束。
 ## 等待窗口必须在派发前登记：同步技能在派发过程中就会写入修改参数，只有此时窗口已可
 ## 从当前序列查到，这些写入才能同步落到事件数据，而不被随后的结果提交用派发前快照覆盖。
 func _dispatch_card_rule_timing(sequence: RuleStepSequence, rule_event: RuleEvent) -> void:
-	sequence.wait_for_timing(rule_event)
-	_dispatch_timing_service_event(rule_event)
+	_card_use_resolution_service._dispatch_card_rule_timing(sequence, rule_event)
 
 
 ## 提交异步修改窗口的最终结果；只修改仍存在的用牌上下文与运行时事件。
 func _apply_card_rule_timing(sequence: RuleStepSequence, card_uid: int, target_id: int, event_id: int) -> void:
-	# 等待完成的原规则事件；包含所有处理器的最终修改与终止原因。
-	var rule_event: RuleEvent = sequence.waiting_event
-	# 重新取得的共享上下文；暂停期间原牌可能因终局或换将边界被清理。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if rule_event == null or card_use_context.is_empty():
-		return
-	# 派发后的实时共享上下文；同步技能可能通过控制器辅助接口直接追加排除或直击目标，不能被派发前复制出的RuleEvent旧数组覆盖。
-	var live_card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	# 触发器输出；目标数组以RuleEvent为准，排除与直击属于可叠加集合，需与同步辅助接口写入的实时结果稳定合并。
-	card_use_context["target_ids"] = (rule_event.data.get("target_ids", card_use_context.get("target_ids", [])) as Array).duplicate()
-	card_use_context["excluded_target_ids"] = _merge_unique_int_arrays(rule_event.data.get("excluded_target_ids", []) as Array, live_card_use_context.get("excluded_target_ids", []) as Array)
-	card_use_context["direct_hit_target_ids"] = _merge_unique_int_arrays(rule_event.data.get("direct_hit_target_ids", []) as Array, live_card_use_context.get("direct_hit_target_ids", []) as Array)
-	card_use_context["custom_args"] = (rule_event.data.get("custom_args", card_use_context.get("custom_args", {})) as Dictionary).duplicate(true)
-	if rule_event.cancelled or rule_event.neutralized:
-		if target_id >= 0:
-			# 已排除目标数组；当前目标只追加一次，后续 content 据此跳过牌效。
-			var excluded_target_ids: Array = card_use_context.get("excluded_target_ids", []) as Array
-			if not excluded_target_ids.has(target_id):
-				excluded_target_ids.append(target_id)
-			card_use_context["excluded_target_ids"] = excluded_target_ids
-		else:
-			card_use_context["cancelled"] = true
-			card_use_context["cancel_reason"] = rule_event.termination_reason
-	_card_use_contexts[card_uid] = card_use_context
-	event_scheduler.apply_rule_event_result(event_id, rule_event)
-
-
-## 执行唯一 contentBefore 边界；整牌内容组件可通过共享 custom_args 读取前置触发器结果。
-func _execute_card_content_before_event(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 使用牌共享上下文；结果保留最终目标与三组可修改规则字段供回放检查。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前使用牌共享上下文；contentBefore 只导出深拷贝，不向子事件暴露可变引用。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	event.result = {
-		"target_ids":(card_use_context.get("target_ids", []) as Array).duplicate(),
-		"excluded_target_ids":(card_use_context.get("excluded_target_ids", []) as Array).duplicate(),
-		"direct_hit_target_ids":(card_use_context.get("direct_hit_target_ids", []) as Array).duplicate(),
-		"custom_args":(card_use_context.get("custom_args", {}) as Dictionary).duplicate(true),
-	}
-
-
-## 效果执行器返回的结束区域；装备与延时锦囊已在执行器中完成移动，多目标牌由活动游标负责最终收尾。
-## 逐次安排目标 content；每个目标效果都是可暂停子事件，父事件通过 redo 等待并继续下一目标。
-func _card_use_step_resolve_content(event: GameEvent, scheduler: EventScheduler) -> void:
-	# 当前使用牌 UID；全部异步恢复均以实体材料 UID 找回唯一生命周期。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前使用牌共享上下文；目标、终点和内容初始化标记均从这里恢复。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card_use_context.is_empty():
-		event.abort("card_use_context_missing")
-		return
-	if bool(card_use_context.get("cancelled", false)):
-		card_use_context["destination"] = "discard"
-		card_use_context["content_complete"] = true
-		_card_use_contexts[card_uid] = card_use_context
-		return
-	# 处理区实体；材料提前离开表示效果已被其他规则接管，父事件只完成后置时机而不重复移动。
-	var card: CardInstance = _find_processing_card(card_uid)
-	if card == null:
-		card_use_context["destination"] = "consumed"
-		card_use_context["content_complete"] = true
-		_card_use_contexts[card_uid] = card_use_context
-		return
-	# 最新卡牌定义；目标分流只读取卡牌源码声明的 resolution_mode。
-	var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-	# 当前最终目标数组；使用牌时机可能增删目标，因此不能继续读取动作提交时的旧副本。
-	var resolved_target_ids: Array[int] = []
-	for target_id_variant: Variant in card_use_context.get("target_ids", []) as Array:
-		resolved_target_ids.append(int(target_id_variant))
-	if _uses_active_target_resolution(definition, resolved_target_ids):
-		if not bool(card_use_context.get("effect_initialized", false)):
-			card_use_context["effect_initialized"] = true
-			_card_use_contexts[card_uid] = card_use_context
-			_begin_active_card_resolution(card, int(card_use_context.get("actor_id", -1)), resolved_target_ids, event.event_id)
-			if has_pending_card_choice():
-				event.redo()
-				return
-		# 活动逐目标上下文；不存在表示外部规则已经完整接管并结束牌效。
-		var resolution_context: Dictionary = _active_card_resolutions.get(card_uid, {}) as Dictionary
-		if resolution_context.is_empty():
-			card_use_context["destination"] = "discard"
-			card_use_context["content_complete"] = true
-			_card_use_contexts[card_uid] = card_use_context
-			return
-		# 前置生命周期独占一次原生步骤；结束后才允许声明目标content。
-		if bool(resolution_context.get("target_content_pending", false)):
-			# 已锁定目标；仅在本次Before/Begin结束后重新检查有效性和排除状态。
-			var prepared_target_id: int = int(resolution_context.get("current_target_id", -1))
-			resolution_context["target_content_pending"] = false
-			_active_card_resolutions[card_uid] = resolution_context
-			# 当前目标状态；前置窗口允许死亡、离场或移除目标。
-			var prepared_target: PlayerState = state.get_player(prepared_target_id)
-			if prepared_target != null and prepared_target.alive and not prepared_target.out_of_game and not (card_use_context.get("excluded_target_ids", []) as Array).has(prepared_target_id):
-				card_use_event_service.enqueue_target_content(scheduler, event, prepared_target_id, _execute_card_content_event)
-			else:
-				resolution_context["current_target_id"] = -1
-				_active_card_resolutions[card_uid] = resolution_context
-			event.redo()
-			return
-		# 下一目标游标；每创建一个 content 子事件前立即递增，选择恢复不会重复进入同一目标。
-		var target_index: int = int(resolution_context.get("target_index", 0))
-		# 活动目标数组；保留初始化时的稳定行动顺序和重复出现次数。
-		var target_ids: Array = resolution_context.get("target_ids", []) as Array
-		if target_index >= target_ids.size():
-			_active_card_resolutions.erase(card_uid)
-			card_use_context["destination"] = "discard"
-			card_use_context["content_complete"] = true
-			_card_use_contexts[card_uid] = card_use_context
-			return
-		# 当前准备创建 content 的目标 ID；读取后立即推进游标以保证异步幂等。
-		var target_id: int = int(target_ids[target_index])
-		resolution_context["target_index"] = target_index + 1
-		resolution_context["current_target_id"] = target_id
-		_active_card_resolutions[card_uid] = resolution_context
-		# 死亡、离场目标不创建虚假的 content 事件，并派发 Omitted 表示主体未执行。
-		var target: PlayerState = state.get_player(target_id)
-		if target == null or not target.alive:
-			_emit_rule_timing("useCardToOmitted", int(card_use_context.get("actor_id", -1)), int(card_use_context.get("actor_id", -1)), target_id, _build_card_use_timing_data(card_uid, target_id), event.event_id)
-			resolution_context["current_target_id"] = -1
-			_active_card_resolutions[card_uid] = resolution_context
-			event.redo()
-			return
-		# 已排除目标；Excluded 与 Omitted 分开记录，便于技能判断是规则排除还是角色离场。
-		if (card_use_context.get("excluded_target_ids", []) as Array).has(target_id):
-			_emit_rule_timing("useCardToExcluded", int(card_use_context.get("actor_id", -1)), int(card_use_context.get("actor_id", -1)), target_id, _build_card_use_timing_data(card_uid, target_id), event.event_id)
-			resolution_context["current_target_id"] = -1
-			_active_card_resolutions[card_uid] = resolution_context
-			event.redo()
-			return
-		# 只登记Before/Begin，不预先把后续主体放进可运行子队列。
-		resolution_context["target_content_pending"] = true
-		_active_card_resolutions[card_uid] = resolution_context
-		_begin_card_target_lifecycle(card_uid, target_id, event.event_id)
-		event.redo()
-		return
-	if not bool(card_use_context.get("whole_content_enqueued", false)):
-		card_use_context["whole_content_enqueued"] = true
-		_card_use_contexts[card_uid] = card_use_context
-		card_use_event_service.enqueue_target_content(scheduler, event, -1, _execute_card_content_event)
-		event.redo()
-
-
-## 执行单个目标或整牌 content；出现响应/选择时仅暂停本 content 子事件，不推进父 CardUseEvent。
-func _execute_card_content_event(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 当前实体牌 UID；用于取得处理区对象与活动目标共享参数。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前处理区实体；离开处理区后不能重复执行原牌内容。
-	var card: CardInstance = _find_processing_card(card_uid)
-	# 当前使用牌共享上下文；整牌内容从这里读取最终目标与使用者。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card == null or card_use_context.is_empty():
-		event.cancel("processing_card_missing")
-		return
-	# 当前目标 ID；-1表示五谷、装备或延时锦囊等整牌内容。
-	var target_id: int = int(event.context.get("target_id", -1))
-	# 前置生命周期可能在本子事件排队期间异步取消；牌效执行前必须重新检查最终排除结果。
-	if target_id >= 0 and (card_use_context.get("excluded_target_ids", []) as Array).has(target_id):
-		_complete_active_card_target(card_uid)
-		event.cancel("target_lifecycle_cancelled")
-		return
-	if target_id < 0 and bool(card_use_context.get("content_complete", false)):
-		# 整牌异步效果已经由恢复回调完成；content 事件恢复时只读取最终区域，禁止再次执行亮牌、选择或其他一次性效果。
-		event.result = {"target_ids":(card_use_context.get("target_ids", []) as Array).duplicate(), "destination":str(card_use_context.get("destination", "discard"))}
-		return
-	# 牌效中的回复、伤害、摸牌与选择会创建独立规则序列；暂停当前content事件直至这些子序列完成。
-	var pause_token_id: int = event_scheduler.pause_registry.acquire("card_content", event.event_id, "card_effect_children", false)
-	var steps: Array[Callable] = [
-		Callable(self, "_resolve_card_content_sequence").bind(event),
-		Callable(self, "_finish_card_content_sequence").bind(event),
-		Callable(self, "_release_card_content_sequence").bind(pause_token_id),
-	]
-	if run_rule_sequence(steps, {"sequence_kind":"card_content", "card_uid":card_uid, "target_id":target_id, "event_id":event.event_id}) < 0:
-		event_scheduler.pause_registry.resolve(pause_token_id, "card_content_sequence_unavailable")
+	_card_use_resolution_service._apply_card_rule_timing(sequence, card_uid, target_id, event_id)
 
 
 ## 执行牌效主体；新建规则序列会先于下一个父内容步骤完成。
 func _resolve_card_content_sequence(sequence: RuleStepSequence, event: GameEvent) -> void:
-	# 原使用牌 UID；响应恢复与换将边界均通过稳定身份复核。
-	var card_uid: int = int(sequence.context.card_uid)
-	# 当前处理区实体；异步等待期间已离区时，不重新执行牌效。
-	var card: CardInstance = _find_processing_card(card_uid)
-	# 使用牌共享上下文；空上下文表示父牌生命周期已被终止清理。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card == null or card_use_context.is_empty():
-		event.cancel("processing_card_missing")
-		sequence.finish()
-		return
-	# 当前目标 ID；-1表示一次处理整张牌的完整目标数组。
-	var target_id: int = int(sequence.context.target_id)
-	if target_id >= 0 and _active_card_resolutions.has(card_uid):
-		# 当前逐目标参数；保存牌属性、伤害量和卡牌定义扩展上下文。
-		var resolution_context: Dictionary = _active_card_resolutions[card_uid] as Dictionary
-		sequence.context["destination"] = effect_resolver.resolve_target(card, int(resolution_context.get("actor_id", -1)), target_id, resolution_context)
-		return
-	# 整牌目标顺序；装备、延时牌与五谷等效果只执行一次。
-	var whole_targets: Array[int] = []
-	for target_id_variant: Variant in card_use_context.get("target_ids", []) as Array:
-		whole_targets.append(int(target_id_variant))
-	sequence.context["whole_target_ids"] = whole_targets
-	sequence.context["destination"] = effect_resolver.resolve(card, int(card_use_context.get("actor_id", -1)), whole_targets)
+	_card_use_resolution_service._resolve_card_content_sequence(sequence, event)
 
 
 ## 子牌效序列完成后提交content结果、目标生命周期及父事件暂停释放。
 func _finish_card_content_sequence(sequence: RuleStepSequence, event: GameEvent) -> void:
-	# 当前处理区牌；牌效可能在其子流程中已经由专用恢复入口完成整牌收尾。
-	var card_uid: int = int(sequence.context.card_uid)
-	# 当前目标 ID；逐目标After只由同步完整目标或响应恢复入口之一提交。
-	var target_id: int = int(sequence.context.target_id)
-	# 效果目的地；pending表示卡牌专用恢复入口仍负责目标完成。
-	var destination: String = str(sequence.context.get("destination", "discard"))
-	# 当前共享上下文；专用异步恢复可能已经写入最终目的地与完成标记。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if target_id >= 0:
-		if destination != "pending" and _active_card_resolutions.has(card_uid):
-			# 活动目标游标；生命周期完成后清除当前目标，父Use事件方可进入下一目标。
-			var resolution_context: Dictionary = _active_card_resolutions[card_uid] as Dictionary
-			_finish_card_target_lifecycle(card_uid, target_id, event.event_id)
-			resolution_context["current_target_id"] = -1
-			_active_card_resolutions[card_uid] = resolution_context
-		event.result = {"target_id":target_id, "destination":destination}
-	else:
-		# 整牌目标与最终区域；异步选择已提交结果时以共享上下文为权威。
-		var whole_targets: Array = card_use_context.get("target_ids", []) as Array
-		if bool(card_use_context.get("content_complete", false)):
-			destination = str(card_use_context.get("destination", destination))
-		elif destination != "pending":
-			card_use_context["destination"] = destination
-			card_use_context["content_complete"] = true
-			_card_use_contexts[card_uid] = card_use_context
-		event.result = {"target_ids":whole_targets.duplicate(), "destination":destination}
+	_card_use_resolution_service._finish_card_content_sequence(sequence, event)
 
 
 ## 所有牌效、目标After及其子技能都完成后释放content子事件。
 func _release_card_content_sequence(_sequence: RuleStepSequence, pause_token_id: int) -> void:
-	if event_scheduler != null and event_scheduler.pause_registry != null:
-		event_scheduler.pause_registry.resolve(pause_token_id, "card_effect_children_complete")
-
-
-## 在全部 content 子事件完成后安排唯一 contentAfter，禁止响应恢复路径重复创建。
-func _card_use_step_enqueue_content_after(event: GameEvent, scheduler: EventScheduler) -> void:
-	# 使用牌最终区域；正常效果已在上一阶段写入，缺失时按处理区牌的默认弃置语义收口。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前使用牌共享上下文；最终区域和后置状态只从该生命周期读取。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	# 最终区域名称；pending 防御性回退为默认 discard，避免处理区实体永久滞留。
-	var destination: String = str(card_use_context.get("destination", "discard"))
-	if destination == "pending":
-		destination = "discard"
-		card_use_context["destination"] = destination
-		_card_use_contexts[card_uid] = card_use_context
-	card_use_event_service.enqueue_content_after(scheduler, event, _execute_card_content_after_event, destination)
-
-
-## 写入唯一 contentAfter 结果；该子事件到达即证明全部同步效果与选择 token 已完成。
-func _execute_card_content_after_event(event: GameEvent, _scheduler: EventScheduler) -> void:
-	event.result = {"destination":str(event.context.get("destination", "discard")), "card_uid":int(event.context.get("card_uid", -1))}
+	_card_use_resolution_service._release_card_content_sequence(_sequence, pause_token_id)
 
 
 ## 在全部目标内容和 contentAfter 完成后派发 useCardEnd 与 useCardAfter；被取消的整牌改派 useCardCancelled。
 func _card_use_step_finish_lifecycle(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 当前使用牌 UID；生命周期尾部只允许执行一次。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 使用牌共享上下文；后置弃牌尚未执行，因此材料仍可通过 UID 关联处理区记录。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	if card_use_context.is_empty() or bool(card_use_context.get("lifecycle_finished", false)):
-		return
-	# 结束窗口数据；取消理由沿用前置窗口结果，材料收尾仍由CardUseEvent.after负责。
-	var timing_data: Dictionary = _build_card_use_timing_data(card_uid)
-	card_use_context["lifecycle_finished"] = true
-	_card_use_contexts[card_uid] = card_use_context
-	if bool(card_use_context.get("cancelled", false)):
-		timing_data["reason"] = str(card_use_context.get("cancel_reason", "cancelled"))
-		_run_card_lifecycle_timings(card_uid, -1, event.event_id, ["useCardCancelled"], timing_data)
-	else:
-		_run_card_lifecycle_timings(card_uid, -1, event.event_id, ["useCardEnd", "useCardAfter"], timing_data)
-
-## CardUseEvent 主体最后一步：把默认弃牌放入 after 队列，其他终点只清理共享上下文。
-func _card_use_step_prepare_after(event: GameEvent, scheduler: EventScheduler) -> void:
-	# 使用牌最终区域；只有仍在 processing 且终点为 discard 时创建 orderingDiscard。
-	var card_uid: int = int(event.context.get("card_uid", -1))
-	# 当前使用牌共享上下文；父事件结果在清理字典前从这里复制。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	# 最终区域名称；只有 discard 需要 after 回收，其他区域已由牌效移动完成。
-	var destination: String = str(card_use_context.get("destination", "discard"))
-	# 已展开的原物理材料来自消费结果，包含虚拟装备拆组后的全部实体。
-	event.context["material_card_uids"] = (card_use_context.get("material_card_uids", event.context.get("material_card_uids", [])) as Array).duplicate()
-	event.card_uids.assign(event.context.material_card_uids as Array)
-	event.card["material_card_uids"] = event.card_uids.duplicate()
-	if destination == "discard" and _find_processing_card(card_uid) != null:
-		card_use_event_service.enqueue_ordering_discard(scheduler, event, _execute_ordering_discard_event)
-	else:
-		_active_card_resolutions.erase(card_uid)
-		_card_use_contexts.erase(card_uid)
-	event.result = {
-		"destination":destination,
-		"target_ids":(card_use_context.get("target_ids", []) as Array).duplicate(),
-		"excluded_target_ids":(card_use_context.get("excluded_target_ids", []) as Array).duplicate(),
-		"direct_hit_target_ids":(card_use_context.get("direct_hit_target_ids", []) as Array).duplicate(),
-		"custom_args":(card_use_context.get("custom_args", {}) as Dictionary).duplicate(true),
-	}
-
-
-## orderingDiscard 内容：创建真实 cardsDiscard 子事件；父 CardUseEvent 保持在 after 队列直到移动完成。
-func _execute_ordering_discard_event(event: GameEvent, scheduler: EventScheduler) -> void:
-	# cardsDiscard 上下文；材料 UID 与原 CardUseEvent ID 可供移动历史和回放建立完整关联。
-	var discard_context: Dictionary = event.context.duplicate(true)
-	discard_context["from_zone"] = "processing"
-	discard_context["to_zone"] = "discard_pile"
-	discard_context["reason"] = "ordering_discard"
-	scheduler.create_child(event.event_id, "cardsDiscard", "card_move", [_execute_cards_discard_event], discard_context)
-
-
-## cardsDiscard 内容：把仍在处理区的原使用牌移动到弃牌堆，并清理该牌全部运行时游标与暂停索引。
-func _execute_cards_discard_event(event: GameEvent, _scheduler: EventScheduler) -> void:
-	# 材料回收服务；父牌after队列必须等待逐张弃牌及所有后置通知结束。
-	var material_service: RefCounted = preload("res://scripts/core/card_use_material_resolution_service.gd").new(self)
-	material_service.resolve(event, false)
+	_card_use_resolution_service._card_use_step_finish_lifecycle(event, _scheduler)
 
 
 ## 返回当前使用牌是否对指定目标具有 directHit；响应与无懈查询只读该标记，不修改事件游标。
 func is_card_target_direct_hit(card_uid: int, target_id: int) -> bool:
-	# 当前 CardUseEvent 共享上下文；不存在时表示响应牌或兼容调用没有直击语义。
-	var card_use_context: Dictionary = _card_use_contexts.get(card_uid, {}) as Dictionary
-	return (card_use_context.get("direct_hit_target_ids", []) as Array).has(target_id)
+	return _card_use_resolution_service.is_card_target_direct_hit(card_uid, target_id)
 
 
 ## 返回指定响应者是否被父使用牌的直击集合禁止响应；父牌UID缺失时保持普通响应规则。
 func is_response_blocked_by_direct_hit(responder_id: int, context: Dictionary) -> bool:
-	# 响应父牌UID；所有标准【杀】、决斗、群体锦囊与装备响应上下文均使用此稳定字段。
-	var parent_card_uid: int = int(context.get("parent_card_uid", -1))
-	return parent_card_uid >= 0 and is_card_target_direct_hit(parent_card_uid, responder_id)
+	return _card_use_resolution_service.is_response_blocked_by_direct_hit(responder_id, context)
 
 
 ## 执行铁索连环等允许重铸的牌：弃置该牌并摸一张牌。
@@ -14161,6 +8349,11 @@ func _enter_discard_phase(player_id: int, change_completed: bool = false) -> voi
 	if has_acquired_opportunity_permanent_phase_skip(player_id, "discard"):
 		skip_current_main_phase(player_id, "discard", "opportunity_permanent_skip")
 		return
+	# 提前标记跳过时不创建阶段实例，等 Skipped 子内容全部完成后才交接。
+	var player: PlayerState = state.get_player(player_id)
+	if player != null and bool(player.skipped_phases.get("discard", false)):
+		_run_phase_notification("phaseDiscardSkipped", player_id, {"turn_number":state.turn_number}, Callable(self, "_finish_turn").bind(player_id))
+		return
 	_begin_phase_lifecycle("phaseDiscard", player_id, {"turn_number":state.turn_number}, _current_turn_event_id, Callable(self, "_continue_turn_after_discard_phase_begin").bind(player_id), Callable(self, "_finish_turn").bind(player_id))
 
 
@@ -14182,10 +8375,8 @@ func _continue_turn_after_discard_phase_begin(player_id: int) -> void:
 	if player == null or not player.alive:
 		_advance_after_current_player_death(player_id)
 		return
-	# 计入上限的手牌张数；被技能声明为“不计入手牌上限”的牌先从总数中扣除（【悬壶】的【桃】）。
-	var counted_hand_size: int = maxi(player.hand.size() - count_hand_limit_exempt_cards(player_id), 0)
-	# 需要弃置的手牌数；体力为负时手牌上限按0处理。
-	var discard_count: int = maxi(counted_hand_size - player.get_hand_limit(), 0)
+	# 阶段主体已扣除不计入上限的牌并等待数量修正，不能在此覆盖修改结果。
+	var discard_count: int = PHASE_LIFECYCLE_SERVICE_SCRIPT.discard_count_for(_started_phase_lifecycles, player)
 	if discard_count > 0:
 		# 自身手牌候选；选择者就是牌的所有者，因此全部展示正面。
 		var candidates: Array[Dictionary] = _build_player_zone_candidates(player_id, player_id, true, false, false)
@@ -14779,489 +8970,73 @@ func resolve_death_reward(killer_id: int, victim_id: int, mode_id: String = "") 
 
 ## 在单名敌人的死亡与父级目标尾部全部完成后恢复原流程；若死者正处于自己的回合，则按普通死亡中断转交下名存活角色。
 func _finish_conquest_enemy_defeat(context: Dictionary) -> void:
-	if state == null or state.game_over or conquest_mode == null:
-		return
-	# 本次已经完成退场的敌方稳定ID；只用于判断是否需要中断其自身回合，不承担层完成判定。
-	var defeated_enemy_id: int = int(context.get("defeated_enemy_id", -1))
-	if state.current_player_id == defeated_enemy_id:
-		_advance_after_current_player_death(defeated_enemy_id, int(context.get("defeated_character_generation", -1)))
-		return
-	# 非当前角色阵亡不改变原阶段与父牌游标；统一结算管线会在本续接返回后继续排空外层事件。
-	_emit_state()
+	_conquest_encounter_service._finish_conquest_enemy_defeat(context)
 
 
 ## 在旧角色死亡、弃牌移动和伤害来源尾部全部结束后冻结旧回合，并等待表现层完成弃牌动画。
 func _begin_conquest_enemy_replacement(context: Dictionary) -> void:
-	if state == null or state.game_over or conquest_mode == null or _conquest_replacement_transition_active:
-		return
-	# 旧回合阶段；机缘完成后仍要依据击杀者所在回合决定继续出牌或直接换回玩家。
-	var resume_phase: String = state.current_phase
-	# 旧阶段游标；额外阶段或阶段中击杀恢复时必须保留，不能把玩家强制跳到新的回合起点。
-	var resume_phase_index: int = state.phase_index
-	var replacement_context: Dictionary = context.duplicate(true)
-	replacement_context["resume_phase"] = resume_phase
-	replacement_context["resume_phase_index"] = resume_phase_index
-	# 直接规则或开发者效果可能在空闲出牌输入中清层；该输入不属于父内容，转场开始时正常关闭。
-	_cancel_active_play_choice("conquest_replacement")
-	_conquest_replacement_transition_active = true
-	state.current_phase = "conquest_replacing"
-	_emit_state()
-	# 本等待不申请 GameplayPauseService；弃牌飞向弃牌堆的 Tween 与伤害反馈必须持续播放。
-	if conquest_enemy_replacement_opportunity_delay_seconds <= 0.0 or game_flow_pacer == null:
-		_complete_conquest_enemy_replacement(replacement_context)
-		return
-	game_flow_pacer.schedule(CONQUEST_REPLACEMENT_OPPORTUNITY_TASK_KEY, conquest_enemy_replacement_opportunity_delay_seconds, Callable(self, "_complete_conquest_enemy_replacement").bind(replacement_context), false)
+	_conquest_encounter_service._begin_conquest_enemy_replacement(context)
 
 
 ## 在弃牌表现等待结束后为整组敌方创建下一层武将；此时旧伤害事件已经排空，新技能不会接收上一层角色的受伤时机。
 func _complete_conquest_enemy_replacement(context: Dictionary) -> void:
-	if state == null or state.game_over or conquest_mode == null or not _conquest_replacement_transition_active:
-		_cancel_conquest_replacement_opportunity_preview()
-		return
-	# 本层全部敌方稳定ID；层结算始终整组处理，单人局自然退化为只含一名敌人的数组。
-	var enemy_ids: Array[int] = conquest_mode.get_enemy_ids()
-	if enemy_ids.is_empty() or not conquest_mode.is_current_level_cleared():
-		_cancel_conquest_replacement_opportunity_preview()
-		return
-	# 可选武将全集；整组预选阶段只保存稳定ID，全部敌人均能取得新武将后才真正修改关卡与角色状态。
-	var character_ids: Array[String] = GameDatabase.get_selectable_character_ids()
-	# 玩家方当前武将占用集合；阵亡玩家会在本层切换后以原武将复活，因此同样必须排除。
-	var occupied_character_ids: Array[String] = []
-	for occupied_player: PlayerState in state.players:
-		if occupied_player != null and not enemy_ids.has(occupied_player.player_id) and not occupied_player.character_id.is_empty() and not occupied_character_ids.has(occupied_player.character_id):
-			occupied_character_ids.append(occupied_player.character_id)
-	# 每名敌人下一层武将预选映射；键为稳定ID字符串，保证网络与测试序列化形式一致。
-	var next_character_ids_by_enemy: Dictionary = {}
-	for enemy_id: int in enemy_ids:
-		# 当前已阵亡敌方实体；缺失实体会破坏整层原子性，因此在任何关卡写入发生前统一取消。
-		var defeated_enemy: PlayerState = state.get_player(enemy_id)
-		if defeated_enemy == null:
-			_cancel_conquest_replacement_opportunity_preview()
-			return
-		# 当前敌人的下一层武将；排除其自身旧武将、所有玩家武将与本轮已经为其他敌人选中的武将。
-		var next_character_id: String = conquest_mode.choose_replacement_character(defeated_enemy.character_id, character_ids, occupied_character_ids)
-		if next_character_id.is_empty():
-			_check_game_over()
-			_cancel_conquest_replacement_opportunity_preview()
-			return
-		next_character_ids_by_enemy[str(enemy_id)] = next_character_id
-		occupied_character_ids.append(next_character_id)
-	# 关卡只在整组武将预选成功后提升一次；固定机缘同样只追加一次并写入全体敌方共享历史。
-	var new_level: int = conquest_mode.advance_level()
-	# 本层新增的固定机缘；先写入全体敌方历史，使每名下一层武将应用基础属性时读取同一完整累计结果。
-	var newly_awarded_fixed_opportunity_ids: Array[String] = conquest_mode.award_fixed_opportunities_through_current_level()
-	_record_conquest_enemy_opportunities(newly_awarded_fixed_opportunity_ids)
-	# 换层规则根；所有敌人入场、装备、补摸和玩家复活均为其顺序子内容。
-	var steps: Array[Callable] = []
-	for enemy_id: int in enemy_ids:
-		steps.append(_initialize_conquest_enemy_entry.bind(enemy_id, str(next_character_ids_by_enemy.get(str(enemy_id), ""))))
-		steps.append(_equip_conquest_enemy_step.bind(enemy_id))
-		steps.append(_draw_conquest_enemy_entry.bind(enemy_id, new_level))
-	steps.append(func(_sequence: RuleStepSequence) -> void: _revive_dead_conquest_players_for_new_level(new_level))
-	steps.append(func(_sequence: RuleStepSequence) -> void: _begin_conquest_replacement_opportunity(context))
-	run_rule_sequence(steps, {"sequence_kind":"conquest_entry", "entry_generations":{}})
-
-
-## 原敌方完成换将与基础属性复位后锁定本次入场代次，不同时启动装备与补摸。
-func _initialize_conquest_enemy_entry(sequence: RuleStepSequence, enemy_id: int, next_character_id: String) -> void:
-	# 当前敌方；预选阶段已经确认实体存在，终局或移除时本项安全跳过。
-	var enemy: PlayerState = state.get_player(enemy_id)
-	if enemy == null:
-		return
-	_apply_character(enemy, next_character_id, true)
-	enemy.hp = enemy.max_hp
-	enemy.shield = 0
-	enemy.alive = true
-	enemy.dying = false
-	enemy.death_confirmed = false
-	enemy.chained = false
-	enemy.face_down = false
-	enemy.skipped_phases.clear()
-	enemy.slash_count = 0
-	enemy.wine_used = false
-	enemy.wine_bonus = 0
-	enemy.wooden_ox_used = false
-	# 新武将先完成存活与基础状态初始化，再安装固有和关卡技能；获得技能入口会拒绝死亡角色，顺序不能颠倒。
-	_reinstall_character_skills_for_player(enemy)
-	# 技能关卡奖励只会在本层首次调用时新增，目录历史会同步到全体敌人；每名入场者随后都按完整历史安装技能。
-	_restore_conquest_enemy_skills(enemy)
-	sequence.context.entry_generations[str(enemy_id)] = enemy.character_generation
-
-
-## 当前敌方原入场武将保持有效时才开始装备授予；规则根等待整个装备内容结束。
-func _equip_conquest_enemy_step(sequence: RuleStepSequence, enemy_id: int) -> void:
-	# 入场原角色；装备子时机换将后不处理替换武将。
-	var enemy: PlayerState = state.get_player(enemy_id)
-	if enemy != null and enemy.character_generation == int(sequence.context.entry_generations.get(str(enemy_id), -1)):
-		_equip_conquest_enemy_from_piles(enemy_id)
-
-
-## 装备全部结束后才补摸原入场手牌；基础4张与关卡加成保持既有定义。
-func _draw_conquest_enemy_entry(sequence: RuleStepSequence, enemy_id: int, new_level: int) -> void:
-	# 原入场角色；死亡或换将后不向新角色补发旧收益。
-	var enemy: PlayerState = state.get_player(enemy_id)
-	if enemy == null or not enemy.alive or enemy.out_of_game or enemy.character_generation != int(sequence.context.entry_generations.get(str(enemy_id), -1)):
-		return
-	# 原有入场摸牌量；数值仍由模式常量与历史机缘计算。
-	var entry_draw_count: int = ConquestModeService.REPLACEMENT_DRAW_COUNT + conquest_mode.get_initial_hand_bonus()
-	draw(enemy_id, entry_draw_count)
-	add_log("%s以【%s】进入第%d关，体力补至%d并摸%d张牌。" % [enemy.display_name, GameDatabase.resolve_character_name(enemy.character_id), new_level, enemy.max_hp, entry_draw_count])
-
-
-
-## 进入新一关时复活全部已阵亡的玩家方角色并使其回到游戏初始状态；仅在仍有存活玩家令对局延续到新一关时存在此类角色。
-## “游戏初始状态”指：保留开局武将并重装全新固有技能实例（限定技等内部状态归零）、机缘历史重置为本难度开局机缘、
-## 局内获得与临时技能全部移除、体力回满至初始上限、复活次数恢复难度初始值、重新摸取开局数量的起始手牌。
-## 复活发生在敌方新武将入场之后、本关全体机缘选择之前，因此复活者照常参与该次投票或各自选择。
-## 单人局玩家阵亡即终局，本函数在单人局中自然不产生任何效果；击杀统计等终局结算数据不属于玩法状态，保持累计。
-func _revive_dead_conquest_players_for_new_level(new_level: int) -> void:
-	if state == null or state.game_over or conquest_mode == null:
-		return
-	# 本次实际阵亡身份快照；每名角色的清理、复位与补摸按顺序等待。
-	var steps: Array[Callable] = []
-	for conquest_player_id: int in conquest_mode.get_player_ids():
-		# 原阵亡角色；活着的同伴不进入复位流程。
-		var fallen_player: PlayerState = state.get_player(conquest_player_id)
-		if fallen_player == null or fallen_player.alive:
-			continue
-		steps.append(_clear_conquest_revival_cards.bind(conquest_player_id, fallen_player.character_generation))
-		steps.append(_reset_conquest_revived_player.bind(conquest_player_id, fallen_player.character_generation, new_level))
-	run_rule_sequence(steps, {"sequence_kind":"conquest_revival"})
-
-
-## 清理本次复活的原区域快照；取消保留源事实，不提前pop实体或清空数组。
-func _clear_conquest_revival_cards(_sequence: RuleStepSequence, conquest_player_id: int, generation: int) -> void:
-	# 原角色当前状态；已经复活或换将就不再消费旧请求。
-	var fallen_player: PlayerState = state.get_player(conquest_player_id)
-	if fallen_player != null and not fallen_player.alive and fallen_player.character_generation == generation:
-		_discard_all_conquest_player_cards(fallen_player)
-
-
-## 区域清理完整结束后复位原阵亡角色，起始摸牌仍作为本步骤的子内容等待。
-func _reset_conquest_revived_player(_sequence: RuleStepSequence, conquest_player_id: int, generation: int, new_level: int) -> void:
-	# 待复位原角色；子窗口换将后不能重置新武将。
-	var fallen_player: PlayerState = state.get_player(conquest_player_id)
-	if fallen_player == null or fallen_player.alive or fallen_player.character_generation != generation:
-		return
-	# 机缘历史重置为本难度开局机缘；通用效果缓存与公开快照缓存均通过首尾哨兵自动识别整体替换。
-	fallen_player.acquired_opportunity_ids = conquest_mode.get_player_starting_opportunity_ids()
-	# 局内获得与临时技能记录清空；随后的固有技能重装会先卸载全部旧运行时实例，包括机缘获得技能。
-	fallen_player.acquired_skills.clear()
-	fallen_player.temporary_skills.clear()
-	fallen_player.hand_limit_bonus = 0
-	# 重装武将固有技能；创建全新实例使限定技已用标记等跨回合内部状态回到开局值。
-	_reinstall_character_skills_for_player(fallen_player)
-	# 存活与回合规则状态复位；身份在过关斩将中开局即明置，保持公开不变。
-	fallen_player.alive = true
-	fallen_player.dying = false
-	fallen_player.death_confirmed = false
-	fallen_player.out_of_game = false
-	fallen_player.out_of_game_until_round = -1
-	fallen_player.chained = false
-	# 复活复位沿用既有正面状态；声明「武将牌始终背面向上」的武将保持背面。
-	# 本流程在复位之前已经重装武将技能（见上方 _reinstall_character_skills_for_player），因此这里能读到正确的锁定结论。
-	if not is_face_down_locked(fallen_player.player_id):
-		fallen_player.face_down = false
-	fallen_player.non_locked_skills_disabled = false
-	fallen_player.non_locked_skill_disable_sources.clear()
-	fallen_player.character_corner_text = ""
-	fallen_player.character_corner_text_entries.clear()
-	fallen_player.skipped_phases.clear()
-	fallen_player.slash_count = 0
-	fallen_player.wine_used = false
-	fallen_player.wine_bonus = 0
-	fallen_player.wooden_ox_used = false
-	# 初始体力与上限；机缘历史已重置，因此这里恢复的就是“武将基础+难度机缘”的开局数值，护盾同步归零。
-	_refresh_pre_game_character_stats(fallen_player)
-	# 复活次数恢复本难度初始值；已用计数同步归零。
-	conquest_mode.reset_player_revives_to_initial(conquest_player_id)
-	# 开局数量的起始手牌；使用本局锁定的初始手牌数并叠加该玩家难度“初始手牌数”机缘，与正式开局完全一致。
-	var revival_hand_count: int = _starting_hand_count + get_acquired_opportunity_effect_total(conquest_player_id, "initial_hand_bonus")
-	draw(conquest_player_id, revival_hand_count)
-	add_log("第%d关开始，%s复活并回到初始状态：体力%d/%d，摸%d张起始手牌。" % [new_level, format_player_state_log_name(fallen_player), fallen_player.hp, fallen_player.max_hp, revival_hand_count])
-
-
-## 整层敌方完成重新入场后发起玩家方机缘选择；层结算过渡仍保持阻塞，防止旧回合在机缘前重建操作。
-func _queue_conquest_replacement_opportunity(context: Dictionary) -> void:
-	_begin_conquest_replacement_opportunity(context)
-
-
-## 展示等待结束后发起玩家方机缘；机缘自身会接管暂停令牌，失败时才立即恢复原回合后继。
-## 联机多人局中全体存活玩家按本局“投票选择/各自选择”设置共同参与，单人局保持原有仅玩家三选一。
-func _begin_conquest_replacement_opportunity(context: Dictionary) -> void:
-	if state == null or state.game_over or conquest_mode == null:
-		_cancel_conquest_replacement_opportunity_preview()
-		return
-	if _begin_conquest_group_opportunity("conquest_enemy_replacement", context):
-		return
-	_finish_conquest_replacement_turn(context)
+	_conquest_encounter_service._complete_conquest_enemy_replacement(context)
 
 
 ## 取消敌方换将表现等待并清除过渡状态；重开、异常终局和无候选武将均通过本入口清理。
 func _cancel_conquest_replacement_opportunity_preview() -> void:
-	if game_flow_pacer != null:
-		game_flow_pacer.cancel(CONQUEST_REPLACEMENT_OPPORTUNITY_TASK_KEY)
-	_conquest_replacement_transition_active = false
+	_conquest_encounter_service._cancel_conquest_replacement_opportunity_preview()
 
 
 ## 弃置过关斩将敌方当前区域内的全部牌；手牌、装备、判定区与木牛“粮”均属于“区域内所有牌”。
 ## 补充：玩家复活现与敌方换将共同复用该入口，因此参数允许传入过关斩将中的任一角色。
 func _discard_all_conquest_player_cards(player: PlayerState) -> void:
-	if player == null:
-		return
-	# 原区域全部实体身份；一次快照保证取消或新增牌不会令循环自旋。
-	var selected_uids: Array[int] = []
-	for card: CardInstance in player.hand + player.equipment.values() + player.judgment_area + player.wooden_ox_storage:
-		selected_uids.append(card.uid)
-	begin_discard_cards(player.player_id, selected_uids, ["hand", "equipment", "judgment", "wooden_ox"], -1, "conquest_revival", Callable(), false)
-
+	_conquest_encounter_service._discard_all_conquest_player_cards(player)
 
 
 ## 重新安装过关斩将获得技能机缘；武将切换会卸载旧运行时实例，因此所有历史技能机缘需按服务快照恢复。
 ## 返回本层新增的技能机缘ID，供调用方把同一奖励同步给其他在场敌人。
 func _restore_conquest_enemy_skills(enemy: PlayerState) -> Array[String]:
-	# 本层新增技能机缘；服务确保技能机缘与已获技能、当前新武将固有技能均不重复。
-	var newly_awarded_skill_opportunity_ids: Array[String] = []
-	if enemy == null or conquest_mode == null:
-		return newly_awarded_skill_opportunity_ids
-	newly_awarded_skill_opportunity_ids = conquest_mode.ensure_skill_opportunity_rewards(enemy)
-	_record_conquest_enemy_opportunities(newly_awarded_skill_opportunity_ids)
-	for opportunity_id: String in conquest_mode.get_enemy_skill_opportunity_ids():
-		# 当前历史机缘定义；只有获得技能效果需要在每次新武将入场时重新安装运行时实例。
-		var opportunity_card: Dictionary = OpportunityCatalog.get_card(opportunity_id)
-		if str(opportunity_card.get("effect", "")) != "grant_skill":
-			continue
-		grant_acquired_skill(enemy.player_id, str(opportunity_card.get("skill_id", "")), int(opportunity_card.get("per_turn_limit", 0)), int(opportunity_card.get("total_limit", 0)), "conquest", false, int(opportunity_card.get("per_round_limit", 0)))
-	return newly_awarded_skill_opportunity_ids
+	return _conquest_encounter_service._restore_conquest_enemy_skills(enemy)
 
 
 ## 把本层新获得的过关斩将机缘写入全体敌方永久历史；右键武将详情据此按实际获取顺序显示对应品质与原文。
 ## 关卡机缘是“每个敌人都会获得”的全局奖励：本层全部敌人阵亡并进入下一层时，历史同步追加到每名敌人身上，
 ## 因此摸牌阶段、【杀】次数与伤害加成等运行时汇总在多人局对全部敌人一致生效；每层每项机缘只记录一次。
 func _record_conquest_enemy_opportunities(opportunity_ids: Array[String]) -> void:
-	if conquest_mode == null or state == null or opportunity_ids.is_empty():
-		return
-	# 全体敌方稳定ID；单人局退化为唯一敌人，行为与既有版本完全一致。
-	var enemy_ids: Array[int] = conquest_mode.get_enemy_ids()
-	for opportunity_id: String in opportunity_ids:
-		# 当前机缘定义；目录异常时不写入无效历史，避免详情出现无法解析的占位条目。
-		var opportunity_card: Dictionary = OpportunityCatalog.get_card(opportunity_id)
-		if opportunity_card.is_empty():
-			continue
-		for enemy_id: int in enemy_ids:
-			# 当前敌方角色；换将过渡中的阵亡敌人同样写入历史，新武将入场时立即按完整历史汇总数值。
-			var enemy: PlayerState = state.get_player(enemy_id)
-			if enemy != null:
-				enemy.acquired_opportunity_ids.append(opportunity_id)
-		add_log("第%d关敌方获得%s机缘：%s" % [conquest_mode.get_level() if conquest_mode != null else 0, OpportunityCatalog.get_quality_name(str(opportunity_card.get("quality", ""))), str(opportunity_card.get("description", ""))])
-
-
-## 兼容旧存档或外部工具直接补发关卡奖励时，把新增机缘的增量效果同步给其他在场敌人；正式整层换将流程会让全体敌人按完整历史重算，不调用本入口。
-## 体力上限按新增数值直接累加（当前体力不变），手牌上限重读服务汇总，技能机缘立即安装运行时实例。
-## 摸牌阶段、【杀】次数与伤害加成从各敌人自身机缘历史动态汇总，历史写入后自然生效，无需在此处理。
-func _apply_conquest_awards_to_standing_enemies(entering_enemy_id: int, newly_awarded_opportunity_ids: Array[String]) -> void:
-	if conquest_mode == null or state == null or newly_awarded_opportunity_ids.is_empty():
-		return
-	# 本层新增的体力上限总量；只统计目录中的max_hp效果，其他效果不改变即时体力属性。
-	var max_hp_delta: int = 0
-	for opportunity_id: String in newly_awarded_opportunity_ids:
-		if OpportunityCatalog.get_effect_id(opportunity_id) == "max_hp":
-			max_hp_delta += OpportunityCatalog.get_effect_count(opportunity_id)
-	for enemy_id: int in conquest_mode.get_enemy_ids():
-		if enemy_id == entering_enemy_id:
-			continue
-		# 当前在场敌人；死亡或缺失的敌人由其后续换将流程按完整历史重算，不在此处理。
-		var standing_enemy: PlayerState = state.get_player(enemy_id)
-		if standing_enemy == null or not standing_enemy.alive:
-			continue
-		if max_hp_delta > 0:
-			standing_enemy.max_hp += max_hp_delta
-		# 手牌上限重读服务汇总；与入场敌人的基础属性刷新使用同一唯一数值来源。
-		standing_enemy.mode_hand_limit_bonus = conquest_mode.get_hand_limit_bonus()
-		for opportunity_id: String in newly_awarded_opportunity_ids:
-			# 当前新增机缘定义；技能机缘立即安装，已拥有同名技能的敌人由授予入口自动去重。
-			var opportunity_card: Dictionary = OpportunityCatalog.get_card(opportunity_id)
-			if str(opportunity_card.get("effect", "")) != "grant_skill":
-				continue
-			grant_acquired_skill(standing_enemy.player_id, str(opportunity_card.get("skill_id", "")), int(opportunity_card.get("per_turn_limit", 0)), int(opportunity_card.get("total_limit", 0)), "conquest", false, int(opportunity_card.get("per_round_limit", 0)))
+	_conquest_encounter_service._record_conquest_enemy_opportunities(opportunity_ids)
 
 
 ## 从牌堆或弃牌堆随机取出至多四张不同装备子类别的牌并直接装备给刚入场敌方；空类别不会以其他类别替代。
 func _equip_conquest_enemy_from_piles(enemy_player_id: int) -> void:
-	if conquest_mode == null or not conquest_mode.should_equip_distinct_subtypes():
-		return
-	var cards_by_subtype: Dictionary = {}
-	for subtype: String in EquipmentSubtype.ALL:
-		cards_by_subtype[subtype] = []
-	for pile_variant: Variant in [state.draw_pile, state.discard_pile]:
-		for card_variant: Variant in pile_variant as Array:
-			var card: CardInstance = card_variant as CardInstance
-			if card == null:
-				continue
-			var definition: Dictionary = GameDatabase.get_card(card.definition_id)
-			var subtype: String = str(definition.get("subtype", ""))
-			if str(definition.get("type", "")) == "equipment" and EquipmentSubtype.is_valid(subtype):
-				(cards_by_subtype[subtype] as Array).append(card)
-	var available_subtypes: Array[String] = []
-	for subtype: String in EquipmentSubtype.ALL:
-		if not (cards_by_subtype.get(subtype, []) as Array).is_empty():
-			available_subtypes.append(subtype)
-	_shuffle_array(available_subtypes)
-	# 原入场代次；授予中插入换将时终止剩余旧请求。
-	var generation: int = state.get_player(enemy_player_id).character_generation
-	# 有限子类别步骤；成功计数只在装备完整结束后累加。
-	var steps: Array[Callable] = []
-	for subtype: String in available_subtypes:
-		# 原候选身份；等待后只使用原牌，不从新牌堆补选替代实体。
-		var candidate_uids: Array[int] = []
-		for candidate: CardInstance in cards_by_subtype[subtype]:
-			candidate_uids.append(candidate.uid)
-		steps.append(_select_conquest_equipment_step.bind(candidate_uids))
-		steps.append(_install_conquest_equipment_step)
-		steps.append(_record_conquest_equipment_step)
-	steps.append(_finish_conquest_equipment_step)
-	run_rule_sequence(steps, {"sequence_kind":"conquest_equipment", "player_id":enemy_player_id, "generation":generation, "equipped_count":0, "selected_uid":-1})
-
-
-## 每类只抽取一张原候选并等待移入处理区；上限按实际完整装备数计算。
-func _select_conquest_equipment_step(sequence: RuleStepSequence, candidate_uids: Array[int]) -> void:
-	sequence.effect_result = null
-	sequence.context["selected_uid"] = -1
-	# 原入场角色；无效角色不继续消耗随机数或移动公共牌。
-	var player: PlayerState = state.get_player(int(sequence.context.player_id))
-	if player == null or not player.alive or player.out_of_game or player.character_generation != int(sequence.context.generation) or int(sequence.context.equipped_count) >= ConquestModeService.LEVEL_FOURTEEN_EQUIPMENT_SUBTYPE_COUNT or candidate_uids.is_empty():
-		return
-	# 本次随机材料；随机来源仍属于权威控制器。
-	var card_uid: int = candidate_uids[_rng.randi_range(0, candidate_uids.size() - 1)]
-	sequence.context["selected_uid"] = card_uid
-	sequence.effect_result = begin_card_move(card_uid, "processing", -1, "conquest_equipment", {"allowed_source_zones":["draw_pile", "discard_pile"], "source_player_id":-1})
-
-
-## 公共材料移动完成后才安装；装备Before取消后仍使用普通回收流程处理原材料。
-func _install_conquest_equipment_step(sequence: RuleStepSequence) -> void:
-	if sequence.effect_result == null or sequence.effect_result.count != 1:
-		sequence.effect_result = null
-		return
-	# 原入场角色；等待处理区移动期间换将或死亡时不再装备。
-	var player: PlayerState = state.get_player(int(sequence.context.player_id))
-	# 已移入的原材料；子效果取得后不再补造。
-	var card: CardInstance = _find_processing_card(int(sequence.context.selected_uid))
-	sequence.effect_result = null
-	if card == null:
-		return
-	if player == null or not player.alive or player.out_of_game or player.character_generation != int(sequence.context.generation):
-		_move_to_discard(card, -2, false)
-		return
-	sequence.effect_result = equip_from_processing(player.player_id, card)
-
-
-## 只统计已实际安装的装备；失败且仍在处理区的原牌逐张正常回收。
-func _record_conquest_equipment_step(sequence: RuleStepSequence) -> void:
-	if sequence.effect_result != null and sequence.effect_result.success:
-		sequence.context["equipped_count"] = int(sequence.context.equipped_count) + 1
-	# 当前原材料；不回收已在其他玩家区域的牌。
-	var card: CardInstance = _find_processing_card(int(sequence.context.selected_uid))
-	if card != null:
-		_move_to_discard(card, -2, false)
-
-
-## 全部子类别尝试结束后按实际装备数记录一次授予日志。
-func _finish_conquest_equipment_step(sequence: RuleStepSequence) -> void:
-	if int(sequence.context.equipped_count) > 0:
-		add_log("第%d关敌方随机装备了%d张不同子类别的装备牌。" % [conquest_mode.get_level(), int(sequence.context.equipped_count)])
-
+	_conquest_encounter_service._equip_conquest_enemy_from_piles(enemy_player_id)
 
 
 ## 在敌方换将后的玩家机缘全部结算后恢复对局；玩家回合维持原阶段，敌方回合立即以死亡中断语义交给玩家。
 func _finish_conquest_replacement_turn(context: Dictionary) -> void:
-	if state == null or state.game_over or conquest_mode == null:
-		return
-	var enemy_id: int = int(context.get("defeated_enemy_id", conquest_mode.get_enemy_id()))
-	if state.current_player_id == enemy_id:
-		state.current_phase = "conquest_enemy_replacing"
-		state.phase_index = -1
-		_advance_after_current_player_death(enemy_id, int(context.get("defeated_character_generation", -1)))
-		_conquest_replacement_transition_active = false
-		return
-	state.current_phase = str(context.get("resume_phase", state.current_phase))
-	state.phase_index = int(context.get("resume_phase_index", state.phase_index))
-	_conquest_replacement_transition_active = false
-	# 玩家击杀敌方后必须恢复被死亡与机缘依次暂停的原卡牌结算；排空后才创建下一次出牌选择，避免机缘结束留在无交互的出牌阶段。
-	_resume_settlement_pipeline()
-	if event_scheduler != null:
-		event_scheduler.drain()
-	if state.current_phase == "play" and not has_pending_play_interaction() and _active_card_resolutions.is_empty() and not _has_active_play_choice():
-		_begin_play_choice(state.current_player_id)
-	_emit_state()
-	_ensure_ai_progress_after_resolution()
+	_conquest_encounter_service._finish_conquest_replacement_turn(context)
 
 
 ## 判断当前对局是否支持过关斩将临时退出存档；仅离线进行中的单人过关斩将可以预约，局域网、多人局与终局一律拒绝。
 func supports_conquest_temporary_exit() -> bool:
-	if state == null or state.game_over or conquest_mode == null:
-		return false
-	if str(state.match_mode) != IdentityRules.MODE_CONQUEST:
-		return false
-	# 存档格式只覆盖“1名玩家+1名敌人”的单人局；多人过关斩将不进入临时退出与恢复流程。
-	if conquest_mode.get_player_ids().size() != 1:
-		return false
-	return network_gateway == null or network_gateway.mode == NetworkGateway.Mode.OFFLINE
+	return _conquest_checkpoint_service.supports_conquest_temporary_exit()
 
 
 ## 返回玩家是否已经预约临时退出；界面按钮据此在“临时退出”和“取消临时退出”之间切换。
 func is_conquest_temporary_exit_requested() -> bool:
-	return _conquest_temporary_exit_requested
+	return _conquest_checkpoint_service.is_conquest_temporary_exit_requested()
 
 
 ## 预约过关斩将临时退出。若此刻正处于空闲的出牌询问（没有任何进行中的结算），立即存档退出；
 ## 否则保持预约，在当前操作结算完成后的最近一个空闲点（出牌询问重建或回合边界）自动生效。
 ## 返回是否成功预约；重复预约保持已预约状态并同样返回true。
 func request_conquest_temporary_exit() -> bool:
-	if not supports_conquest_temporary_exit():
-		return false
-	if _conquest_temporary_exit_requested:
-		return true
-	_conquest_temporary_exit_requested = true
-	# 空闲询问时机直接生效；常驻出牌询问不属于结算，关闭后可在恢复时原样重建。
-	if _try_capture_conquest_temporary_exit_at_play_idle():
-		return true
-	add_log("已预约临时退出：当前操作结算完成后将自动保存进度并返回主菜单。")
-	_emit_state()
-	return true
+	return _conquest_checkpoint_service.request_conquest_temporary_exit()
 
 
 ## 取消尚未生效的临时退出预约；存档尚未写出，本局继续正常进行。返回是否实际取消了一次预约。
 func cancel_conquest_temporary_exit() -> bool:
-	if not _conquest_temporary_exit_requested:
-		return false
-	_conquest_temporary_exit_requested = false
-	if state != null and not state.game_over:
-		add_log("已取消临时退出预约，本局继续进行。")
-		_emit_state()
-	return true
-
-
-## 判断当前是否处于没有任何进行中结算的空闲状态；两类临时退出捕获点共用本判定。
-## 覆盖处理区、濒死队列、机缘流程、待办选择与判定、活动卡牌结算、延后技能结算、规则续接、
-## 待派发触发、伤害收尾、装备触发队列、回合尾部等待以及独立阶段与额外弃牌阶段。
-func _is_conquest_settlement_quiescent() -> bool:
-	if state == null or state.game_over or conquest_mode == null or _conquest_replacement_transition_active:
-		return false
-	if not state.processing_area.is_empty() or not state.dying_queue.is_empty() or not state.opportunity_state.is_empty():
-		return false
-	if has_pending_card_choice() or has_pending_judgment_request() or _judgment_flow_in_progress:
-		return false
-	if not _active_card_resolutions.is_empty() or not _card_use_contexts.is_empty():
-		return false
-	if not _deferred_skill_settlements.is_empty() or _rule_continuations.has_pending():
-		return false
-	if trigger_manager != null and trigger_manager.has_deferred_dispatches():
-		return false
-	if not _queued_equipment_triggers.is_empty():
-		return false
-	if not _active_independent_play_phase.is_empty() or not _active_extra_discard_phase.is_empty() or not _active_extra_draw_phase.is_empty():
-		return false
-	return true
+	return _conquest_checkpoint_service.cancel_conquest_temporary_exit()
 
 
 ## 在回合边界尝试执行已预约的临时退出；条件满足时构建完整存档并发出信号交给界面层保存退出。
@@ -15269,58 +9044,14 @@ func _is_conquest_settlement_quiescent() -> bool:
 ## 额外回合链的进度已随存档保存，因此边界捕获不再区分普通回合与额外回合；
 ## 换将过渡、处理区残留或任何未排空的结算都表示边界不干净，此时保持预约等待下一个空闲点。
 func _try_capture_conquest_temporary_exit(next_turn_player_id: int) -> bool:
-	if not _conquest_temporary_exit_requested:
-		return false
-	if not _is_conquest_settlement_quiescent():
-		return false
-	# 下一回合角色；死亡或无效角色说明边界仍处于死亡结算过渡，交由后续流程继续推进。
-	var next_player: PlayerState = state.get_player(next_turn_player_id)
-	if next_player == null or not next_player.alive:
-		return false
-	_conquest_temporary_exit_requested = false
-	# 旧AI计时器统一作废；存档已经捕获，任何迟到的AI回调都不得再推进本局状态。
-	_ai_drive_token += 1
-	# 完整存档字典；构建过程只读取权威状态，不修改任何规则数据。
-	var save_data: Dictionary = _build_conquest_save_data("turn_start", next_turn_player_id)
-	add_log("已保存过关斩将进度：第%d关，下一回合由%s开始。" % [conquest_mode.get_level(), next_player.display_name])
-	conquest_exit_save_ready.emit(save_data)
-	return true
+	return _conquest_checkpoint_service._try_capture_conquest_temporary_exit(next_turn_player_id)
 
 
 ## 在出牌阶段空闲询问点尝试执行已预约的临时退出；每次操作结算完成后重建出牌询问前与玩家直接
 ## 请求时都会调用。常驻 chooseToUse 不属于结算流程：捕获前以系统响应关闭旧窗口，恢复时按当前
 ## 合法动作重新创建等价询问，因此存档不需要序列化任何选择请求或事件对象。
 func _try_capture_conquest_temporary_exit_at_play_idle() -> bool:
-	if not _conquest_temporary_exit_requested or state == null:
-		return false
-	if str(state.current_phase) != "play":
-		return false
-	# 阶段游标属于另一名角色时，当前play只是旧回合恢复中的表现状态，不能写成中间play_phase存档。
-	for lifecycle_key_variant: Variant in _started_phase_lifecycles.keys():
-		var lifecycle_key: String = str(lifecycle_key_variant)
-		if lifecycle_key.ends_with(":phaseUse") and int(lifecycle_key.get_slice(":", 0)) != state.current_player_id:
-			return false
-	# 多步技能间隔或已排队的阶段切换表示仍有流程在推进；保持预约等待其完成后的下一个空闲点。
-	if game_flow_pacer != null and (game_flow_pacer.has_pending_skill_interval() or game_flow_pacer.has_pending("phase_transition")):
-		return false
-	if not _is_conquest_settlement_quiescent():
-		return false
-	# 当前行动角色；存档记录其出牌阶段仍在进行，恢复后由同一角色继续本回合。
-	var acting_player: PlayerState = state.get_player(state.current_player_id)
-	if acting_player == null or not acting_player.alive:
-		return false
-	if _has_active_play_choice():
-		_cancel_active_play_choice("conquest_temporary_exit")
-		if event_scheduler != null:
-			event_scheduler.drain()
-	_conquest_temporary_exit_requested = false
-	# 旧AI计时器统一作废；AI行动窗口被关闭后，迟到回调不得向已捕获的存档状态提交动作。
-	_ai_drive_token += 1
-	# 完整存档字典；resume_kind 记录需要回到出牌阶段而不是开始新回合。
-	var save_data: Dictionary = _build_conquest_save_data("play_phase", acting_player.player_id)
-	add_log("已保存过关斩将进度：第%d关，%s的回合进行中。" % [conquest_mode.get_level(), acting_player.display_name])
-	conquest_exit_save_ready.emit(save_data)
-	return true
+	return _conquest_checkpoint_service._try_capture_conquest_temporary_exit_at_play_idle()
 
 
 ## 构建当前空闲点的完整过关斩将存档字典；所有字段均可被 var_to_str 序列化，不包含节点或回调引用。
@@ -15329,408 +9060,31 @@ func _try_capture_conquest_temporary_exit_at_play_idle() -> bool:
 ## 两类捕获点都满足“没有任何进行中的结算”，因此不需要保存事件栈或选择请求；
 ## 回合与阶段游标（额外回合链、额外出牌阶段、阶段生命周期、本回合用牌记录）统一进入 turn_flow。
 func _build_conquest_save_data(resume_kind: String, acting_player_id: int) -> Dictionary:
-	# 玩家存档数组；以本人视角加 reveal_private 序列化，包含手牌、装备、判定区与“粮”的完整牌面。
-	var players_data: Array = []
-	for player: PlayerState in state.players:
-		# 单名玩家的权威快照；网络快照缺少的每回合字段与完整历史在此补充，供恢复后技能查询保持一致。
-		var player_data: Dictionary = player.to_dict(player.player_id, true)
-		# 该玩家存档时**实际安装**的技能实例键；读档据此只装配当时真正拥有的技能。
-		# 失去技能是即时生效的一次性事实，若不在存档中记录实际技能集合，读档会把固有技能重新装配，
-		# 相当于用一次“存读档”撤销了【留白】的代价；这里记录的是“当前技能”，不是任何不可逆名单。
-		# 记录实例键而非技能ID：同名技能的多份实例必须逐份往返，按技能ID去重会让第二份实例在存读档后消失。
-		player_data["installed_skill_ids"] = get_installed_skill_keys(player.player_id)
-		player_data["slash_count"] = player.slash_count
-		player_data["wooden_ox_used"] = player.wooden_ox_used
-		player_data["skipped_phases"] = player.skipped_phases.duplicate(true)
-		player_data["turn_history"] = player.turn_history.duplicate(true)
-		player_data["response_history"] = player.response_history.duplicate(true)
-		player_data["damage_history"] = player.damage_history.duplicate(true)
-		players_data.append(player_data)
-	# 摸牌堆存档；保持数组顺序（末尾为牌堆顶），恢复后摸牌序列与临时退出前完全一致。
-	var draw_pile_data: Array = []
-	for draw_card: CardInstance in state.draw_pile:
-		draw_pile_data.append(draw_card.to_dict())
-	# 弃牌堆存档；保持进入顺序，重洗规则依赖该顺序的稳定性。
-	var discard_pile_data: Array = []
-	for discard_card: CardInstance in state.discard_pile:
-		discard_pile_data.append(discard_card.to_dict())
-	# 阶段信息与额外回合返回点属于同一空闲快照，读取旧档时仍沿用原键。
-	var turn_flow: Dictionary = {
-		"extra_play_phase_counts": _extra_play_phase_counts.duplicate(true),
-		"extra_play_phase_returns_to_finish": _extra_play_phase_returns_to_finish.duplicate(true),
-		"extra_play_phase_return_points": _extra_play_phase_return_points.duplicate(true),
-		"active_extra_play_phase_context": _active_extra_play_phase_context.duplicate(true),
-		"main_phase_play_conversions": _main_phase_play_conversions.duplicate(true),
-		"active_converted_play_phase_context": _active_converted_play_phase_context.duplicate(true),
-		"started_phase_lifecycles": _started_phase_lifecycles.duplicate(true),
-		"cards_used_this_turn_by_player": _cards_used_this_turn_by_player.duplicate(true),
-		"play_phase_scope_sequence": _play_phase_scope_sequence,
-	}
-	_turn_order.capture_into(turn_flow)
-	return {
-		"save_version": ConquestSaveStore.SAVE_FORMAT_VERSION,
-		"saved_at_unix": int(Time.get_unix_time_from_system()),
-		"match_mode": IdentityRules.MODE_CONQUEST,
-		"deck_id": state.deck_id,
-		"random_seed": state.random_seed,
-		"rng_state": _rng.state,
-		"card_next_uid": CardInstance._next_uid,
-		"match_options": state.match_options.duplicate(true),
-		"conquest_state": state.conquest_state.duplicate(true),
-		"round_number": state.round_number,
-		"turn_number": state.turn_number,
-		"action_sequence": state.action_sequence,
-		"resume_kind": resume_kind,
-		"next_turn_player_id": acting_player_id,
-		"phase_index": state.phase_index,
-		"turn_flow": turn_flow,
-		"players": players_data,
-		"draw_pile": draw_pile_data,
-		"discard_pile": discard_pile_data,
-		"skill_runtime_states": _capture_skill_runtime_states(),
-		"hand_view_as_turn_expiries": _hand_view_as_turn_expiries.duplicate(true),
-	}
-
-
-## 捕获全部已安装技能实例的可序列化脚本变量；限定技已用标记、每轮限一次记录等跨回合状态借此进入存档。
-## 只保存基础类型与纯数据容器，Object、Callable 等引用类型自动跳过，由恢复流程的 bind/install 重新建立。
-func _capture_skill_runtime_states() -> Dictionary:
-	# 按玩家分组的技能状态；键为稳定玩家ID，值为“技能ID→脚本变量字典”。
-	var result: Dictionary = {}
-	for player_id_variant: Variant in skill_instances_by_player.keys():
-		# 当前玩家的技能状态集合；没有任何可序列化变量的技能不产生条目。
-		var player_states: Dictionary = {}
-		var player_skills: Dictionary = skill_instances_by_player[player_id_variant] as Dictionary
-		for skill_id_variant: Variant in player_skills.keys():
-			# 当前技能实例；卸载竞态下的空实例直接跳过。
-			var skill: SkillDefinition = player_skills[skill_id_variant] as SkillDefinition
-			if skill == null:
-				continue
-			# 当前技能的可序列化脚本变量；包含基类的持有者与代次字段，恢复时按同名覆盖。
-			var skill_state: Dictionary = {}
-			for property: Dictionary in skill.get_property_list():
-				if (int(property.get("usage", 0)) & PROPERTY_USAGE_SCRIPT_VARIABLE) == 0:
-					continue
-				# 当前脚本变量名；引用类型的值会在下方序列化检查中被过滤。
-				var property_name: String = str(property.get("name", ""))
-				# 当前变量值；数组与字典深复制，防止存档字典与运行实例共享可变容器。
-				var property_value: Variant = skill.get(property_name)
-				if not _is_persistable_skill_runtime_value(property_value):
-					continue
-				if property_value is Dictionary:
-					skill_state[property_name] = (property_value as Dictionary).duplicate(true)
-				elif property_value is Array:
-					skill_state[property_name] = (property_value as Array).duplicate(true)
-				else:
-					skill_state[property_name] = property_value
-			if not skill_state.is_empty():
-				player_states[str(skill_id_variant)] = skill_state
-		if not player_states.is_empty():
-			result[int(player_id_variant)] = player_states
-	return result
-
-
-## 判断一个技能脚本变量值是否允许进入存档；只接受空值、布尔、数字、字符串与只含这些类型的数组或字典。
-func _is_persistable_skill_runtime_value(value: Variant) -> bool:
-	match typeof(value):
-		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_FLOAT, TYPE_STRING, TYPE_STRING_NAME:
-			return true
-		TYPE_ARRAY:
-			for item_variant: Variant in value as Array:
-				if not _is_persistable_skill_runtime_value(item_variant):
-					return false
-			return true
-		TYPE_DICTIONARY:
-			for key_variant: Variant in (value as Dictionary).keys():
-				if not _is_persistable_skill_runtime_value(key_variant) or not _is_persistable_skill_runtime_value((value as Dictionary)[key_variant]):
-					return false
-			return true
-		_:
-			return false
-
-
-## 把存档中的技能脚本变量写回已重新安装的技能实例；实例或变量已不存在时静默跳过对应条目。
-func _apply_skill_runtime_states(saved_states: Dictionary) -> void:
-	for player_id_variant: Variant in saved_states.keys():
-		# 当前玩家的技能实例表；恢复流程已按存档角色重新安装全部技能。
-		var player_skills: Dictionary = skill_instances_by_player.get(int(player_id_variant), {}) as Dictionary
-		var saved_player_states: Dictionary = saved_states[player_id_variant] as Dictionary
-		for skill_id_variant: Variant in saved_player_states.keys():
-			# 目标技能实例；武将或技能目录变化导致缺失时放弃该技能的状态恢复。
-			var skill: SkillDefinition = player_skills.get(str(skill_id_variant)) as SkillDefinition
-			if skill == null:
-				continue
-			var skill_state: Dictionary = saved_player_states[skill_id_variant] as Dictionary
-			for property_name_variant: Variant in skill_state.keys():
-				skill.set(str(property_name_variant), skill_state[property_name_variant])
+	return _conquest_checkpoint_service._build_conquest_save_data(resume_kind, acting_player_id)
 
 
 ## 校验一份过关斩将存档能否在当前环境恢复；返回空字符串表示可以恢复，否则返回玩家可读的拒绝原因。
 ## 深层内容校验覆盖角色与全部实体牌的定义存在性，防止内容更新后的旧存档把无效ID注入运行时。
 func get_conquest_resume_validation_error(save_data: Dictionary) -> String:
-	if network_gateway != null and network_gateway.mode != NetworkGateway.Mode.OFFLINE:
-		return "过关斩将存档仅支持离线继续。"
-	if int(save_data.get("save_version", -1)) != ConquestSaveStore.SAVE_FORMAT_VERSION:
-		return "存档版本与当前游戏不兼容。"
-	if str(save_data.get("match_mode", "")) != IdentityRules.MODE_CONQUEST:
-		return "存档不属于过关斩将模式。"
-	# 全局数据配置校验；复用普通开局的前置检查，保证武将、卡牌与牌堆数据均已加载。
-	var base_validation_error: String = get_match_start_validation_error(2, IdentityRules.MODE_CONQUEST)
-	if not base_validation_error.is_empty():
-		return base_validation_error
-	# 玩家存档数组；过关斩将固定两名规则角色。
-	var players_data: Array = save_data.get("players", []) as Array
-	if players_data.size() != 2:
-		return "存档缺少完整的双方角色数据。"
-	# 存档中的合法玩家ID集合；下一回合角色必须属于该集合。
-	var player_ids: Array[int] = []
-	for player_data_variant: Variant in players_data:
-		var player_data: Dictionary = player_data_variant as Dictionary
-		player_ids.append(int(player_data.get("player_id", -1)))
-		# 存档武将ID；目录缺失说明内容版本不匹配。
-		var character_id: String = str(player_data.get("character_id", ""))
-		if character_id.is_empty() or GameDatabase.get_character(character_id).is_empty():
-			return "存档中的武将在当前版本中不存在。"
-		# 该玩家全部区域实体牌；任何一张定义缺失都拒绝恢复。
-		for zone_key: String in ["hand", "judgment_area", "wooden_ox_storage"]:
-			for card_data_variant: Variant in player_data.get(zone_key, []) as Array:
-				if not _is_saved_card_definition_valid(card_data_variant as Dictionary):
-					return "存档中的卡牌在当前版本中不存在。"
-		for equipment_data_variant: Variant in (player_data.get("equipment", {}) as Dictionary).values():
-			if not _is_saved_card_definition_valid(equipment_data_variant as Dictionary):
-				return "存档中的卡牌在当前版本中不存在。"
-	for pile_key: String in ["draw_pile", "discard_pile"]:
-		for card_data_variant: Variant in save_data.get(pile_key, []) as Array:
-			if not _is_saved_card_definition_valid(card_data_variant as Dictionary):
-				return "存档中的卡牌在当前版本中不存在。"
-	if (save_data.get("conquest_state", {}) as Dictionary).is_empty():
-		return "存档缺少过关斩将关卡状态。"
-	# 恢复类型；turn_start 从下一回合开始，play_phase 回到出牌阶段空闲询问，未知类型一律拒绝。
-	var resume_kind: String = str(save_data.get("resume_kind", "turn_start"))
-	if resume_kind not in ["turn_start", "play_phase"]:
-		return "存档记录的恢复类型无效。"
-	# 行动角色稳定ID；两类恢复共用同一字段，必须指向存档中的存活角色。
-	var acting_player_id: int = int(save_data.get("next_turn_player_id", -1))
-	if not player_ids.has(acting_player_id):
-		return "存档缺少有效的行动角色。"
-	for player_data_variant: Variant in players_data:
-		var acting_player_data: Dictionary = player_data_variant as Dictionary
-		if int(acting_player_data.get("player_id", -1)) == acting_player_id and not bool(acting_player_data.get("alive", true)):
-			return "存档记录的行动角色已经死亡。"
-	return ""
-
-
-## 判断一条实体牌存档记录的逻辑定义与原始定义是否都仍在卡牌目录中；视为牌恢复需要两个ID同时有效。
-func _is_saved_card_definition_valid(card_data: Dictionary) -> bool:
-	# 当前逻辑定义ID；手牌视为状态下保存的是临时牌名，同样必须是已登记卡牌。
-	var definition_id: String = str(card_data.get("definition_id", ""))
-	if definition_id.is_empty() or GameDatabase.get_card(definition_id).is_empty():
-		return false
-	# 原始定义ID；没有视为效果时为空字符串，存在时必须同样有效。
-	var original_definition_id: String = str(card_data.get("original_definition_id", ""))
-	return original_definition_id.is_empty() or not GameDatabase.get_card(original_definition_id).is_empty()
+	return _conquest_checkpoint_service.get_conquest_resume_validation_error(save_data)
 
 
 ## 从存档字典恢复并继续一局过关斩将；成功后直接从存档记录的下一回合角色开始行动。
 ## 初始化顺序与 start_match 保持一致并复用同一组运行时重建入口，但跳过选将、起始手牌与手气卡流程。
 func resume_conquest_match(save_data: Dictionary) -> bool:
-	# 恢复前置校验错误；任何错误都在破坏旧对局状态之前同步拒绝，调用方可保留原局或提示玩家。
-	var validation_error: String = get_conquest_resume_validation_error(save_data)
-	if not validation_error.is_empty():
-		action_rejected.emit(validation_error)
-		return false
-	_teardown_previous_match_runtime()
-	# 恢复随机源；先写种子再覆盖内部状态，使后续随机序列与临时退出前完全一致。
-	_rng.seed = int(save_data.get("random_seed", 0))
-	_rng.state = int(save_data.get("rng_state", 0))
-	# 存档中的关卡状态；本地玩家固定为其中记录的过关斩将玩家稳定ID。
-	var saved_conquest_state: Dictionary = (save_data.get("conquest_state", {}) as Dictionary).duplicate(true)
-	local_human_player_id = int(saved_conquest_state.get("player_id", 0))
-	default_player_count = 2
-	CardInstance._next_uid = 1
-	state = GameState.new()
-	# 恢复局的新对局ID；使用存档时间与回合数构造，不消耗已恢复的随机序列。
-	state.match_id = "%d-resume%d" % [Time.get_unix_time_from_system(), int(save_data.get("turn_number", 0))]
-	state.match_mode = IdentityRules.MODE_CONQUEST
-	ai_coordinator.reset_identity_observations()
-	state.random_seed = int(save_data.get("random_seed", 0))
-	state.deck_id = str(save_data.get("deck_id", default_deck_id))
-	# 本局锁定选项从存档恢复；菜单当前设置只影响下一次全新开局，控制全部角色开关保持实时读取。
-	var saved_options: Dictionary = (save_data.get("match_options", {}) as Dictionary).duplicate(true)
-	_all_character_selection_enabled = bool(saved_options.get("all_character_selection_enabled", false))
-	_custom_character_assignment_enabled = false
-	_customize_ai_characters_enabled = false
-	_mulligan_limit = int(saved_options.get("mulligan_limit", 0))
-	_ai_uses_mulligan_enabled = bool(saved_options.get("ai_uses_mulligan_enabled", false))
-	_control_all_characters_enabled = network_gateway != null and network_gateway.mode == NetworkGateway.Mode.OFFLINE and local_human_player_id >= 0 and GameSettings.control_all_characters_enabled
-	saved_options["control_all_characters_enabled"] = _control_all_characters_enabled
-	_primary_offline_human_player_id = local_human_player_id
-	_offline_manually_controlled_player_id = -1
-	_character_replacement_count = int(saved_options.get("character_replacement_count", 0))
-	_character_candidate_count = int(saved_options.get("character_candidate_count", GameSettings.DEFAULT_CONQUEST_CHARACTER_CANDIDATE_COUNT))
-	character_candidate_count = _character_candidate_count
-	state.match_options = saved_options
-	if opportunity_system != null:
-		opportunity_system.configure(self, state, _rng, true, false)
-	# 阿哈时刻组件与请机会组件同等对待，必须在恢复流程里重配一次：
-	# 上方 _teardown_previous_match_runtime() 会调用本组件的 shutdown()，把 _enabled 置为 false 并解绑旧对局状态；
-	# 若恢复路径不重新 configure，本局剩余全程都会卡在 _can_trigger_now() 的 _enabled 门禁上，
-	# 表现为“场上明明有欢愉技却整轮都不触发阿哈时刻”。
-	# 参数与普通开局保持一致（enabled 固定 true，代表该组件对所有模式生效）。
-	if ahha_moment_system != null:
-		ahha_moment_system.configure(self, state, _rng, true)
-	_rebuild_match_rule_services_and_root_event()
-	character_selection = CharacterSelectionService.new()
-	wheel_duel_selection = null
-	conquest_mode = ConquestModeService.new()
-	ai_character_adjustment = AICharacterAdjustmentService.new()
-	starting_hand_mulligan = StartingHandMulliganService.new()
-	_reset_per_match_progress_state()
-	# 恢复双方角色与全部牌区；玩家保持一号位真人，其余角色重新登记基础AI策略。
-	# 存档中实际安装的技能ID；读档后只装配这些技能，使存档前后“身上有哪些技能”完全一致。
-	# 缺少该字段的旧存档不写入任何条目，装配入口据此按武将完整装配（等价于改动前的行为）。
-	var saved_installed_skill_ids_by_player: Dictionary = {}
-	for player_data_variant: Variant in save_data.get("players", []) as Array:
-		var restored_player: PlayerState = PlayerState.from_authoritative_dict(player_data_variant as Dictionary)
-		state.players.append(restored_player)
-		# 该玩家的技能记录；只有显式写出字段的存档参与裁剪，旧存档保持完整装配。
-		var player_data: Dictionary = player_data_variant as Dictionary
-		if player_data.has("installed_skill_ids"):
-			saved_installed_skill_ids_by_player[restored_player.player_id] = (player_data.get("installed_skill_ids", []) as Array).duplicate()
-		if restored_player.player_id != local_human_player_id:
-			ai_coordinator.register_basic_ai(restored_player.player_id)
-	for card_data_variant: Variant in save_data.get("draw_pile", []) as Array:
-		state.draw_pile.append(CardInstance.from_dict(card_data_variant as Dictionary))
-	for card_data_variant: Variant in save_data.get("discard_pile", []) as Array:
-		state.discard_pile.append(CardInstance.from_dict(card_data_variant as Dictionary))
-	# 实体UID游标下限；from_dict 已按最大恢复UID推进，此处只兜底保证新实体不与存档实体碰撞。
-	CardInstance._next_uid = maxi(CardInstance._next_uid, int(save_data.get("card_next_uid", 1)))
-	state.conquest_state = saved_conquest_state
-	conquest_mode.restore(state, _rng)
-	state.round_number = int(save_data.get("round_number", 0))
-	state.turn_number = int(save_data.get("turn_number", 0))
-	state.action_sequence = int(save_data.get("action_sequence", 0))
-	# 手牌限时视为到期表；键为实体UID，var_to_str 保留整数键，逐项转换只为防御外部构造的字符串键。
-	_hand_view_as_turn_expiries.clear()
-	var saved_expiries: Dictionary = save_data.get("hand_view_as_turn_expiries", {}) as Dictionary
-	for card_uid_variant: Variant in saved_expiries.keys():
-		_hand_view_as_turn_expiries[int(card_uid_variant)] = (saved_expiries[card_uid_variant] as Dictionary).duplicate(true)
-	# 恢复回合与阶段游标；额外回合链、额外出牌阶段、阶段生命周期与本回合用牌记录全部回到捕获时刻。
-	_restore_conquest_turn_flow_state(save_data.get("turn_flow", {}) as Dictionary)
-	_record_runtime_event("identity.start", "mode", {"player_count":state.players.size(), "seed":state.random_seed, "mode":state.match_mode, "resumed_from_save":true})
-	# 重新安装武将固有技能与模式技能（按存档记录的实际技能集合裁剪），再补装存档中的获得技能与临时技能，
-	# 最后回写全部技能内部状态。
-	_install_all_character_skills(saved_installed_skill_ids_by_player)
-	for restored_player: PlayerState in state.players:
-		_reinstall_saved_runtime_skills(restored_player)
-	_apply_skill_runtime_states(save_data.get("skill_runtime_states", {}) as Dictionary)
-	# 恢复类型与行动角色；turn_start 从下一回合开始，play_phase 由同一角色继续进行中的出牌阶段。
-	var resume_kind: String = str(save_data.get("resume_kind", "turn_start"))
-	var acting_player_id: int = int(save_data.get("next_turn_player_id", local_human_player_id))
-	if resume_kind == "play_phase":
-		add_log("继续上次的过关斩将：第%d关，第%d轮，第%d回合的出牌阶段。" % [conquest_mode.get_level(), maxi(state.round_number, 1), state.turn_number])
-		state.current_player_id = acting_player_id
-		state.current_phase = "play"
-		state.phase_index = int(save_data.get("phase_index", 3))
-		# 读档进入出牌阶段同样是一次阶段入口：必须清空轮回节额度并颁发新的实例号。
-		# 原先该分支直接写 current_phase = "play" 而不重置，会让上一会话的额度被沿用，造成“过度限制”。
-		_note_play_phase_entered(acting_player_id)
-		# 新的回合运行时父事件；旧事件ID属于上一次会话，恢复的阶段生命周期End/After改挂到本事件。
-		_current_turn_event_id = _record_runtime_event("phase", "turn", {"player_id":acting_player_id, "turn_number":state.turn_number, "round_number":state.round_number, "resumed_from_save":true})
-		_remap_restored_phase_lifecycle_parents(_current_turn_event_id)
-		_emit_state()
-		# 重建常驻出牌询问并按当前操作者继续；真人等待输入，AI角色由统一安全出口重新调度。
-		_begin_play_choice(acting_player_id)
-		_emit_state()
-		_ensure_ai_progress_after_resolution()
-		return true
-	add_log("继续上次的过关斩将：第%d关，第%d轮，第%d回合。" % [conquest_mode.get_level(), maxi(state.round_number, 1), state.turn_number + 1])
-	# 恢复完成后的过渡阶段；与普通开局的回合前窗口保持同名，避免快照短暂显示无效初始化阶段。
-	state.current_phase = "round_start"
-	_emit_state()
-	_start_turn(acting_player_id)
-	return true
+	return _conquest_checkpoint_service.resume_conquest_match(save_data)
 
 
 ## 为一名恢复角色补装存档记录的获得技能与临时技能实例；固有技能已由统一安装入口创建，不会重复订阅。
 ## 本入口不改写 acquired_skills 或 temporary_skills 记录，存档中的剩余次数与到期轮数保持原值。
 func _reinstall_saved_runtime_skills(player: PlayerState) -> void:
-	if player == null:
-		return
-	# 当前玩家技能实例表；固有与模式技能在统一安装入口已经写入。
-	var player_skills: Dictionary = skill_instances_by_player.get(player.player_id, {}) as Dictionary
-	# 待补装技能实例键；获得技能与临时技能共用同一运行时容器，同一实例键只安装一次。
-	# 键是实例键而非技能ID：同名技能的多份实例各有独立记录，必须逐份补装，否则读档后只剩首实例。
-	var runtime_skill_ids: Array[String] = []
-	for skill_id_variant: Variant in player.acquired_skills.keys():
-		runtime_skill_ids.append(str(skill_id_variant))
-	for skill_id_variant: Variant in player.temporary_skills.keys():
-		# 当前临时技能实例键；已在获得技能列表中时不重复登记。
-		var temporary_skill_id: String = str(skill_id_variant)
-		if not runtime_skill_ids.has(temporary_skill_id):
-			runtime_skill_ids.append(temporary_skill_id)
-	for skill_id: String in runtime_skill_ids:
-		if player_skills.has(skill_id):
-			continue
-		# 还原后的技能ID；记录里的 skill_id 字段是权威来源，旧存档缺失该字段时回落到实例键还原结果。
-		var restored_base_skill_id: String = str((player.acquired_skills.get(skill_id, {}) as Dictionary).get("skill_id", ""))
-		if restored_base_skill_id.is_empty():
-			restored_base_skill_id = str((player.temporary_skills.get(skill_id, {}) as Dictionary).get("skill_id", ""))
-		if restored_base_skill_id.is_empty():
-			restored_base_skill_id = SkillDefinition.base_skill_id_of(skill_id)
-		# 新技能运行时实例；目录缺失或领袖技一律跳过，对应存档记录保留但不产生实例。
-		var skill: SkillDefinition = GameDatabase.create_skill(restored_base_skill_id)
-		if skill == null or skill.leader_skill:
-			continue
-		# 按存档实例键安装：首实例键即技能ID，序号实例保持原有编号，读档后额度与配置仍能对上。
-		skill.set_instance_key(skill_id)
-		skill.bind(self, player.player_id)
-		player_skills[skill_id] = skill
-		skill.install()
-	skill_instances_by_player[player.player_id] = player_skills
-	# 读档补装获得/临时技能同样可能带来「武将牌始终背面向上」类锁定规则，因此在映射赋值后统一落实。
-	enforce_face_down_lock(player.player_id)
+	_conquest_checkpoint_service._reinstall_saved_runtime_skills(player)
 
 
 ## 从存档回填全部回合与阶段游标；额外回合链与额外出牌阶段的进度借此跨会话保留。
 ## 玩家ID键的字典统一经过整数键转换，防御外部工具以字符串键改写存档。
 func _restore_conquest_turn_flow_state(turn_flow: Dictionary) -> void:
-	_turn_order.restore(turn_flow)
-	_extra_play_phase_counts = _to_int_keyed_dictionary(turn_flow.get("extra_play_phase_counts", {}) as Dictionary)
-	_extra_play_phase_returns_to_finish = _to_int_keyed_dictionary(turn_flow.get("extra_play_phase_returns_to_finish", {}) as Dictionary)
-	_extra_play_phase_return_points = _to_int_keyed_dictionary(turn_flow.get("extra_play_phase_return_points", {}) as Dictionary)
-	_active_extra_play_phase_context = (turn_flow.get("active_extra_play_phase_context", {}) as Dictionary).duplicate(true)
-	_main_phase_play_conversions = _to_int_keyed_dictionary(turn_flow.get("main_phase_play_conversions", {}) as Dictionary)
-	_active_converted_play_phase_context = (turn_flow.get("active_converted_play_phase_context", {}) as Dictionary).duplicate(true)
-	_started_phase_lifecycles = (turn_flow.get("started_phase_lifecycles", {}) as Dictionary).duplicate(true)
-	_cards_used_this_turn_by_player = _to_int_keyed_dictionary(turn_flow.get("cards_used_this_turn_by_player", {}) as Dictionary)
-	# 出牌阶段实例号随存档恢复；缺失（旧存档）按0处理，服务侧随即由首个阶段入口重新颁发，不会误清空。
-	_play_phase_scope_sequence = maxi(int(turn_flow.get("play_phase_scope_sequence", 0)), 0)
-
-
-## 把任意来源字典的键统一转换为整数玩家ID；容器值深复制，标量值原样保留。
-func _to_int_keyed_dictionary(source: Dictionary) -> Dictionary:
-	# 转换结果；键冲突时后写入项覆盖，正常存档不会同时存在同值的整数键与字符串键。
-	var result: Dictionary = {}
-	for key_variant: Variant in source.keys():
-		# 当前条目值；数组与字典深复制，防止恢复后的运行时与存档字典共享容器。
-		var value: Variant = source[key_variant]
-		if value is Dictionary:
-			result[int(key_variant)] = (value as Dictionary).duplicate(true)
-		elif value is Array:
-			result[int(key_variant)] = (value as Array).duplicate(true)
-		else:
-			result[int(key_variant)] = value
-	return result
-
-
-## 把恢复的阶段生命周期游标重新挂到新建的回合运行时事件；旧父事件ID属于上一次会话不再有效。
-func _remap_restored_phase_lifecycle_parents(new_parent_event_id: int) -> void:
-	for lifecycle_key_variant: Variant in _started_phase_lifecycles.keys():
-		# 当前生命周期记录；只更新父事件ID，状态游标与阶段数据保持存档原值。
-		var lifecycle: Dictionary = _started_phase_lifecycles[lifecycle_key_variant] as Dictionary
-		lifecycle["parent_event_id"] = new_parent_event_id
-		_started_phase_lifecycles[lifecycle_key_variant] = lifecycle
+	_conquest_checkpoint_service._restore_conquest_turn_flow_state(turn_flow)
 
 
 ## 检查身份胜负条件并结束对局。
@@ -16374,580 +9728,150 @@ func _string_array(values: Array) -> Array[String]:
 
 ## 处理网络网关交付的行为字典；网络与本地动作共用完全相同的校验入口。
 func _on_network_command_received(command_data: Dictionary) -> void:
-	if network_gateway != null and network_gateway.is_lan_client():
-		return
-	# 当前远端发送者；仅 LAN 内置传输提供正数 peer_id，REMOTE 外部适配器可保持0并自行返回错误。
-	var sender_peer_id: int = network_gateway.get_current_incoming_peer_id() if network_gateway != null else 0
-	_last_action_rejection_message = ""
-	if not submit_action(PlayerAction.from_dict(command_data)) and sender_peer_id > NetworkGateway.SERVER_PEER_ID:
-		# 当前拒绝原因；规则入口通常已经写入明确文本，空值只用于异常扩展的稳定兜底。
-		var rejection_message: String = _last_action_rejection_message if not _last_action_rejection_message.is_empty() else "房主拒绝了当前网络操作。"
-		network_gateway.send_game_event_to_peer("action_rejected", {"message":rejection_message}, sender_peer_id)
+	_replication_service._on_network_command_received(command_data)
 
 
 ## 把网络 ChoiceResponse 转换为兼容动作入口；事件运行时仍会再次校验事件、玩家、数量和候选。
 func _on_network_choice_response_received(response_data: Dictionary) -> void:
-	if network_gateway != null and network_gateway.is_lan_client():
-		return
-	var response: ChoiceResponse = ChoiceResponse.from_dict(response_data)
-	var action: PlayerAction = PlayerAction.new("choice_response", response.actor_id)
-	action.client_sequence = response.client_sequence
-	action.payload = response.to_dict()
-	submit_action(action)
+	_replication_service._on_network_choice_response_received(response_data)
 
 
 ## 局域网客户端接收房主定向快照；快照只驱动表现和无状态预览，不创建本地规则服务或随机源。
 func _on_network_snapshot_received(snapshot_data: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_client():
-		return
-	_remote_snapshot = snapshot_data.duplicate(true)
-	# 本机被授权代提交的 actor 列表；房主在该 peer 的专属快照里下发，缺席等价于空列表（与改动前行为一致）。
-	# 它只服务客户端的提交与请求放行判定，不写任何规则状态。
-	_lan_proxy_actor_ids.clear()
-	for actor_id_variant: Variant in _remote_snapshot.get(SNAPSHOT_CONTROLLED_ACTOR_IDS_KEY, []) as Array:
-		_lan_proxy_actor_ids.append(int(actor_id_variant))
-	_remote_snapshot.erase(SNAPSHOT_CONTROLLED_ACTOR_IDS_KEY)
-	# 定向代操控快照把本机操作对象改写为被操控者：快照本身就是以该 actor 为观察者裁剪的（含其手牌与技能栏），
-	# 因此界面全量跟随 local_human_player_id 即可正确显示被操控者的第一视角，界面无需新增任何接口。
-	# 协议身份 _lan_bound_player_id 保持不变，代理授权与逐 peer 快照路由因此仍然成立。
-	var delegated_viewer_id: int = int(_remote_snapshot.get(SNAPSHOT_DELEGATED_VIEWER_ID_KEY, -1))
-	_remote_snapshot.erase(SNAPSHOT_DELEGATED_VIEWER_ID_KEY)
-	if _lan_bound_player_id >= 0:
-		# 代理快照切到被操控者；普通快照则交还协议绑定的自身视角（操控结束后的归位路径）。
-		local_human_player_id = delegated_viewer_id if delegated_viewer_id >= 0 else _lan_bound_player_id
-	# 选将私有快照；房主把它嵌入同一可靠状态包，避免候选与公共 GameState 分两次到达造成界面闪烁。
-	var selection_snapshot: Dictionary = (_remote_snapshot.get("character_selection", {}) as Dictionary).duplicate(true)
-	_remote_snapshot.erase("character_selection")
-	state_changed.emit(_remote_snapshot.duplicate(true))
-	public_card_choice_display_changed.emit((_remote_snapshot.get("public_card_choice_display", {}) as Dictionary).duplicate(true))
-	if not selection_snapshot.is_empty():
-		character_selection_changed.emit(selection_snapshot)
+	_replication_service._on_network_snapshot_received(snapshot_data)
 
 
 ## 局域网客户端接收只属于自己的兼容 UI 选择请求；其他玩家请求不会由网关定向到本连接。
 func _on_network_choice_request_received(request_data: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_client():
-		return
-	# 请求选择者；兼容 UI 请求使用 chooser_id，通用 ChoiceRequest 使用 actor_id。
-	var chooser_id: int = int(request_data.get("chooser_id", request_data.get("actor_id", -1)))
-	# 默认只接受本人请求；本机是某被操控者的操控者时，房主会把该被操控者的请求定向到本连接，
-	# 此时同样放行，否则被操控者的响应窗口会永久悬停（只有授权列表来自房主，客户端不得自行推断）。
-	# 未携带 chooser_id 的兼容请求保持既有行为直接发出，由界面按请求自身的归属字段继续判定。
-	if int(request_data.get("chooser_id", request_data.get("actor_id", -1))) < 0:
-		card_choice_requested.emit(request_data.duplicate(true))
-		return
-	if chooser_id != _bound_local_player_id() and not _lan_proxy_actor_ids.has(chooser_id):
-		return
-	card_choice_requested.emit(request_data.duplicate(true))
+	_replication_service._on_network_choice_request_received(request_data)
 
 
 ## 局域网客户端分发房主发送的只读表现事件；事件白名单确保网络数据只能触发既有 UI 信号。
 func _on_network_game_event_received(event_type: String, event_payload: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_client():
-		return
-	if event_type == "log_added":
-		log_added.emit(str(event_payload.get("message", "")))
-	elif event_type == "action_rejected":
-		action_rejected.emit(str(event_payload.get("message", "房主拒绝了当前操作。")))
-	elif event_type == "card_presentation":
-		card_presentation_requested.emit((event_payload.get("presentation", {}) as Dictionary).duplicate(true))
-	elif event_type == "card_transfer":
-		card_transfer_requested.emit(
-			(event_payload.get("card", {}) as Dictionary).duplicate(true),
-			int(event_payload.get("source_player_id", -1)),
-			str(event_payload.get("source_zone", "")),
-			int(event_payload.get("target_player_id", -1)),
-			str(event_payload.get("target_zone", ""))
-		)
-	elif event_type == "draw_batch_started":
-		draw_presentation_batch_started.emit(int(event_payload.get("batch_id", -1)), int(event_payload.get("player_id", -1)))
-	elif event_type == "draw_batch_finished":
-		draw_presentation_batch_finished.emit(int(event_payload.get("batch_id", -1)), int(event_payload.get("player_id", -1)))
-	elif event_type == "card_animation_reset":
-		card_animation_ownership_reset_requested.emit(int(event_payload.get("card_uid", -1)))
-	elif event_type == "skill_activated":
-		skill_activated.emit(int(event_payload.get("player_id", -1)), str(event_payload.get("skill_name", "")), (event_payload.get("context", {}) as Dictionary).duplicate(true))
-	elif event_type == "skill_target_indicated":
-		skill_target_indicated.emit(int(event_payload.get("source_player_id", -1)), _int_array(event_payload.get("target_player_ids", []) as Array))
-	elif event_type == "equipment_activated":
-		equipment_activated.emit(int(event_payload.get("player_id", -1)), str(event_payload.get("equipment_name", "")), (event_payload.get("context", {}) as Dictionary).duplicate(true))
-	elif event_type == "voice_presentation":
-		voice_presentation_requested.emit((event_payload.get("presentation", {}) as Dictionary).duplicate(true))
-	elif event_type == "public_card_choice_display":
-		public_card_choice_display_changed.emit((event_payload.get("display", {}) as Dictionary).duplicate(true))
-	elif event_type == "match_finished":
-		match_finished.emit(str(event_payload.get("winner", "")))
-	elif event_type == PRESENTATION_EVENT_AHHA_MOMENT_STARTED:
-		# 房主广播的阿哈时刻演出开始；复用既有表现信号交给表现层播放过场，
-		# 客户端不因此重建规则对象、不配置 AhhaMomentSystem，也不执行任何概率判定与欢愉技队列。
-		ahha_moment_started.emit(int(event_payload.get("performance_count", 0)), str(event_payload.get("source", "")))
-	elif event_type == "identity_behavior":
-		# 房主广播的公开目标行为；客户端用本地身份模型重放同一推断，网络只承载行为本身而非房主算好的标记结果。
-		_apply_replayed_identity_behavior(
-			int(event_payload.get("actor_id", -1)),
-			(event_payload.get("ai_profile", {}) as Dictionary).duplicate(true),
-			_int_array(event_payload.get("target_ids", []) as Array)
-		)
-	elif event_type == "identity_response":
-		# 房主广播的公开响应牌行为；上下文只含结算方向与相关角色，不含任何隐藏手牌或完整结算上下文。
-		_apply_replayed_identity_response(
-			int(event_payload.get("responder_id", -1)),
-			str(event_payload.get("card_definition_id", "")),
-			str(event_payload.get("trick_id", "")),
-			(event_payload.get("response_context", {}) as Dictionary).duplicate(true)
-		)
+	_replication_service._on_network_game_event_received(event_type, event_payload)
 
 
 ## 构建公开目标行为的广播载荷；只含房主已算好的只读身份观察配置与实际目标，不含任何隐藏状态。
 func build_identity_behavior_payload(actor_id: int, ai_profile: Dictionary, target_ids: Array[int]) -> Dictionary:
-	# 行为玩家稳定 ID；客户端按该 ID 更新自己身份模型中的对应条目。
-	var behavior_actor_id: int = actor_id
-	# 身份观察配置副本；沿用房主按当时权威快照算好的只读 AI 配置，客户端不重新推导以保证两侧证据完全一致。
-	var behavior_ai_profile: Dictionary = ai_profile.duplicate(true)
-	# 实际公开目标数组副本；保持声明顺序，空数组表示该行为没有目标。
-	var behavior_target_ids: Array[int] = target_ids.duplicate()
-	return {
-		"actor_id":behavior_actor_id,
-		"ai_profile":behavior_ai_profile,
-		"target_ids":behavior_target_ids,
-	}
+	return _replication_service.build_identity_behavior_payload(actor_id, ai_profile, target_ids)
 
 
 ## 构建公开响应牌行为的广播载荷；上下文只保留身份模型读取的三个公开键，避免整段结算上下文进入网络。
 func build_identity_response_payload(responder_id: int, card_definition_id: String, trick_id: String, response_context: Dictionary) -> Dictionary:
-	# 响应者稳定 ID；无懈可击的响应者即本次被观察的角色。
-	var response_responder_id: int = responder_id
-	# 响应牌定义 ID；客户端用本地同版本数据库解析该牌的模式与显式暴露值。
-	var response_card_definition_id: String = card_definition_id
-	# 原锦囊定义 ID；客户端据此还原该锦囊对目标的正负行为方向。
-	var response_trick_id: String = trick_id
-	# 公开响应上下文；只保留原锦囊使用者、当前目标与本次抵消方向，其余结算字段不下发。
-	var public_response_context: Dictionary = {
-		"source_id":int(response_context.get("source_id", -1)),
-		"target_id":int(response_context.get("target_id", -1)),
-		"negated":bool(response_context.get("negated", false)),
-	}
-	return {
-		"responder_id":response_responder_id,
-		"card_definition_id":response_card_definition_id,
-		"trick_id":response_trick_id,
-		"response_context":public_response_context,
-	}
+	return _replication_service.build_identity_response_payload(responder_id, card_definition_id, trick_id, response_context)
 
 
 ## 房主把一次公开目标行为广播给全部远端客户端；离线与 REMOTE 模式安全返回，本地观察不受影响。
 func _broadcast_identity_behavior(actor_id: int, ai_profile: Dictionary, target_ids: Array[int]) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	network_gateway.broadcast_game_event("identity_behavior", build_identity_behavior_payload(actor_id, ai_profile, target_ids))
+	_replication_service._broadcast_identity_behavior(actor_id, ai_profile, target_ids)
 
 
 ## 房主把一次公开响应牌行为广播给全部远端客户端；网络层只承载公开结算方向，不下发任何身份推断结果。
 func _broadcast_identity_response(responder_id: int, card_definition_id: String, trick_id: String, response_context: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	network_gateway.broadcast_game_event("identity_response", build_identity_response_payload(responder_id, card_definition_id, trick_id, response_context))
-
-
-## 客户端重放房主广播的公开目标行为；观察者固定为本地真人，因此本地玩家自己的行为与房主一致地不参与自动标记。
-func _apply_replayed_identity_behavior(actor_id: int, ai_profile: Dictionary, target_ids: Array[int]) -> void:
-	if ai_coordinator == null or actor_id < 0 or ai_profile.is_empty():
-		return
-	# 重放所用快照；客户端以最近一次房主快照作为身份模型的背景数据，两者都没有时不重放。
-	# 联机客户端只使用裁剪后的远端快照，不能读取可能遗留的旧本地对局。
-	var observation_snapshot: Dictionary = _remote_snapshot
-	if observation_snapshot.is_empty():
-		return
-	ai_coordinator.observe_public_behavior(observation_snapshot, actor_id, ai_profile, target_ids, local_human_player_id)
-
-
-## 客户端重放房主广播的公开响应牌行为；牌面与锦囊定义从客户端本地数据库解析，不依赖网络下发完整定义。
-func _apply_replayed_identity_response(responder_id: int, card_definition_id: String, trick_id: String, response_context: Dictionary) -> void:
-	if ai_coordinator == null or responder_id < 0 or card_definition_id.is_empty():
-		return
-	# 重放所用快照；与目标行为重放共用同一来源，保证两侧证据基于同一份对局数据。
-	# 联机客户端只使用裁剪后的远端快照，不读取旧本地对局。
-	var observation_snapshot: Dictionary = _remote_snapshot
-	if observation_snapshot.is_empty():
-		return
-	# 响应牌静态定义；客户端与房主使用同版本内容数据库，可直接解析响应模式与显式暴露值。
-	var counter_card_definition: Dictionary = GameDatabase.get_card(card_definition_id)
-	# 原锦囊静态定义；用于把本次无懈的抵消结果还原为对目标的正负行为方向。
-	var response_subject_definition: Dictionary = GameDatabase.get_card(trick_id)
-	if counter_card_definition.is_empty() or response_subject_definition.is_empty():
-		return
-	ai_coordinator.observe_card_response(observation_snapshot, responder_id, counter_card_definition, response_subject_definition, response_context, local_human_player_id)
+	_replication_service._broadcast_identity_response(responder_id, card_definition_id, trick_id, response_context)
 
 
 ## 清理客户端远端快照；离开房间或房主断开时调用，避免返回主菜单后仍用旧对局数据判断交互。
 func clear_remote_network_state() -> void:
-	_remote_snapshot.clear()
+	_replication_service.clear_remote_network_state()
 
 
 ## 房主在正式开局广播或重连补发时主动重发当前状态；不推进阶段、不增加动作序号。
 func replicate_current_state() -> void:
-	_emit_state()
+	_replication_service.replicate_current_state()
 
 
 ## 房主把兼容选择请求只发送给对应远端真人；本地房主和 AI 继续消费原有信号或调度器。
 func _replicate_choice_request_to_remote_player(choice_data: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	# 请求选择者稳定 ID；不存在或已掉线时不发送，断线托管由独立回调接管。
-	var chooser_id: int = int(choice_data.get("chooser_id", -1))
-	# 对应远端 peer；房主自身固定为1，AI与掉线玩家返回0。
-	# 请求的 actor 与候选仍归选择者所有；仅把投递连接解析为其当前合法输入提供者。
-	var peer_id: int = network_gateway.get_peer_id_for_player(_resolve_turn_input_submitter(chooser_id))
-	if peer_id > NetworkGateway.SERVER_PEER_ID:
-		# 代理请求可能要求从被操控者切回本体；先发送完整视角与授权，界面才会接受紧随其后的窗口。
-		if is_turn_input_delegated(chooser_id) or not _get_controlled_actor_ids_for_controller(chooser_id).is_empty():
-			_emit_state()
-		network_gateway.send_choice_request_to_peer(choice_data, peer_id)
+	_replication_service._replicate_choice_request_to_remote_player(choice_data)
 
 
 ## 对局中远端玩家掉线后标记离线托管并注册基础 AI；当前选将、选择窗口或出牌阶段均从现有统一调度入口继续。
 func _on_lan_match_peer_disconnected(player_id: int, display_name: String) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or state == null or state.game_over or player_id < 0:
-		return
-	# 当前断线玩家状态；已手动托管的玩家也必须切换为离线文案，并禁止后续取消托管。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null:
-		return
-	if player.auto_managed and player.auto_managed_offline:
-		return
-	# 掉线者既可能是操控者（其代打权立即失效，被操控者回落为本人）也可能是被操控者（登记一并清除）。
-	# 清理排在托管设置之前，避免“登记已失效但仍被认为由掉线玩家操控”的中间态被快照广播出去。
-	_clear_turn_input_delegation_for_player(player_id)
-	_set_player_auto_management(player_id, true, true)
-	add_log("%s已断开连接，由 AI 接管后续操作。" % display_name)
+	_replication_service._on_lan_match_peer_disconnected(player_id, display_name)
 
 
 ## 对局中远端玩家携令牌重连成功后恢复真人控制；网关已重绑连接映射，这里负责解除离线托管并补发私有数据。
 ## 解除托管复用统一托管入口：注销基础 AI、递增动作序号、向重连客户端重发裁剪快照并重发仍在等待的选择请求。
 func _on_lan_match_peer_reconnected(player_id: int, display_name: String) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or state == null or player_id < 0:
-		return
-	# 重连玩家的权威状态；玩家缺失、终局或未处于托管时不修改任何规则字段，仅补发快照让客户端界面自行恢复。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or state.game_over or not player.auto_managed:
-		# 未处于托管的正常重连也必须重发授权表：网关在掉线时已回收该 peer 的全部代理权。
-		_rebuild_lan_proxy_authorizations()
-		replicate_current_state()
-		return
-	_set_player_auto_management(player_id, false, false)
-	# 重连只按当前权威登记表重新下发代理授权，**不**恢复掉线时已清除的登记：
-	# 登记属于“本回合由谁操控”的规则事实，跨断线自动续存会让过期授权重新生效。
-	_rebuild_lan_proxy_authorizations()
-	add_log("%s已重新连接，恢复手动操作。" % display_name)
+	_replication_service._on_lan_match_peer_reconnected(player_id, display_name)
 
 
 ## 使网关中全部断线座位预约失效；对局结束与重开新局时调用，旧对局的重连令牌不再能恢复座位。
 ## 重开新局时掉线玩家已不在真人映射内，其规则座位由 AI 正常补位，不存在可交还的托管状态。
 func _invalidate_lan_seat_reservations() -> void:
-	if network_gateway != null and network_gateway.is_lan_host():
-		network_gateway.clear_lan_seat_reservations()
+	_replication_service._invalidate_lan_seat_reservations()
 
 
 ## 客户端根据房主下发的完整合法动作集合生成普通卡牌预览；该结果只控制 UI，不能替代房主最终校验。
 func _get_remote_card_use_preview(player_id: int, card_uid: int, selected_target_ids: Array[int]) -> Dictionary:
-	# 默认预览；没有匹配动作时仍提供稳定字段，界面可安全禁用确定按钮。
-	var result: Dictionary = {
-		"card_found":false,
-		"can_submit":false,
-		"validation_error":"当前卡牌不可用。",
-		"legal_target_ids":[],
-		"normalized_target_ids":selected_target_ids.duplicate(),
-		"target_mode":"",
-		"min_targets":0,
-		"max_targets":0,
-		"description":"",
-	}
-	if player_id != local_human_player_id or _remote_snapshot.is_empty() or bool(_remote_snapshot.get("game_over", false)):
-		return result
-	# 当前私有实体快照；只在本地手牌或木牛“粮”中查找，不读取其他玩家隐藏卡牌。
-	var card_snapshot: Dictionary = _find_remote_owned_card_snapshot(player_id, card_uid, false)
-	if card_snapshot.is_empty():
-		return result
-	# 当前静态卡牌定义；目标数量与说明属于公开内容数据，可在客户端本地数据库解析。
-	var definition: Dictionary = GameDatabase.get_card(str(card_snapshot.get("definition_id", "")))
-	result["card_found"] = true
-	result["target_mode"] = str(definition.get("target_mode", ""))
-	result["min_targets"] = int(definition.get("min_targets", 0))
-	result["max_targets"] = int(definition.get("max_targets", 0))
-	result["description"] = str(definition.get("description", ""))
-	# 下一步合法目标集合；动作数组已经由房主按当前技能、装备、距离和次数修正完整枚举。
-	var legal_target_ids: Array[int] = []
-	# 权威动作中的最小目标数；技能或装备修正可以改变静态卡牌定义，因此从实际合法组合重新统计。
-	var authoritative_minimum_target_count: int = -1
-	# 权威动作中的最大目标数；用于客户端目标选择上限，避免静态 max_targets 忽略临时规则修正。
-	var authoritative_maximum_target_count: int = -1
-	for action_variant: Variant in _remote_snapshot.get("local_legal_actions", []) as Array:
-		# 当前候选动作；只匹配同一实体的标准 use_card，不把重铸或装备动作混入目标预览。
-		var action: Dictionary = action_variant as Dictionary
-		if str(action.get("action_type", "")) != "use_card" or int(action.get("card_uid", -1)) != card_uid:
-			continue
-		# 当前动作目标；保留借刀杀人等顺序语义，前缀匹配决定下一次可点目标。
-		var action_target_ids: Array[int] = _int_array(action.get("target_ids", []) as Array)
-		authoritative_minimum_target_count = action_target_ids.size() if authoritative_minimum_target_count < 0 else mini(authoritative_minimum_target_count, action_target_ids.size())
-		authoritative_maximum_target_count = maxi(authoritative_maximum_target_count, action_target_ids.size())
-		if _int_arrays_equal(action_target_ids, selected_target_ids):
-			result["can_submit"] = true
-			result["validation_error"] = ""
-			# 规则展开后的目标列表；群体牌 target_ids 仍为空，暗置预览必须读独立字段。
-			var expanded_target_ids: Array[int] = _int_array(action.get("normalized_target_ids", []) as Array)
-			if expanded_target_ids.is_empty():
-				expanded_target_ids = action_target_ids.duplicate()
-			result["normalized_target_ids"] = expanded_target_ids
-		if _is_int_array_prefix(selected_target_ids, action_target_ids) and action_target_ids.size() > selected_target_ids.size():
-			# 当前合法动作中紧随已选前缀的目标；加入去重集合供界面继续高亮。
-			var next_target_id: int = action_target_ids[selected_target_ids.size()]
-			if not legal_target_ids.has(next_target_id):
-				legal_target_ids.append(next_target_id)
-	result["legal_target_ids"] = legal_target_ids
-	# 群体锦囊：提交形态目标为空，静态 max_targets 仍用于界面；权威组合数量对空数组无意义。
-	var remote_target_mode: String = str(result.get("target_mode", ""))
-	if remote_target_mode in ["all_players", "all_others"]:
-		result["min_targets"] = int(definition.get("min_targets", 0))
-		result["max_targets"] = int(definition.get("max_targets", 99))
-	elif authoritative_minimum_target_count >= 0:
-		result["min_targets"] = authoritative_minimum_target_count
-		result["max_targets"] = authoritative_maximum_target_count
-	return result
+	return _replication_service._get_remote_card_use_preview(player_id, card_uid, selected_target_ids)
 
 
 ## 客户端根据房主合法动作集合生成装备主动预览；当前实现通用支持“材料为动作牌”和“装备为动作牌”两类元数据。
 func _get_remote_equipment_action_preview(player_id: int, equipment_uid: int, payload: Dictionary, selected_target_ids: Array[int]) -> Dictionary:
-	if player_id != local_human_player_id or _remote_snapshot.is_empty():
-		return {}
-	# 当前装备快照；只从本地玩家公开装备区按实体 UID 查找。
-	var equipment_snapshot: Dictionary = _find_remote_owned_card_snapshot(player_id, equipment_uid, true)
-	if equipment_snapshot.is_empty():
-		return {}
-	# 当前装备定义；主动动作类型、材料数量和动作牌来源均由卡牌源码元数据前置声明。
-	var definition: Dictionary = GameDatabase.get_card(str(equipment_snapshot.get("definition_id", "")))
-	# 装备声明的出牌阶段动作类型；空值表示该装备没有可从此入口发动的主动动作。
-	var action_type: String = str(definition.get("play_phase_action_type", ""))
-	# 装备动作要求的材料数量；客户端据此判断是否具备形成完整合法动作的可能。
-	var required_material_count: int = int(definition.get("play_phase_material_count", 0))
-	# 动作牌来源模式；material 表示材料本身作为动作牌，其余模式使用装备实体作为动作牌。
-	var action_card_source: String = str(definition.get("play_phase_action_card_source", "equipment"))
-	# 当前客户端已选材料；顺序只用于提交表现，合法动作匹配按成员集合处理。
-	var material_card_uids: Array[int] = _int_array(payload.get("material_card_uids", []) as Array)
-	# 匹配当前材料的权威合法动作；只有完整材料组合才会产生候选。
-	var matching_actions: Array[Dictionary] = []
-	for action_variant: Variant in _remote_snapshot.get("local_legal_actions", []) as Array:
-		# 当前权威合法动作；必须同时匹配动作类型、装备实体与已选材料。
-		var action: Dictionary = action_variant as Dictionary
-		if str(action.get("action_type", "")) != action_type:
-			continue
-		if action_card_source == "material":
-			if material_card_uids.size() == 1 and int(action.get("card_uid", -1)) == material_card_uids[0]:
-				matching_actions.append(action)
-		else:
-			# 动作 payload 中的材料；丈八蛇矛等装备以装备 UID 作为 card_uid，并单独保存材料数组。
-			var action_material_uids: Array[int] = _int_array(((action.get("payload", {}) as Dictionary).get("material_card_uids", []) as Array))
-			if int(action.get("card_uid", -1)) == equipment_uid and _int_arrays_have_same_members(action_material_uids, material_card_uids):
-				matching_actions.append(action)
-	# 装备预览默认值；说明来自本地静态定义，目标字段由匹配动作补齐。
-	var result: Dictionary = {
-		"card_found":material_card_uids.size() == required_material_count and not matching_actions.is_empty(),
-		"can_submit":false,
-		"validation_error":"请选择符合要求的手牌材料。",
-		"legal_target_ids":[],
-		"normalized_target_ids":selected_target_ids.duplicate(),
-		"target_mode":"single_other",
-		"min_targets":1,
-		"max_targets":1,
-		"description":str(definition.get("description", "")),
-	}
-	# 木牛流马的第一段只有材料选择；转移目标改由存入成功后的独立询问决定，因此本段不提供任何目标。
-	if action_type == "store_wooden_ox" and not matching_actions.is_empty():
-		result["card_found"] = material_card_uids.size() == required_material_count
-		result["can_submit"] = bool(result["card_found"])
-		result["validation_error"] = "" if bool(result["can_submit"]) else "请选择一张要存入木牛流马的手牌。"
-		result["confirm_prompt"] = "确定后将这张手牌扣置为“粮”"
-		result["legal_target_ids"] = []
-		result["target_mode"] = "none"
-		result["min_targets"] = 0
-		result["max_targets"] = 0
-		return result
-	# 普通装备动作；使用完整合法动作目标数组执行前缀与精确匹配。
-	var legal_target_ids: Array[int] = []
-	for action: Dictionary in matching_actions:
-		# 当前装备动作的有序目标数组；顺序影响多目标装备动作的后续选择提示。
-		var action_target_ids: Array[int] = _int_array(action.get("target_ids", []) as Array)
-		if _int_arrays_equal(action_target_ids, selected_target_ids):
-			result["can_submit"] = true
-			result["validation_error"] = ""
-		if _is_int_array_prefix(selected_target_ids, action_target_ids) and action_target_ids.size() > selected_target_ids.size():
-			# 当前匹配动作的下一合法目标；重复目标只保留一次高亮记录。
-			var next_target_id: int = action_target_ids[selected_target_ids.size()]
-			if not legal_target_ids.has(next_target_id):
-				legal_target_ids.append(next_target_id)
-	result["legal_target_ids"] = legal_target_ids
-	return result
-
-
-## 在远端裁剪快照中按 UID 查找本地玩家拥有的牌；equipment_only 决定搜索装备区或手牌与木牛区。
-func _find_remote_owned_card_snapshot(player_id: int, card_uid: int, equipment_only: bool) -> Dictionary:
-	for player_variant: Variant in _remote_snapshot.get("players", []) as Array:
-		# 当前玩家快照；只处理与本地稳定玩家 ID 匹配的私有对象。
-		var player_snapshot: Dictionary = player_variant as Dictionary
-		if int(player_snapshot.get("player_id", -1)) != player_id:
-			continue
-		if equipment_only:
-			for equipment_variant: Variant in (player_snapshot.get("equipment", {}) as Dictionary).values():
-				# 当前公开装备实体；装备区牌面公开，可直接按 UID 返回完整副本。
-				var equipment: Dictionary = equipment_variant as Dictionary
-				if int(equipment.get("uid", -1)) == card_uid:
-					return equipment.duplicate(true)
-			return {}
-		for card_variant: Variant in player_snapshot.get("hand", []) as Array:
-			# 当前本地手牌实体；裁剪快照只会为观察者本人提供完整牌面。
-			var hand_card: Dictionary = card_variant as Dictionary
-			if int(hand_card.get("uid", -1)) == card_uid:
-				return hand_card.duplicate(true)
-		for card_variant: Variant in player_snapshot.get("wooden_ox_storage", []) as Array:
-			# 当前木牛私有存牌实体；与手牌采用相同 UID 查找和副本返回规则。
-			var stored_card: Dictionary = card_variant as Dictionary
-			if int(stored_card.get("uid", -1)) == card_uid:
-				return stored_card.duplicate(true)
-		return {}
-	return {}
-
-
-## 判断两个整数数组是否逐项相等；目标选择顺序具有规则语义，不能使用无序集合比较。
-func _int_arrays_equal(first_values: Array[int], second_values: Array[int]) -> bool:
-	if first_values.size() != second_values.size():
-		return false
-	for index: int in range(first_values.size()):
-		if first_values[index] != second_values[index]:
-			return false
-	return true
-
-
-## 判断已选目标是否为某条完整合法动作目标的顺序前缀；用于借刀杀人等分步多目标高亮。
-func _is_int_array_prefix(prefix_values: Array[int], complete_values: Array[int]) -> bool:
-	if prefix_values.size() > complete_values.size():
-		return false
-	for index: int in range(prefix_values.size()):
-		if prefix_values[index] != complete_values[index]:
-			return false
-	return true
-
-
-## 判断两个材料 UID 数组是否包含相同成员；装备材料顺序不改变规则结果，但重复 UID 仍会因计数不等被拒绝。
-func _int_arrays_have_same_members(first_values: Array[int], second_values: Array[int]) -> bool:
-	if first_values.size() != second_values.size():
-		return false
-	for value: int in first_values:
-		if not second_values.has(value):
-			return false
-	return true
+	return _replication_service._get_remote_equipment_action_preview(player_id, equipment_uid, payload, selected_target_ids)
 
 
 ## 将一条规则日志广播给全部局域网客户端；日志文本属于公开语义，不包含节点或可执行对象。
 func _replicate_log_event(message: String) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("log_added", {"message":message})
+	_replication_service._replicate_log_event(message)
 
 
 ## 广播公开牌面表现；发送前移除“哪些玩家曾私下知晓此牌”等不影响画面的内部可见性元数据。
 func _replicate_card_presentation_event(presentation_data: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	# 可发送表现副本；卡牌已经进入使用、展示或判定公共事件，牌面本身可公开。
-	var safe_presentation: Dictionary = presentation_data.duplicate(true)
-	# 可发送牌面副本；移除仅供权威端追踪隐藏知识的内部字段后再广播。
-	var safe_card: Dictionary = (safe_presentation.get("card_data", {}) as Dictionary).duplicate(true)
-	safe_card.erase("known_to")
-	safe_card.erase("private_owner_id")
-	safe_presentation["card_data"] = safe_card
-	network_gateway.broadcast_game_event("card_presentation", {"presentation":safe_presentation})
+	_replication_service._replicate_card_presentation_event(presentation_data)
 
 
 ## 广播技能发动与卡牌使用、打出的语音表现；负载只含已公开数据，不泄露手牌归属、身份或随机种子。
 func _replicate_voice_presentation_event(presentation_data: Dictionary) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	# 可发送副本；音频负载本身不含任何隐藏知识，深复制后即可安全广播给全部客户端。
-	var safe_presentation: Dictionary = presentation_data.duplicate(true)
-	network_gateway.broadcast_game_event("voice_presentation", {"presentation":safe_presentation})
+	_replication_service._replicate_voice_presentation_event(presentation_data)
 
 
 ## 按观察者裁剪牌区移动表现；非当事人看到摸牌或私有手牌转移时只收到 UID 和统一牌背语义。
 func _replicate_card_transfer_event(card_data: Dictionary, source_player_id: int, source_zone: String, target_player_id: int, target_zone: String) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	for peer_id_variant: Variant in network_gateway.get_remote_player_assignments().keys():
-		# 当前远端网络 peer；每个观察者需要独立裁剪同一次移动表现。
-		var peer_id: int = int(peer_id_variant)
-		# 当前 peer 对应的稳定玩家 ID；决定该观察者是否为私有牌转移当事人。
-		var viewer_id: int = int(network_gateway.get_remote_player_assignments().get(peer_id, -1))
-		# 当前观察者能否看到完整牌面；公共来源、公开弃牌和转移当事人均可见。
-		var reveal_card: bool = target_zone == "discard_pile" or source_player_id == viewer_id or target_player_id == viewer_id or source_zone not in ["draw_pile", "hand", "wooden_ox"]
-		# 观察者牌面副本；未知牌只保留动画去重 UID 与可选摸牌批次编号。
-		var viewer_card: Dictionary = card_data.duplicate(true) if reveal_card else {"uid":int(card_data.get("uid", -1))}
-		if card_data.has(DRAW_PRESENTATION_BATCH_ID_KEY):
-			viewer_card[DRAW_PRESENTATION_BATCH_ID_KEY] = int(card_data.get(DRAW_PRESENTATION_BATCH_ID_KEY, -1))
-		viewer_card.erase("known_to")
-		viewer_card.erase("private_owner_id")
-		network_gateway.send_game_event_to_peer("card_transfer", {
-			"card":viewer_card,
-			"source_player_id":source_player_id,
-			"source_zone":source_zone,
-			"target_player_id":target_player_id,
-			"target_zone":target_zone,
-		}, peer_id)
+	_replication_service._replicate_card_transfer_event(card_data, source_player_id, source_zone, target_player_id, target_zone)
 
 
 ## 广播摸牌表现批次开始；该事件只包含批次与目标玩家 ID，不包含牌面。
 func _replicate_draw_batch_started_event(batch_id: int, player_id: int) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("draw_batch_started", {"batch_id":batch_id, "player_id":player_id})
+	_replication_service._replicate_draw_batch_started_event(batch_id, player_id)
 
 
 ## 广播摸牌表现批次完成；客户端据此统一播放已经按观察者裁剪的批次卡牌。
 func _replicate_draw_batch_finished_event(batch_id: int, player_id: int) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("draw_batch_finished", {"batch_id":batch_id, "player_id":player_id})
+	_replication_service._replicate_draw_batch_finished_event(batch_id, player_id)
 
 
 ## 广播牌面动画所有权重置信号；只含公开稳定 UID，不携带规则状态。
 func _replicate_card_animation_reset_event(card_uid: int) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("card_animation_reset", {"card_uid":card_uid})
+	_replication_service._replicate_card_animation_reset_event(card_uid)
 
 
 ## 广播已经实际发动的技能提示；上下文必须保持可序列化，只供目标线与中央提示消费。
 func _replicate_skill_activated_event(player_id: int, skill_name: String, context: Dictionary) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("skill_activated", {"player_id":player_id, "skill_name":skill_name, "context":context.duplicate(true)})
+	_replication_service._replicate_skill_activated_event(player_id, skill_name, context)
 
 
 ## 广播技能目标指示器请求；只发送来源与目标稳定ID，客户端自行解析座位锚点与绘制样式。
 ## 规则只在本机权威端推进，因此技能改写目标时客户端不会重跑同一段代码，必须依赖本广播才能看到同一指向。
 func _replicate_skill_target_indicated_event(source_player_id: int, target_player_ids: Array[int]) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("skill_target_indicated", {"source_player_id":source_player_id, "target_player_ids":target_player_ids.duplicate()})
+	_replication_service._replicate_skill_target_indicated_event(source_player_id, target_player_ids)
 
 
 ## 广播已经实际生效的装备提示；不发送装备运行时实例或触发订阅。
 func _replicate_equipment_activated_event(player_id: int, equipment_name: String, context: Dictionary) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("equipment_activated", {"player_id":player_id, "equipment_name":equipment_name, "context":context.duplicate(true)})
+	_replication_service._replicate_equipment_activated_event(player_id, equipment_name, context)
 
 
 ## 广播公共选牌展示变化；五谷丰登等固定牌位对全部观察者可见，私有候选仍走定向选择请求。
 func _replicate_public_card_choice_display_event(display_data: Dictionary) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("public_card_choice_display", {"display":display_data.duplicate(true)})
+	_replication_service._replicate_public_card_choice_display_event(display_data)
 
 
 ## 广播终局结果；客户端只更新表现和后续按钮，不在本地重复执行奖惩或胜负判定。
 func _replicate_match_finished_event(winner: String) -> void:
-	if network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active():
-		network_gateway.broadcast_game_event("match_finished", {"winner":winner})
+	_replication_service._replicate_match_finished_event(winner)
 
 
 ## 广播阿哈时刻演出开始；客户端据此播放同一次过场动画并自行决定是否暂停本机表现。
@@ -16955,13 +9879,7 @@ func _replicate_match_finished_event(winner: String) -> void:
 ## 不做去重：单次性由 AhhaMomentSystem 的本轮额度保证，重复广播本身就是“重播”语义。
 ## 只广播表现，不含暂停指令：客户端是“因为自己收到表现事件而自行暂停”，不是被远端命令暂停。
 func _replicate_ahha_moment_started_event(performance_count: int, source: String) -> void:
-	if network_gateway == null or not network_gateway.is_lan_host() or not network_gateway.is_lan_match_active():
-		return
-	# 可发送负载；参演数量与来源常量都取自系统公开常量，本身不含任何隐藏知识，无需裁剪。
-	network_gateway.broadcast_game_event(PRESENTATION_EVENT_AHHA_MOMENT_STARTED, {
-		"performance_count":performance_count,
-		"source":source,
-	})
+	_replication_service._replicate_ahha_moment_started_event(performance_count, source)
 
 
 ## 返回当前规则调用可关联的父事件 ID；无有效摘要时回退到长期对局根事件。
@@ -17030,89 +9948,31 @@ func is_starring_role(player_id: int) -> bool:
 ## 局域网下额外向网络网关下发代理授权，无法建立授权通道时按 TURN_INPUT_DELEGATE_LAN_REASON 显式降级。
 ## 返回值：登记成功（含幂等重复登记）为true；前置条件失败为false。
 func begin_turn_input_delegation(controlled_player_id: int, controller_player_id: int) -> bool:
-	if state == null or state.game_over or controlled_player_id < 0 or controller_player_id < 0:
-		return false
-	# 被操控者与操控者的权威状态；缺失、已死亡或已离场都不能建立登记。
-	var controlled_player: PlayerState = state.get_player(controlled_player_id)
-	var controller_player: PlayerState = state.get_player(controller_player_id)
-	if controlled_player == null or controller_player == null:
-		return false
-	if not controlled_player.alive or controlled_player.out_of_game or not controller_player.alive or controller_player.out_of_game:
-		return false
-	if controlled_player_id == controller_player_id:
-		return false
-	if state.current_player_id != controlled_player_id:
-		return false
-	# 禁止链式操控：操控者本人若正被他人操控，其输入归属已经不确定，不能再替第三人提供输入。
-	if controller_player.turn_input_delegate_id != TURN_INPUT_DELEGATE_NONE:
-		return false
-	# 幂等：已登记同一对时不重建任何状态，直接返回成功。
-	if controlled_player.turn_input_delegate_id == controller_player_id:
-		return true
-	# 顶替：同一被操控者同一时刻至多一名操控者，旧操控者的授权表在写入新登记后统一重建。
-	controlled_player.turn_input_delegate_id = controller_player_id
-	_turn_input_delegation_turns[controlled_player_id] = {
-		"turn_player_id": state.current_player_id,
-		"turn_number": state.turn_number,
-	}
-	# 按操控者性质同步被操控者的输入来源：本机真人代打则注销其基础AI，其余情形保留该座位自己的输入通道。
-	_sync_controlled_player_input_source(controlled_player_id, controller_player_id)
-	# 重新登记成功后先清除上一次的降级诊断，再由本次授权结果决定是否重新写入。
-	_turn_input_delegator_diagnostic_reason = ""
-	# 局域网需要把「哪个 peer 可以代哪个 actor 提交」下发给网关，作为封包入口的第一道防线。
-	# 授权通道建立不了时按显式降级处理：规则事实仍然成立（本回合确实由该操控者负责），
-	# 但输入改由基础AI提供，并把该座位的真人输入通道让给AI，避免出现“谁都不能提交”的停滞。
-	if _is_lan_authority_session() and not _install_lan_proxy_authorization(controller_player_id):
-		_turn_input_delegator_diagnostic_reason = TURN_INPUT_DELEGATE_LAN_REASON
-		_apply_degraded_ai_input_source(controlled_player_id)
-		add_log("局域网代理授权不可用，该回合改由基础 AI 执行。")
-	refresh_public_state_snapshot()
-	return true
+	return _input_delegation_service.begin_turn_input_delegation(controlled_player_id, controller_player_id)
 
 
 ## 撤销操控登记；controlled_player_id 小于0表示清除全场全部登记。
 ## 撤销与「第一视角归还」「代理授权回收」在同一处完成，避免出现“登记已清、视角或授权仍停在别人身上”的悬空状态。
 ## 返回值：至少清除了一条有效登记时为true；无可清除内容时为false。
 func end_turn_input_delegation(controlled_player_id: int = -1) -> bool:
-	if state == null:
-		return false
-	if controlled_player_id >= 0:
-		# 单条撤销不做回合匹配：显式撤销语义就是“立刻结束”，调用方已明确知道自己在撤销哪一条。
-		return _clear_turn_input_delegation(controlled_player_id, TURN_INPUT_DELEGATE_NONE, TURN_INPUT_DELEGATE_NONE)
-	# 全场清除；清除后统一归还第一视角并回收全部代理授权。
-	var cleared_any: bool = false
-	for player: PlayerState in state.players:
-		if player != null and player.turn_input_delegate_id != TURN_INPUT_DELEGATE_NONE:
-			player.turn_input_delegate_id = TURN_INPUT_DELEGATE_NONE
-			_turn_input_delegation_turns.erase(player.player_id)
-			_sync_controlled_player_input_source(player.player_id, TURN_INPUT_DELEGATE_NONE)
-			cleared_any = true
-	if not cleared_any:
-		return false
-	_rebuild_lan_proxy_authorizations()
-	_restore_offline_view_after_delegation()
-	refresh_public_state_snapshot()
-	return true
+	return _input_delegation_service.end_turn_input_delegation(controlled_player_id)
 
 
 ## 返回被操控者的操控者稳定ID；无登记、角色无效或对局不存在时返回 -1。纯查询，不写任何状态。
 func get_turn_input_delegate_id(controlled_player_id: int) -> int:
-	if state == null or controlled_player_id < 0:
-		return TURN_INPUT_DELEGATE_NONE
-	var player: PlayerState = state.get_player(controlled_player_id)
-	return player.turn_input_delegate_id if player != null else TURN_INPUT_DELEGATE_NONE
+	return _input_delegation_service.get_turn_input_delegate_id(controlled_player_id)
 
 
 ## 判断指定角色当前是否正被他人操控。纯查询端口，供技能条件、界面表现与AI评估共用同一口径。
 func is_turn_input_delegated(controlled_player_id: int) -> bool:
-	return get_turn_input_delegate_id(controlled_player_id) != TURN_INPUT_DELEGATE_NONE
+	return _input_delegation_service.is_turn_input_delegated(controlled_player_id)
 
 
 ## 返回指定 actor 当前是否被规则锁定操作（正被他人操控，本人不得提交）。纯查询，不写状态。
 ## 本判定**不复用** PlayerState.auto_managed：后者的语义是“基础AI代打”并会注册AI策略，
 ## 与本机制的“真人代打”语义不可混用，否则会出现真人与AI争抢同一 actor 的提交。
 func _is_turn_input_locked(actor_id: int) -> bool:
-	return is_turn_input_delegated(actor_id)
+	return _input_delegation_service._is_turn_input_locked(actor_id)
 
 
 ## 返回本次提交的调用方是否为该 actor 的**合法输入提供者**；用于输入锁定，允许代理而拒绝本人。
@@ -17122,10 +9982,7 @@ func _is_turn_input_locked(actor_id: int) -> bool:
 ## （离线界面、AI、技能续接都可能替其它座位提交选择，额外收紧会破坏这些正式路径）。
 ## submitter_player_id 为动作提供者；小于0时按本机协议身份解析（界面与内部AI路径的标准写法）。
 func _is_authorized_turn_input_caller(actor_id: int, submitter_player_id: int = -1) -> bool:
-	if network_gateway == null or not network_gateway.is_lan_client():
-		return true
-	var effective_submitter_id: int = submitter_player_id if submitter_player_id >= 0 else _bound_local_player_id()
-	return _resolve_turn_input_submitter(actor_id) == effective_submitter_id
+	return _input_delegation_service._is_authorized_turn_input_caller(actor_id, submitter_player_id)
 
 
 ## 解析「谁有权提供该角色的操作」；无代理时返回该角色本人。
@@ -17133,14 +9990,13 @@ func _is_authorized_turn_input_caller(actor_id: int, submitter_player_id: int = 
 ## 任何新增的权限判定都必须走它，禁止各写一份内联判断，否则会出现“能取到动作却提交被拒”或反向缺陷。
 ## 返回值：合法提交者的稳定 player_id；角色无效或无登记时返回 actor_id 本身。
 func _resolve_turn_input_submitter(actor_id: int) -> int:
-	var delegate_id: int = get_turn_input_delegate_id(actor_id)
-	return delegate_id if delegate_id != TURN_INPUT_DELEGATE_NONE else actor_id
+	return _input_delegation_service._resolve_turn_input_submitter(actor_id)
 
 
 ## 绑定局域网客户端的协议身份；由开局绑定入口调用，之后不再随界面视角变化。
 ## 房主与离线不调用它（其协议身份就是本地座次），因此本地授权复核仍按 local_human_player_id 判定。
 func _bind_lan_bound_player_id(player_id: int) -> void:
-	_lan_bound_player_id = player_id
+	_input_delegation_service._bind_lan_bound_player_id(player_id)
 
 
 ## 返回本连接在协议与授权语义上代表的稳定玩家 ID。
@@ -17149,14 +10005,7 @@ func _bind_lan_bound_player_id(player_id: int) -> void:
 ## 方向性说明：代理提交授权、上行归属与可作答判定必须用本函数；界面呈现与动作构造用 local_human_player_id，
 ## 后者在局域网操控期间会被代理快照改写为被操控者，二者不可互换（互换即产生越权或界面错人）。
 func _bound_local_player_id() -> int:
-	# 房主同样会因代打切换界面视角；LAN 两端都必须使用开局锁定的协议身份。
-	if network_gateway != null and network_gateway.mode == NetworkGateway.Mode.LAN and _lan_bound_player_id >= 0:
-		return _lan_bound_player_id
-	# 离线：优先使用“本机真人是谁”的影子值；未开局或手工装配的控制器没有影子值时回落到本地座次，
-	# 保证任何未经过正式 start_match 的调用方都不会得到一个无效身份（-1 会被误判成“非法提交者”）。
-	if network_gateway == null or network_gateway.mode != NetworkGateway.Mode.LAN:
-		return _offline_human_identity_id if _offline_human_identity_id >= 0 else local_human_player_id
-	return local_human_player_id
+	return _input_delegation_service._bound_local_player_id()
 
 
 ## 清除指定被操控者的操控登记，并在需要时归还第一视角与回收代理授权。
@@ -17165,81 +10014,19 @@ func _bound_local_player_id() -> int:
 ## 传 TURN_INPUT_DELEGATE_NONE 表示无条件清除（显式撤销路径使用）。
 ## 返回值：确实清除了登记时为true。
 func _clear_turn_input_delegation(controlled_player_id: int, turn_player_id: int = TURN_INPUT_DELEGATE_NONE, turn_number: int = TURN_INPUT_DELEGATE_NONE) -> bool:
-	if state == null or controlled_player_id < 0:
-		return false
-	# 被操控者权威状态；角色缺失时清除残留索引即可，登记事实本身已无承载对象。
-	var controlled_player: PlayerState = state.get_player(controlled_player_id)
-	if controlled_player == null:
-		_turn_input_delegation_turns.erase(controlled_player_id)
-		return false
-	if controlled_player.turn_input_delegate_id == TURN_INPUT_DELEGATE_NONE:
-		_turn_input_delegation_turns.erase(controlled_player_id)
-		return false
-	# 跨回合安全匹配；索引缺失（例如从存档恢复）时按安全回退处理：当前回合结束时无条件清除该登记，
-	# 只可能比“真实登记的回合”提前一轮到期，不会产生永久残留。
-	var needs_turn_match: bool = turn_player_id != TURN_INPUT_DELEGATE_NONE or turn_number != TURN_INPUT_DELEGATE_NONE
-	var delegation_turn: Dictionary = _turn_input_delegation_turns.get(controlled_player_id, {}) as Dictionary
-	if needs_turn_match and not delegation_turn.is_empty():
-		if turn_player_id != TURN_INPUT_DELEGATE_NONE and int(delegation_turn.get("turn_player_id", TURN_INPUT_DELEGATE_NONE)) != turn_player_id:
-			return false
-		if turn_number != TURN_INPUT_DELEGATE_NONE and int(delegation_turn.get("turn_number", TURN_INPUT_DELEGATE_NONE)) != turn_number:
-			return false
-	controlled_player.turn_input_delegate_id = TURN_INPUT_DELEGATE_NONE
-	_turn_input_delegation_turns.erase(controlled_player_id)
-	_sync_controlled_player_input_source(controlled_player_id, TURN_INPUT_DELEGATE_NONE)
-	_rebuild_lan_proxy_authorizations()
-	_restore_offline_view_after_delegation()
-	refresh_public_state_snapshot()
-	return true
+	return _input_delegation_service._clear_turn_input_delegation(controlled_player_id, turn_player_id, turn_number)
 
 
 ## 按当前权威登记表整体重建网络网关的代理授权表。
 ## 授权表只有这一个写点：登记写入与登记清除各调用一次，禁止其他位置直接改网关授权，
 ## 否则会出现“登记已撤销但仍能代理提交”的越权缺陷（对应设计风险 RK6）。
 func _rebuild_lan_proxy_authorizations() -> void:
-	if network_gateway == null:
-		return
-	# 当前全部授权项；键为操控者 player_id，值为该操控者被授权代提交的 actor 列表。
-	var authorized_actors_by_controller: Dictionary = {}
-	if state != null:
-		for player: PlayerState in state.players:
-			if player == null or player.turn_input_delegate_id == TURN_INPUT_DELEGATE_NONE:
-				continue
-			var controller_id: int = player.turn_input_delegate_id
-			if not authorized_actors_by_controller.has(controller_id):
-				authorized_actors_by_controller[controller_id] = [] as Array[int]
-			(authorized_actors_by_controller[controller_id] as Array[int]).append(player.player_id)
-	# 逐 peer 下发；房主本机（SERVER_PEER_ID）不参与 peer 授权，其提交由本地身份校验覆盖。
-	for peer_id_variant: Variant in network_gateway.get_remote_player_assignments().keys():
-		var peer_id: int = int(peer_id_variant)
-		var viewer_id: int = network_gateway.get_remote_player_assignments().get(peer_id, -1)
-		var actor_ids: Array[int] = authorized_actors_by_controller.get(viewer_id, [] as Array[int]) as Array[int]
-		network_gateway.set_lan_proxy_actor_ids(peer_id, actor_ids.duplicate())
-
-
-## 为一个操控者安装局域网代理授权；返回是否成功建立授权通道。
-## 授权条件不足时必须返回false，由调用方按 TURN_INPUT_DELEGATE_LAN_REASON 显式降级为基础AI代打，
-## 不允许静默失效（否则被操控者的回合会既没有真人输入也没有AI输入而永久停滞）。
-func _install_lan_proxy_authorization(controller_player_id: int) -> bool:
-	if network_gateway == null:
-		return false
-	# 操控者是房主本机时无需 peer 授权：其提交走本地路径，由 _is_lan_proxy_submission_authorized 的房主分支校验。
-	if controller_player_id == _bound_local_player_id() and network_gateway.is_lan_host():
-		# 顶替远端操控者时也要回收其旧授权，房主本机本身无需新增 peer 授权。
-		_rebuild_lan_proxy_authorizations()
-		return true
-	# 操控者对应的远端 peer；无效映射说明该操控者不在线，无法接收代理权。
-	var controller_peer_id: int = network_gateway.get_peer_id_for_player(controller_player_id)
-	if controller_peer_id <= NetworkGateway.SERVER_PEER_ID:
-		_turn_input_delegator_diagnostic_reason = TURN_INPUT_DELEGATE_LAN_REASON
-		return false
-	_rebuild_lan_proxy_authorizations()
-	return true
+	_input_delegation_service._rebuild_lan_proxy_authorizations()
 
 
 ## 判断当前会话是否属于「有房主权威的局域网对局」；离线程与联机客户端都不做代理授权下发。
 func _is_lan_authority_session() -> bool:
-	return network_gateway != null and network_gateway.is_lan_host() and network_gateway.is_lan_match_active()
+	return _input_delegation_service._is_lan_authority_session()
 
 
 ## 返回本次网络动作是否由「actor 的合法输入提供者」所对应的 peer 发出；房主侧代理提交的第二道防线。
@@ -17251,93 +10038,7 @@ func _is_lan_authority_session() -> bool:
 ## 若不校验 peer 有效性，那些房主本机动作会被误判成该远端 peer 的越权提交并整体拒绝（表现为重开后房主选将卡死）。
 ## 返回值：离线、房主本机提交、发送者已不是有效远端真人，或发送者确为该 actor 的合法提交者时为true。
 func _is_lan_proxy_submission_authorized(action: PlayerAction) -> bool:
-	if action == null or network_gateway == null or not network_gateway.is_lan_host():
-		return true
-	# 当前远端发送 peer；SERVER_PEER_ID 表示房主本机直接提交。
-	var incoming_peer_id: int = network_gateway.get_current_incoming_peer_id()
-	if incoming_peer_id <= NetworkGateway.SERVER_PEER_ID:
-		return _resolve_turn_input_submitter(action.actor_id) == _bound_local_player_id()
-	# 发送者对应的在线稳定玩家 ID；无法反查说明该 peer 已被替换或断开，本次提交不再属于它。
-	var sender_player_id: int = int(network_gateway.get_remote_player_assignments().get(incoming_peer_id, -1))
-	if sender_player_id < 0:
-		return true
-	# 核心判定：发送者必须恰好是该 actor 的合法提交者（未登记代理时即 actor 本人）。
-	return _resolve_turn_input_submitter(action.actor_id) == sender_player_id
-
-
-## 把被操控座的输入来源切换为基础AI；仅在操控登记无法建立真人输入通道（局域网显式降级）时调用。
-## 该座位的真人输入通道必须同时让出：否则被操控者仍会以为自己能提交，而实际提交会被输入锁定拒绝，
-## 表现为该回合既没有真人输入也没有AI输入而永久停滞。本函数只改输入来源，不改任何规则事实与到期语义。
-func _apply_degraded_ai_input_source(controlled_player_id: int) -> void:
-	if ai_coordinator == null:
-		return
-	if not ai_coordinator.is_ai_controlled(controlled_player_id):
-		ai_coordinator.register_basic_ai(controlled_player_id)
-
-
-## 同步被操控者的输入来源：操控者是本机真人时注销其基础AI（改用真人输入），其余情形只在**该座位本来就没有
-## 人类输入通道**时才补注册基础AI。本函数只做「谁能提交」的输入源同步，不改任何规则事实，也不决定何时登记或到期。
-## 关键约束：局域网对局中的每个真人座位都有自己的上行通道，此时**不得**再为它注册基础AI——
-## 否则AI会与真人争抢同一 actor 的提交，表现为该座位的输入被AI抢占、真人提交被判越权而整局停滞。
-## 判定不读 `_control_all_characters_enabled`：登记已经表明该 actor 由本机真人负责，无论该本地设置是否开启，
-## 都必须释放它的基础AI。否则“设置开启 + 有操控登记”时视角一旦跳到操控者，被操控者就会同时被AI接管。
-func _sync_controlled_player_input_source(controlled_player_id: int, controller_player_id: int) -> void:
-	if ai_coordinator == null or state == null:
-		return
-	var controlled_player: PlayerState = state.get_player(controlled_player_id)
-	if controlled_player == null:
-		return
-	# 输入来源跟随操控者而非原座位：远端真人代打 AI 座位时也必须停用原 AI，避免抢答。
-	# 反向由 AI 操控真人座位时则启用该 actor 的 AI，确保原真人被锁定后仍有输入提供者。
-	if controller_player_id >= 0 and _is_lan_authority_session():
-		# 操控者托管时其输入仍由 AI 提供；在线映射本身不代表真人正在作答。
-		var controller_player: PlayerState = state.get_player(controller_player_id)
-		if controller_player != null and not controller_player.auto_managed and (controller_player_id == _bound_local_player_id() or network_gateway.get_peer_id_for_player(controller_player_id) > NetworkGateway.SERVER_PEER_ID):
-			ai_coordinator.unregister_ai(controlled_player_id)
-			_set_player_auto_management(controlled_player_id, false, false)
-			return
-		_apply_degraded_ai_input_source(controlled_player_id)
-		return
-	if controller_player_id == _bound_local_player_id() or (controller_player_id == TURN_INPUT_DELEGATE_NONE and controlled_player_id == _bound_local_player_id()):
-		# 由本机真人代打：注销基础AI并解除托管，避免真人与AI同时向同一 actor 提交。
-		ai_coordinator.unregister_ai(controlled_player_id)
-		_set_player_auto_management(controlled_player_id, false, false)
-		return
-	# 该座位已经有人类输入通道（在线的局域网真人）时不注册AI：它自己能提交，登记只改变“由谁提供输入”的判定。
-	var has_human_channel: bool = network_gateway != null and network_gateway.is_lan_host() \
-		and network_gateway.is_lan_match_active() \
-		and network_gateway.get_peer_id_for_player(controlled_player_id) > NetworkGateway.SERVER_PEER_ID
-	if has_human_channel:
-		# 操控结束后，移除仅为代理期间补装的 AI；玩家自己的托管状态仍由托管服务负责。
-		if not controlled_player.auto_managed:
-			ai_coordinator.unregister_ai(controlled_player_id)
-		return
-	# 其余情形（操控者是AI、或座位当前无人认领）：该座位仍需基础AI提供输入，确保回合不会无人推进。
-	if not ai_coordinator.is_ai_controlled(controlled_player_id):
-		ai_coordinator.register_basic_ai(controlled_player_id)
-
-
-## 登记被清除后归还第一视角：离线把本地观察者交还给操控者本人，联机只需广播新的授权表。
-func _restore_offline_view_after_delegation() -> void:
-	if network_gateway == null or network_gateway.mode != NetworkGateway.Mode.OFFLINE:
-		return
-	if state == null or state.game_over:
-		return
-	# 归还目标：接管前的本机真人；没有接管记录时回落到主真人与当前回合角色。
-	if _offline_delegated_view_active and _offline_human_identity_id >= 0:
-		var return_target_id: int = _offline_human_identity_id
-		_offline_delegated_view_active = false
-		_offline_delegated_viewer_id = -1
-		_set_offline_manual_control_player(return_target_id)
-	_prepare_offline_controlled_view()
-	# 废弃接管期间创建的旧AI等待任务，并使用新令牌重新安排当前选择或出牌动作；
-	# 该收尾序列与关闭“控制所有角色”时的归还路径同源，缺少任一步都会留下悬停的无懈窗口或无人推进的回合。
-	_ai_drive_token += 1
-	_scheduled_ai_drive_token = -1
-	_scheduled_ai_choice_request_id = -1
-	_redrive_pending_negation_ai_tasks()
-	_republish_manual_player_choice(local_human_player_id)
-	_ensure_ai_progress_after_resolution()
+	return _input_delegation_service._is_lan_proxy_submission_authorized(action)
 
 
 ## 写入一名角色某个技能的动态显示描述；供技能把运行时进度反映到资料里显示的效果正文。
@@ -18192,18 +10893,7 @@ func process_next_equipment_trigger() -> void:
 
 ## 基础无懈可击策略；根据身份关系和锦囊收益方向决定是否自动响应。
 func _should_auto_negate(responder: PlayerState, source_id: int, target_id: int, trick_id: String, currently_negated: bool) -> bool:
-	if ai_coordinator != null and ai_coordinator.is_ai_controlled(responder.player_id):
-		# 无名杀式无懈评估上下文；奇偶状态、来源、目标与锦囊 ID 均由权威规则层提供。
-		var negation_context: Dictionary = {"source_id":source_id, "target_id":target_id, "trick_id":trick_id, "negated":currently_negated}
-		return ai_coordinator.should_negate(responder.player_id, state.to_dict(responder.player_id, true), negation_context)
-	# 响应者对目标的阵营态度；正值为友方，负值为敌方。
-	var target_attitude: int = _identity_attitude(responder.identity, state.get_player(target_id).identity if state.get_player(target_id) != null else "")
-	# 该锦囊对目标是否通常有利；收益方向由对应卡牌文件声明，新增锦囊无需修改白名单。
-	var beneficial: bool = bool(GameDatabase.get_card(trick_id).get("ai_beneficial", false))
-	if not currently_negated:
-		return (beneficial and target_attitude < 0) or (not beneficial and target_attitude > 0)
-	# 反无懈旨在恢复对友方的有利效果或恢复对敌方的有害效果。
-	return (beneficial and target_attitude > 0) or (not beneficial and target_attitude < 0)
+	return _negation_round_service._should_auto_negate(responder, source_id, target_id, trick_id, currently_negated)
 
 
 ## 返回两个身份的简化阵营关系，供基础自动响应使用。

@@ -2,8 +2,11 @@ extends Node
 
 ## 局域网 ENet 集成测试。默认进程创建密码房并派生一个客户端进程，覆盖形象、座位、聊天、隐私、座次映射、私有快照与 actor 防伪校验。
 
-## 测试等待上限秒数；默认12秒兼顾首次脚本加载与本机 ENet 握手，超时视为联机闭环失败。
+## 协议等待上限秒数；客户端从连接开始、房主从首个对端连入开始计算，超时视为联机闭环失败。
 const TEST_TIMEOUT_SECONDS: float = 12.0
+
+## 客户端抖动测试在以下毫秒间隔循环收发，保持引擎帧和协议计时正常运行。
+const POLL_INTERVALS_MS: Array[int] = [80, 280, 40, 160]
 
 ## 测试对局总人数；4人包含2名真人与2名 AI 空位，验证大厅真人数与对局总人数可以不同。
 const TEST_PLAYER_COUNT: int = 4
@@ -47,11 +50,26 @@ var _client_sent_lobby_actions: bool = false
 ## 房主是否自动派生客户端进程；默认开启，调试时可用 `--lan-no-spawn` 改为由外部命令启动客户端。
 var _spawn_client_process: bool = true
 
+## 仅房主持有派生子进程号，负值表示独立启动模式，不能查询外部进程的退出码。
+var _client_process_id: int = -1
+
+## 本次派生客户端的唯一日志路径，空值表示该进程不负责读取客户端结果。
+var _client_log_path: String = ""
+
+## 一次测试只允许一个权威动作进入收尾，重复上行必须判失败。
+var _host_finishing: bool = false
+
 ## 最近一次输出的底层连接状态枚举；状态变化时打印，避免每帧重复诊断文本。
 var _last_connection_status: int = -1
 
-## 测试超时节点；使用场景树 Timer 代替悬挂协程，正常退出时随测试节点一起释放。
-var _timeout_timer: Timer
+## 仅显式指定 --lan-jitter 时限制本测试客户端网络轮询，正常入口使用引擎自动轮询。
+var _jitter: bool = false
+
+## 下一次客户端允许轮询真实 ENet 的单调毫秒时刻，默认 0 允许首帧立即连接。
+var _next_poll_ms: int = 0
+
+## 已实际执行的轮询次数，测试结束时验证至少轮换过一组延迟。
+var _poll_count: int = 0
 
 
 ## 根据用户参数启动房主或客户端测试分支，并为每个进程安装统一超时保护。
@@ -64,8 +82,10 @@ func _ready() -> void:
 	_gateway.game_event_received.connect(_on_game_event_received)
 	_gateway.lan_session_closed.connect(_on_session_closed)
 	_gateway.connection_state_changed.connect(_on_connection_state_changed)
-	_install_timeout_guard()
+	preload("res://tests/lan_test_deadline.gd").new().arm(self, _is_client_process, TEST_TIMEOUT_SECONDS, _on_timeout)
 	if _is_client_process:
+		if _jitter:
+			get_tree().multiplayer_poll = false
 		_start_client()
 	else:
 		_start_host()
@@ -78,6 +98,8 @@ func _parse_user_arguments() -> void:
 			_is_client_process = true
 		elif argument == "--lan-no-spawn":
 			_spawn_client_process = false
+		elif argument == "--lan-jitter":
+			_jitter = true
 		elif argument.begins_with("--lan-port="):
 			_port = argument.trim_prefix("--lan-port=").to_int()
 
@@ -98,24 +120,25 @@ func _start_host() -> void:
 	var executable_path: String = OS.get_executable_path()
 	# 当前项目绝对路径；Windows 与 Linux 环境均由 Godot 自身规范化，不手工拼接分隔符。
 	var project_path: String = ProjectSettings.globalize_path("res://")
-	# 派生客户端日志路径；写入项目缓存目录，便于房主超时时定位客户端 RPC 或脚本错误且不会进入版本控制。
-	var client_log_path: String = project_path.path_join(".godot/lan_client_test.log")
+	# 隔离用户目录与端口区分本次运行，防止平行回归覆盖客户端证据。
+	_client_log_path = ProjectSettings.globalize_path("user://lan_client_%d.log" % _port)
 	# 客户端参数；`--` 后内容只进入用户参数，测试脚本可稳定识别角色与端口。
 	var client_arguments: PackedStringArray = PackedStringArray([
 		"--headless",
 		"--path",
 		project_path,
 		"--log-file",
-		client_log_path,
+		_client_log_path,
 		"res://tests/lan_network_test.tscn",
 		"--",
 		"--lan-client",
 		"--lan-port=%d" % _port,
 	])
-	# 派生客户端进程 ID；负值表示系统拒绝创建进程。
-	var client_process_id: int = OS.create_process(executable_path, client_arguments, false)
-	print("LAN_NETWORK_CLIENT_SPAWN pid=%d executable=%s project=%s" % [client_process_id, executable_path, project_path])
-	if client_process_id < 0:
+	if _jitter:
+		client_arguments.append("--lan-jitter")
+	_client_process_id = OS.create_process(executable_path, client_arguments, false)
+	print("LAN_NETWORK_CLIENT_SPAWN pid=%d log=%s" % [_client_process_id, _client_log_path])
+	if _client_process_id < 0:
 		_fail("client_process_create_failed")
 
 
@@ -254,9 +277,12 @@ func _on_command_received(command_data: Dictionary) -> void:
 	if str(command_data.get("action_type", "")) != "lan_test" or int(command_data.get("actor_id", -1)) != expected_player_id:
 		_fail("host_received_invalid_command=%s expected=%d" % [command_data, expected_player_id])
 		return
+	if _host_finishing:
+		_fail("duplicate_valid_command")
+		return
+	_host_finishing = true
 	_gateway.send_game_event_to_peer("test_complete", {"actor_id":expected_player_id}, sender_peer_id)
-	print("LAN_NETWORK_PASS host_actor=%d player_count=%d" % [expected_player_id, TEST_PLAYER_COUNT])
-	_finish_after_delay()
+	_finish_after_delay(expected_player_id)
 
 
 ## 客户端处理房主事件；防伪拒绝到达后发送正确 actor，完成事件到达后正常退出。
@@ -272,7 +298,10 @@ func _on_game_event_received(event_type: String, event_payload: Dictionary) -> v
 		if int(event_payload.get("actor_id", -1)) != _local_player_id or not _client_sent_valid_command:
 			_fail("client_complete_mismatch=%s" % [event_payload])
 			return
-		print("LAN_NETWORK_CLIENT_PASS actor=%d" % _local_player_id)
+		if _jitter and _poll_count <= POLL_INTERVALS_MS.size():
+			_fail("jitter_not_exercised polls=%d" % _poll_count)
+			return
+		print("LAN_NETWORK_CLIENT_PASS actor=%d jitter=%s polls=%d" % [_local_player_id, _jitter, _poll_count])
 		_finish_client_after_delay()
 
 
@@ -291,8 +320,16 @@ func _on_connection_state_changed(is_connected: bool, message: String) -> void:
 	print("LAN_NETWORK_STATE role=%s connected=%s message=%s" % ["client" if _is_client_process else "host", is_connected, message])
 
 
-## 监控底层 MultiplayerPeer 连接状态变化；只打印枚举值，不主动改变会话生命周期。
+## 可选抖动模式延迟客户端的真实网络收发，不暂停房主、计时器或本地帧推进。
 func _process(_delta: float) -> void:
+	if _is_client_process and _jitter and Time.get_ticks_msec() >= _next_poll_ms:
+		_next_poll_ms = Time.get_ticks_msec() + POLL_INTERVALS_MS[_poll_count % POLL_INTERVALS_MS.size()]
+		_poll_count += 1
+		# 主动轮询必须返回 OK，避免忽略传输层故障而只依赖最终超时。
+		var poll_error: Error = multiplayer.poll()
+		if poll_error != OK:
+			_fail("jitter_poll_error=%d" % poll_error)
+			return
 	if multiplayer.multiplayer_peer == null or multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
 		return
 	# 当前底层连接状态；DISCONNECTED、CONNECTING 与 CONNECTED 分别对应0、1、2。
@@ -302,24 +339,31 @@ func _process(_delta: float) -> void:
 		print("LAN_NETWORK_PEER_STATUS role=%s status=%d unique_id=%d" % ["client" if _is_client_process else "host", connection_status, multiplayer.get_unique_id()])
 
 
-## 安装场景树超时节点；任何未完成握手、封包或进程派生都会在固定时间内返回非零结果。
-func _install_timeout_guard() -> void:
-	_timeout_timer = Timer.new()
-	_timeout_timer.one_shot = true
-	_timeout_timer.wait_time = TEST_TIMEOUT_SECONDS
-	_timeout_timer.timeout.connect(_on_timeout)
-	add_child(_timeout_timer)
-	_timeout_timer.start()
-
-
 ## 超时节点回调；角色信息用于区分房主与派生客户端阻塞位置。
 func _on_timeout() -> void:
 	_fail("timeout role=%s" % ("client" if _is_client_process else "host"))
 
 
-## 房主发送完成事件后短暂等待可靠包刷出，再正常退出测试场景。
-func _finish_after_delay() -> void:
-	await get_tree().create_timer(0.5).timeout
+## 派生模式等待真实进程结果，沿用协议时限保证失败可退出；独立模式由调用方分别验收两端。
+func _finish_after_delay(expected_player_id: int) -> void:
+	if _client_process_id >= 0:
+		while OS.is_process_running(_client_process_id):
+			await get_tree().process_frame
+		# 子进程的退出状态只读一次。客户已退出时，日志中还必须有与本局身份一致的完成标记。
+		var exit_code: int = OS.get_process_exit_code(_client_process_id)
+		# Godot 在进程退出后已关闭日志，缺失、截断及中途报错都不可计作双端成功。
+		var client_log: String = FileAccess.get_file_as_string(_client_log_path)
+		if exit_code != 0 or not client_log.contains("LAN_NETWORK_CLIENT_PASS actor=%d " % expected_player_id):
+			_fail("client_incomplete exit=%d log=%s" % [exit_code, _client_log_path])
+			return
+		for diagnostic: String in ["ERROR", "WARNING", "FAIL", "leaked", "still in use"]:
+			if client_log.contains(diagnostic):
+				_fail("client_diagnostic=%s log=%s" % [diagnostic, _client_log_path])
+				return
+		print("LAN_NETWORK_CLIENT_VERIFIED exit=%d" % exit_code)
+	else:
+		await get_tree().create_timer(0.5).timeout
+	print("LAN_NETWORK_PASS host_actor=%d player_count=%d" % [expected_player_id, TEST_PLAYER_COUNT])
 	_gateway.leave_lan("")
 	await get_tree().process_frame
 	get_tree().quit()

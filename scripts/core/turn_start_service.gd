@@ -13,20 +13,29 @@ func _init(host: Object) -> void:
 
 ## 每个固定窗口独占一步；取消分支只终止未发生的回合内容，不重复初始化或输出日志。
 func resolve(context: Dictionary) -> void:
-	# 回合内容；轮开始只在真实新轮执行，其余步骤沿用当前玩法顺序。
-	# 背面朝上判定必须排在**全部回合开始时机的之前**：翻面跳过的是整个回合（回合开始到回合结束），
-	# 被跳过的回合不存在回合开始，因此回合分隔日志、旧兼容 phase_start 与 phaseBefore…phaseBegin 一律不得派发；
-	# 否则全局“回合开始时”技能（如【巡礼】）会在一个根本不存在的回合里照常触发。
-	# 轮级步骤（限时离场恢复、临时技能到期与 roundStart）仍留在判定之前：它们属于“轮”，不属于被跳过的那个回合，
-	# 若把它们推迟到判定之后，新轮恰好落在跳过回合时整轮效果会永久丢失。
-	# 反面情形同样受保护：非背面角色在本步只是空跑一次读取，不改变任何原有时机顺序。
-	var steps: Array[Callable] = [_restore_round_players, _emit_round_start, _initialize, _check_face_down, _log_begin, _emit_turn_window.bind("phaseBefore"), _emit_turn_window.bind("phaseBeforeStart"), _emit_turn_window.bind("phaseBeforeEnd"), _emit_turn_window.bind("phaseBeginStart"), _emit_turn_window.bind("phaseBegin"), _begin_preparation]
+	# 本地 noname 的 phase 先发布回合前时机，再处理轮边界，翻面只阻止实际回合开始。
+	# 首个窗口已经需要稳定的父事件和回合号，不能等到 roundStart 返回后再创建。
+	var steps: Array[Callable] = [
+		_initialize, _emit_turn_window.bind("phaseBefore"), _restore_round_players, _emit_round_start,
+		_emit_turn_window.bind("phaseBeforeStart"), _emit_turn_window.bind("phaseBeforeEnd"),
+		_check_face_down, _log_begin, _emit_turn_window.bind("phaseBeginStart"),
+		_emit_turn_window.bind("phaseBegin"), _change_to_preparation, _begin_preparation,
+	]
 	_host.run_rule_sequence(steps, context)
 
 
 ## 每次副作用前重新按稳定ID读取回合角色；子技能使其死亡或离场时不再开启后续阶段。
 func _valid(sequence: RuleStepSequence) -> bool:
 	if _host.state == null or _host.state.game_over:
+		sequence.finish()
+		return false
+	# 同一玩家的额外回合也可能以 start 开始。首次初始化后，旧选择只能继续原父事件。
+	if sequence.context.has("turn_event_id") and (
+		_host.state.match_id != sequence.context.match_id
+		or _host.state.turn_number != sequence.context.turn_number
+		or _host._current_turn_event_id != sequence.context.turn_event_id
+		or _host.state.current_phase != "start"
+	):
 		sequence.finish()
 		return false
 	# 当前回合玩家；等待期间不能保留旧角色引用。
@@ -39,7 +48,7 @@ func _valid(sequence: RuleStepSequence) -> bool:
 
 ## 新轮限时离场恢复先于roundStart；其子技能结束后才通知全场轮开始。
 func _restore_round_players(sequence: RuleStepSequence) -> void:
-	if _valid(sequence) and bool(sequence.context.get("starts_new_round", false)):
+	if _read_turn_window(sequence) and bool(sequence.context.get("starts_new_round", false)):
 		_host._restore_round_limited_out_of_game_players(_host.state.round_number)
 
 
@@ -54,6 +63,8 @@ func _emit_round_start(sequence: RuleStepSequence) -> void:
 ## 新回合事实只初始化一次；与可暂停通知分离，避免恢复重复清空技能历史。
 func _initialize(sequence: RuleStepSequence) -> void:
 	if _valid(sequence):
+		sequence.context["match_id"] = _host.state.match_id
+		sequence.context["turn_number"] = _host.state.turn_number
 		_host._initialize_turn_context(sequence.context)
 
 
@@ -73,14 +84,24 @@ func _read_turn_window(sequence: RuleStepSequence) -> bool:
 	# 原始修改窗口；选择返回后才能读取取消结果。
 	var previous_event: RuleEvent = sequence.waiting_event
 	sequence.waiting_event = null
-	if previous_event == null or not previous_event.name.begins_with("phaseB") or not (previous_event.cancelled or previous_event.neutralized):
+	if previous_event == null or not (previous_event.cancelled or previous_event.neutralized):
+		return true
+	# 只有回合本身的前置与开始窗口能取消整个回合，轮通知和阶段切换不向上传播。
+	if previous_event.name not in ["phaseBefore", "phaseBeforeStart", "phaseBeforeEnd", "phaseBeginStart", "phaseBegin"]:
 		return true
 	sequence.context["cancel_reason"] = previous_event.name
-	# 取消后继；通知结束后复用原完整回合尾部规则。
-	var steps: Array[Callable] = [_emit_cancelled, _finish_cancelled]
+	_cancel_turn(sequence, false)
+	return false
+
+
+## 取消和翻面共享同一条收尾路径，只有翻面需要先等待翻回正面的子结算。
+func _cancel_turn(sequence: RuleStepSequence, turn_face_up: bool) -> void:
+	# 取消后的通知也能暂停，完成前不允许轮转或恢复被取消的阶段。
+	var steps: Array[Callable] = [_emit_cancelled, _emit_over, _finish_skipped_turn]
+	if turn_face_up:
+		steps.push_front(_turn_face_up)
 	_host.run_rule_sequence(steps, sequence.context)
 	sequence.finish()
-	return false
 
 
 ## 回合前置时机的固定窗口；各窗口最终结果在下一步统一回读。
@@ -93,7 +114,7 @@ func _emit_turn_window(sequence: RuleStepSequence, timing_name: String) -> void:
 
 
 ## 背面朝上跳过整个回合；翻面、取消与Over分成独立步骤，后一个通知不得抢跑。
-## 本步是回合开始窗口的第一个内容步骤（轮级事实已完成）：跳过分支一旦成立，本回合不再派发任何回合开始时机。
+## 前置技能可以翻面或翻回正面，在 phaseBeforeEnd 全部结算后读取最终状态。
 func _check_face_down(sequence: RuleStepSequence) -> void:
 	if not _read_turn_window(sequence):
 		return
@@ -105,9 +126,7 @@ func _check_face_down(sequence: RuleStepSequence) -> void:
 		return
 	sequence.context["cancel_reason"] = "face_down"
 	# 翻面跳过专属分支；不伪造六阶段主体或阶段结束通知。
-	var steps: Array[Callable] = [_turn_face_up, _emit_cancelled, _emit_over, _finish_face_down]
-	_host.run_rule_sequence(steps, sequence.context)
-	sequence.finish()
+	_cancel_turn(sequence, true)
 
 
 ## 翻回正面并记录跳过事实；已有翻面规则负责实际角色状态变化。
@@ -120,6 +139,8 @@ func _turn_face_up(sequence: RuleStepSequence) -> void:
 
 ## 翻面完整结束后才记录跳过结果；phaseCancelled与phaseOver仍由外层后续步骤发布。
 func _record_face_up_result(sequence: RuleStepSequence) -> void:
+	if not _valid(sequence):
+		return
 	# 实际翻面结果；前置取消或锁定失败不能写成已经翻回正面。
 	var turned_face_up: bool = sequence.effect_result != null and sequence.effect_result.success
 	if turned_face_up:
@@ -130,23 +151,27 @@ func _record_face_up_result(sequence: RuleStepSequence) -> void:
 
 ## 取消通知拥有其完整子内容；不能和phaseOver在同一个同步调用中连续派发。
 func _emit_cancelled(sequence: RuleStepSequence) -> void:
-	_emit(sequence, "phaseCancelled", {"reason":str(sequence.context.cancel_reason), "turn_number":_host.state.turn_number})
+	if _valid(sequence):
+		_emit(sequence, "phaseCancelled", {"reason":str(sequence.context.cancel_reason), "turn_number":_host.state.turn_number})
 
 
-## 翻面跳过的完整回合通知；普通phaseBefore取消沿用既有尾部规则。
+## 回合终止时保留取消来源，供清理技能区分翻面和规则取消。
 func _emit_over(sequence: RuleStepSequence) -> void:
-	_emit(sequence, "phaseOver", {"reason":"face_down", "turn_number":_host.state.turn_number})
-
-
-## 取消分支后继；与既有phaseBefore取消的结束阶段规则一致。
-func _finish_cancelled(sequence: RuleStepSequence) -> void:
-	_host._finish_turn(int(sequence.context.player_id))
+	if _valid(sequence):
+		_emit(sequence, "phaseOver", {"reason":str(sequence.context.cancel_reason), "turn_number":_host.state.turn_number})
 
 
 ## 翻面跳过后只推进回合轮转，不补造准备或结束阶段，也不派发回合尾 phaseAfter。
 ## 统一规则：翻面本质是跳过一整个回合，该回合没有回合开始与回合结束，因此任何“本回合结束”类清理都不得在这里发生。
-func _finish_face_down(sequence: RuleStepSequence) -> void:
-	_host._complete_face_down_skipped_turn(int(sequence.context.player_id))
+func _finish_skipped_turn(sequence: RuleStepSequence) -> void:
+	if _valid(sequence):
+		_host._complete_skipped_turn(int(sequence.context.player_id))
+
+
+## phaseList 的第一项和后续各项一样，切换通知结束前不能建立阶段实例。
+func _change_to_preparation(sequence: RuleStepSequence) -> void:
+	if _read_turn_window(sequence):
+		_emit(sequence, "phaseChange", {"from_phase":"start", "to_phase":"preparation", "phase_index":0})
 
 
 ## 回合开始全部窗口完成后才创建准备阶段实例。

@@ -746,7 +746,8 @@ func finish_joy_skill_performance() -> void:
 
 ## 以技能持有者身份注册标准时机；role 决定匹配 player、source、target 或 global，成功返回稳定注册 ID。
 ## locked_segment只用于半锁定技后段；maintenance只允许持续效果到期或清理回调使用，不得在失效期间产生新收益。
-func subscribe_timing(event_name: String, callback: Callable, role: String = "player", priority: int = 0, first_do: bool = false, last_do: bool = false, condition: Callable = Callable(), locked_segment: bool = false, maintenance: bool = false) -> int:
+## silent 只影响排序询问，不能绕过失效判定。标记伤害事实等内部监听可静默处理。
+func subscribe_timing(event_name: String, callback: Callable, role: String = "player", priority: int = 0, first_do: bool = false, last_do: bool = false, condition: Callable = Callable(), locked_segment: bool = false, maintenance: bool = false, silent: bool = false) -> int:
 	if host == null or host.get("trigger_manager") == null or not RuleTimingCatalog.has_timing(event_name):
 		return -1
 	# 当前对局高级触发器；由技能基类统一传入 self 与 owner_player_id，具体技能无需复制解绑字段。
@@ -755,7 +756,39 @@ func subscribe_timing(event_name: String, callback: Callable, role: String = "pl
 	var guarded_condition: Callable = Callable(self, "_can_receive_timing_event").bind(condition, _bound_character_generation, locked_segment, maintenance)
 	# 技能回调包装器；在不改变原回调签名的前提下记录可供“额外发动”复用的同一时机入口。
 	var guarded_callback: Callable = Callable(self, "_dispatch_timing_callback").bind(callback)
-	return manager.subscribe(event_name, self, guarded_callback, priority, owner_player_id, role, first_do, last_do, guarded_condition)
+	# 维护项、无名称与显式静默技能不进入同优先级询问，仍参与本座的优先级比较。
+	var label: String = "" if maintenance or silent or bool(_metadata.get("silent", false)) else str(_metadata.get("name", ""))
+	return manager.subscribe(event_name, self, guarded_callback, priority, owner_player_id, role, first_do, last_do, guarded_condition, get_instance_key(), label, _choose_trigger_order)
+
+
+## 内部计数、清理及事实记录不参与玩家排序。仍然保留角色、失效、代次和原有优先级检查。
+func subscribe_silent_timing(event_name: String, callback: Callable, role: String = "player", priority: int = 0) -> int:
+	return subscribe_timing(event_name, callback, role, priority, false, false, Callable(), false, false, true)
+
+
+## 同座同级的选择归属整个时机，不绑定首候选的技能代次。该候选在等待期卸载时由窗口重验其余技能。
+func _choose_trigger_order(options: Array[Dictionary], decision: Dictionary) -> void:
+	if host == null or not host.has_method("run_rule_sequence") or not host.has_method("request_control_choice"):
+		return
+	# 排序步骤使用正式请求与结果槽，选择上下文不保存技能对象、回调或待办队列。
+	var steps: Array[Callable] = [_request_trigger_order.bind(options), _receive_trigger_order.bind(decision)]
+	host.call("run_rule_sequence", steps, {"kind":"trigger_order", "choice_chooser_id":owner_player_id})
+
+
+## 统一控制项由本地、AI 或联机持有人提交。只有已经通过时机条件的离场技才会来到这里。
+func _request_trigger_order(sequence: RuleStepSequence, options: Array[Dictionary]) -> void:
+	# 选项身份是对局内实例键，后续严格通过当前请求白名单校验。
+	var context: Dictionary = sequence.context.duplicate(true)
+	context["rule_sequence_id"] = sequence.sequence_id
+	context["allow_out_of_game_chooser"] = true
+	context["choice_event_name"] = "chooseControl"
+	host.call("request_control_choice", owner_player_id, "技能顺序", "选择下一个触发的技能", options, false, context)
+
+
+## 仅向原时机返回稳定键。被取消的窗口即使收到迟到应答也不会重新读取该结果。
+func _receive_trigger_order(sequence: RuleStepSequence, decision: Dictionary) -> void:
+	if sequence.choice_response != null and sequence.choice_response.confirmed:
+		decision["selected"] = sequence.choice_response.control_id
 
 
 ## 判断技能持有者失效后是否仍可接收指定时机；普通技能默认 false，明确设计为死亡后触发的技能可覆盖本接口。

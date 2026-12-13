@@ -163,14 +163,22 @@ func redo() -> void:
 
 ## 将子事件 ID 插入当前主体队列末尾；EventScheduler 会在登记关系前校验事件归属。
 func insert(child_event_id: int) -> void:
-	if child_event_id >= 0:
+	if child_event_id >= 0 and child_event_id != event_id and not finalized and status not in [Status.CANCELLED, Status.NEUTRALIZED, Status.ABORTED] and not next_event_ids.has(child_event_id) and not after_event_ids.has(child_event_id):
 		next_event_ids.append(child_event_id)
 
 
 ## 将后置事件 ID 插入收尾队列末尾；主体进入终态后才会开始执行该事件。
 func insert_after(after_event_id: int) -> void:
-	if after_event_id >= 0:
+	if after_event_id >= 0 and after_event_id != event_id and not finalized and status != Status.ABORTED and not next_event_ids.has(after_event_id) and not after_event_ids.has(after_event_id):
 		after_event_ids.append(after_event_id)
+
+
+## 只传回最近一个有明确结果的普通子事件。父主体一旦完成，after 及其子树只负责自己的收尾结果。
+func receive_child_result(child: GameEvent) -> void:
+	if child == null or child.parent_id != event_id or child.parent_queue != "next" or body_finished or finalized:
+		return
+	if child.status == Status.FINISHED and not child.result.is_empty():
+		result = child.result.duplicate(true)
 
 
 ## 在当前事件下创建并插入一个触发子事件；规则内容通过该方法保持父子关系，不直接替换全局 current_event。

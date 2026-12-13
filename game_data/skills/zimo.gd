@@ -115,7 +115,7 @@ func _init() -> void:
 
 ## 订阅出牌阶段开始以复原阶段额度；技能描述里的已使用记录在安装时同步一次，避免旧对局文本残留。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_phase_use_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_phase_use_begin, "player")
 	_refresh_display_description()
 
 

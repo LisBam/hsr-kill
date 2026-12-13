@@ -5,9 +5,6 @@ extends Node
 ## 整个踢出重连流程的超时秒数；默认14秒覆盖两次握手、5秒冷却和可靠拒绝消息。
 const TEST_TIMEOUT_SECONDS: float = 14.0
 
-## 首次派生引擎进程加载项目的独立预算；默认30秒，只用于房主等待首个握手，不计入踢出协议的14秒验证。
-const CLIENT_STARTUP_TIMEOUT_SECONDS: float = 30.0
-
 ## 冷却结束后的额外等待秒数；默认0.25秒避免单调时钟刚好处于5秒边界时产生偶发失败。
 const COOLDOWN_SETTLE_SECONDS: float = 0.25
 
@@ -32,10 +29,6 @@ var _immediate_rejoin_sent: bool = false
 ## 客户端是否已经收到踢出冷却拒绝；只有此标记成立后再次进入大厅才算验证完成。
 var _cooldown_rejected: bool = false
 
-## 测试流程的超时计时器；正常完成前一直保留，任一步卡住都会输出稳定失败原因。
-var _timeout_timer: Timer
-
-
 ## 初始化角色、信号与超时保护，然后启动房主或客户端流程。
 func _ready() -> void:
 	for argument: String in OS.get_cmdline_user_args():
@@ -45,7 +38,7 @@ func _ready() -> void:
 			_port = argument.trim_prefix("--lan-kick-rejoin-port=").to_int()
 	_gateway.lan_lobby_changed.connect(_on_lobby_changed)
 	_gateway.lan_session_closed.connect(_on_session_closed)
-	_install_timeout()
+	preload("res://tests/lan_test_deadline.gd").new().arm(self, _is_client_process, TEST_TIMEOUT_SECONDS, _on_timeout)
 	if _is_client_process:
 		_start_client()
 	else:
@@ -87,8 +80,6 @@ func _on_lobby_changed(lobby_snapshot: Dictionary) -> void:
 	if int(lobby_snapshot.get("member_count", 0)) < 2:
 		return
 	if not _kick_sent:
-		# 首次握手后重启协议计时；冷启动加载速度不能消耗实际5秒冷却与重连的验证预算。
-		_timeout_timer.start(TEST_TIMEOUT_SECONDS)
 		# 当前远端成员 peer；房主固定为1，找到首个大于1的成员后执行一次真实踢出。
 		var remote_peer_id: int = 0
 		for member_variant: Variant in lobby_snapshot.get("members", []) as Array:
@@ -137,14 +128,9 @@ func _rejoin_after_cooldown() -> void:
 		_fail("delayed_rejoin_transport")
 
 
-## 安装流程超时保护；两个进程任一未在预期窗口结束时都会输出角色与阶段无关的失败标识。
-func _install_timeout() -> void:
-	_timeout_timer = Timer.new()
-	_timeout_timer.one_shot = true
-	_timeout_timer.wait_time = TEST_TIMEOUT_SECONDS if _is_client_process else CLIENT_STARTUP_TIMEOUT_SECONDS
-	_timeout_timer.timeout.connect(func() -> void: _fail("timeout"))
-	add_child(_timeout_timer)
-	_timeout_timer.start()
+## 超时后仍经统一失败出口释放会话，踢出和再次连接不能重置协议时限。
+func _on_timeout() -> void:
+	_fail("timeout")
 
 
 ## 释放当前会话并以非零状态结束；房主和客户端均可独立失败，不依赖对方进程收尾。

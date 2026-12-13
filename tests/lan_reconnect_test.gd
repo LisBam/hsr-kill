@@ -54,10 +54,6 @@ var _client_rejoined: bool = false
 ## 当前进程是否已经完成全部断言；完成后忽略会话关闭信号，避免对端正常收尾被误判为失败。
 var _completed: bool = false
 
-## 流程测试超时节点；随场景树释放，不保留等待中的异步函数状态。
-var _timeout_timer: Timer
-
-
 ## 初始化控制器测试速度、连接信号和进程角色；所有组件先完成子节点 _ready 后再启动网络。
 func _ready() -> void:
 	_parse_user_arguments()
@@ -72,7 +68,7 @@ func _ready() -> void:
 	_gateway.lan_reconnect_state_changed.connect(_on_reconnect_state_changed)
 	_gateway.snapshot_received.connect(_on_snapshot_received)
 	_gateway.lan_session_closed.connect(_on_session_closed)
-	_install_timeout_guard()
+	preload("res://tests/lan_test_deadline.gd").new().arm(self, _is_client_process, TEST_TIMEOUT_SECONDS, _on_timeout)
 	if _is_client_process:
 		_start_client()
 	else:
@@ -272,16 +268,6 @@ func _on_session_closed(message: String) -> void:
 	if _completed:
 		return
 	_fail("session_closed=%s" % message)
-
-
-## 安装固定超时节点；断线感知、重连重试或快照缺失卡住时稳定返回非零退出码。
-func _install_timeout_guard() -> void:
-	_timeout_timer = Timer.new()
-	_timeout_timer.one_shot = true
-	_timeout_timer.wait_time = TEST_TIMEOUT_SECONDS
-	_timeout_timer.timeout.connect(_on_timeout)
-	add_child(_timeout_timer)
-	_timeout_timer.start()
 
 
 ## 流程测试超时回调；输出当前进程角色与阶段标记后终止。

@@ -16,18 +16,19 @@ func _init() -> void:
 
 ## 订阅持有者判定阶段开始时机；只有成功进入 Begin 后才会派发。
 func install() -> void:
-	subscribe_timing("phaseJudgeBegin", _on_phase_judge_begin, "player")
+	subscribe_timing("phaseJudgeBegin", _on_phase_judge_begin, "player", 0, false, false, _can_discard_judgment)
 
 
-## 判定阶段开始时检查判定区与手牌数量；满足费用时询问是否发动。
-func _on_phase_judge_begin(_event: RuleEvent) -> void:
+## 在同级技能排序前检查费用，其他技能消耗手牌或移走判定牌后会重新校验。
+func _can_discard_judgment(_event: RuleEvent) -> bool:
 	# 技能持有者；死亡或离场后基类条件已过滤，此处再防御读取状态。
 	var owner: PlayerState = host.state.get_player(owner_player_id) if host != null and host.state != null else null
-	if owner == null or not owner.alive or owner.out_of_game:
-		return
-	if owner.judgment_area.is_empty():
-		return
-	if owner.hand.size() < 2:
+	return owner != null and owner.alive and not owner.out_of_game and not owner.judgment_area.is_empty() and owner.hand.size() >= 2
+
+
+## 重放入口同样必须确认当前仍有判定牌和两张手牌。
+func _on_phase_judge_begin(event: RuleEvent) -> void:
+	if not _can_discard_judgment(event):
 		return
 	request_card_selection("飞扬", "是否发动【飞扬】弃置两张手牌，然后弃置判定区内的一张牌？", [], 0, 0, true, {"kind":"feiyang_confirm", "ai_allow_confirm":true})
 

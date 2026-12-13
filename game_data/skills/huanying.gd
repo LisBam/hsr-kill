@@ -21,9 +21,9 @@ func _init() -> void:
 ## 订阅受伤离场、回合结束返场与回合切换兜底监听；兜底只处理遗漏结束边界的异常状态。
 func install() -> void:
 	subscribe_timing("damageAfter", _on_owner_damaged, "target")
-	subscribe_timing("phaseAfter", _on_turn_finished, "global")
-	subscribe_timing("phaseOver", _on_turn_finished, "global")
-	subscribe_timing("phaseBefore", _on_next_turn_started, "global")
+	subscribe_silent_timing("phaseAfter", _on_turn_finished, "global")
+	subscribe_silent_timing("phaseOver", _on_turn_finished, "global")
+	subscribe_silent_timing("phaseBefore", _on_next_turn_started, "global")
 
 
 ## 允许技能在持有者离场后继续接收唯一的返回时机；其他回调仍会自行核对等待回合号。

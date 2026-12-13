@@ -48,7 +48,7 @@ func install() -> void:
 	subscribe_timing(REWRITE_TIMING, _on_owner_slash_used, "source")
 	subscribe_timing("useCardAfter", _on_owner_slash_after, "source")
 	subscribe_timing("damageSource", _on_starring_slash_damage, "global")
-	subscribe_timing("dieAfter", _on_player_died, "global")
+	subscribe_silent_timing("dieAfter", _on_player_died, "global")
 
 
 ## 卸载技能时清空实例内的待结算标记，避免换将或重装技能后残留到新实例。

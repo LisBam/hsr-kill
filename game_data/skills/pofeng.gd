@@ -28,11 +28,11 @@ func _init() -> void:
 
 ## 安装轮次重置、回合目标记录、结束阶段发动与额外回合限制启停时机。
 func install() -> void:
-	subscribe_timing("roundStart", _on_round_start, "global")
-	subscribe_timing("phaseBefore", _on_owner_phase_before, "player", 100)
+	subscribe_silent_timing("roundStart", _on_round_start, "global")
+	subscribe_silent_timing("phaseBefore", _on_owner_phase_before, "player", 100)
 	subscribe_timing("useCardToTargeted", _on_owner_card_targeted, "source")
 	subscribe_timing("phaseJieshuBegin", _on_owner_end_phase_begin, "player")
-	subscribe_timing("phaseAfter", _on_owner_phase_after, "player", -100)
+	subscribe_silent_timing("phaseAfter", _on_owner_phase_after, "player", -100)
 
 
 ## 新轮开始时恢复一次发动额度；已激活的额外回合限制不因轮号变化被提前清除。

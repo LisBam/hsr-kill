@@ -25,6 +25,10 @@ var _child_event: GameEvent
 func _ready() -> void:
 	if not _test_event_tree_and_pause():
 		return
+	if not _test_after_result_isolation():
+		return
+	if not _test_waiting_parent_ownership():
+		return
 	if not _test_abort_choice_scope():
 		return
 	if not _test_composite_choice_request():
@@ -34,6 +38,12 @@ func _ready() -> void:
 	if not _test_terminal_states():
 		return
 	if not _test_trigger_order():
+		return
+	if not _test_trigger_seat_windows():
+		return
+	if not _test_trigger_choice_generation():
+		return
+	if not _test_trigger_filter_budget():
 		return
 	if not _test_cancel_superseded_trigger_dispatch():
 		return
@@ -154,6 +164,136 @@ func _test_event_tree_and_pause() -> bool:
 	# 同一请求已经从活动索引移除，迟到结果不能再次恢复或覆盖父事件结果。
 	if _scheduler.submit_choice(response):
 		return _fail("stale_response_accepted")
+	return true
+
+
+## 内容令牌允许直属子事件运行，但不可借另一个父事件的 ID 偷跑其内容或 after。
+func _test_waiting_parent_ownership() -> bool:
+	# 两棵树共用同一调度器，分别记录内容令牌前、释放后、第二棵树启动后的真实执行轨迹。
+	var order: Array[String] = []
+	# 先暂停第一棵树的父主体，确保下次推进走内容级放行路径。
+	var waiting: GameEvent = _scheduler.create_event("waiting_parent", "rule", [func(_event: GameEvent, _runtime: EventScheduler) -> void: order.append("body")])
+	# 另一父事件及其子树必须在被显式启动之前保持原状。
+	var other: GameEvent = _scheduler.create_event("other_parent")
+	# 故意在暂停中的父事件插入异树 ID，调度器应丢弃这一引用且不改变原有归属。
+	var foreign: GameEvent = _scheduler.create_child(other.event_id, "foreign", "rule", [func(_event: GameEvent, _runtime: EventScheduler) -> void: order.append("foreign")])
+	waiting.insert(foreign.event_id)
+	_scheduler.create_child(waiting.event_id, "owned", "rule", [func(_event: GameEvent, _runtime: EventScheduler) -> void: order.append("owned")])
+	_scheduler.create_child(waiting.event_id, "cleanup", "rule", [func(_event: GameEvent, _runtime: EventScheduler) -> void: order.append("cleanup")], {}, "after")
+	# 只有内容级等待可以放行合法子树，令牌不能被子事件间接释放。
+	var token: int = _scheduler.pause_registry.acquire("content", waiting.event_id, "wait_self", false)
+	if not _scheduler.start(waiting.event_id) or order != ["owned"] or foreign.finalized or waiting.status != GameEvent.Status.PAUSED:
+		return _fail("waiting_parent_leaked_child=%s" % [order])
+	if not _scheduler.resume(token) or order != ["owned", "body", "cleanup"] or not waiting.finalized:
+		return _fail("waiting_parent_resume=%s" % [order])
+	if not _scheduler.start(other.event_id) or order != ["owned", "body", "cleanup", "foreign"] or _scheduler.get_live_event_count() != 0:
+		return _fail("foreign_child_ownership=%s" % [order])
+	return true
+
+
+## 等待排序期间技能会卸载并重获，旧选择只能匹配同一登记。实例键与协议字段同名也必须可用。
+func _test_trigger_choice_generation() -> bool:
+	# 选项上限由判定时可用的技能集合决定，前后两次询问都应有两个候选。
+	var manager: TriggerManager = TriggerManager.new()
+	# 持有者对象区分同名技能的两次订阅。
+	var previous: RefCounted = RefCounted.new()
+	# 询问顺序和实际技能执行顺序共用日志，以捕获重复发问和错误消费。
+	var order: Array[String] = []
+	# 每次询问只保存本次响应槽，测试主动提交后再恢复。
+	var requests: Array[Dictionary] = []
+	# 模拟持有者异步选择，直到提交前持续阻塞。
+	var choose: Callable = func(options: Array[Dictionary], decision: Dictionary) -> void:
+		order.append("choose%d" % options.size())
+		requests.append(decision)
+	# 待答复的请求数量就是本测试唯一的暂停来源。
+	var waiting: Callable = func() -> bool: return not requests.is_empty()
+	manager.subscribe("replace", self, func(_event: RuleEvent) -> void: order.append("base"), 0, 0, "global", false, false, Callable(), "base", "甲", choose)
+	manager.subscribe("replace", previous, func(_event: RuleEvent) -> void: order.append("old"), 0, 0, "global", false, false, Callable(), "selected", "乙", choose)
+	# 两个窗口均需使用同一个原始事件，重获技能后不能复用先前的登记身份。
+	var event: RuleEvent = RuleEvent.new("replace")
+	manager.dispatch(event, 0, [0], waiting)
+	if order != ["choose2"] or requests.size() != 1:
+		return _fail("missing_trigger_order=%s" % [order])
+	manager.unsubscribe_owner(previous)
+	manager.subscribe("replace", self, func(_event: RuleEvent) -> void: order.append("new"), 0, 0, "global", false, false, Callable(), "selected", "乙", choose)
+	requests[0]["selected"] = "selected"
+	requests.clear()
+	manager.resume_next_deferred(waiting)
+	if order != ["choose2", "choose2"] or requests.size() != 1:
+		return _fail("replaced_trigger_identity=%s" % [order])
+	requests[0]["selected"] = "selected"
+	requests.clear()
+	manager.resume_next_deferred(waiting)
+	if order != ["choose2", "choose2", "new", "base"] or manager.has_deferred_dispatches() or event.status != RuleEvent.Status.FINISHED:
+		return _fail("trigger_order_key_collision=%s" % [order])
+	return true
+
+
+## 同级不可用项也占检查预算。分片恢复从原位置继续，最后一个可用技能不可被越过或重复执行。
+func _test_trigger_filter_budget() -> bool:
+	# 每片两项，可使五次条件检查跨三片完成。
+	var manager: TriggerManager = TriggerManager.new()
+	manager.max_handlers_per_slice = 2
+	# 检查顺序以订阅序号表示，执行回调另记 99。
+	var checks: Array[int] = []
+	for index: int in range(5):
+		# 第五个可见技能可执行，前四项均应保留至本级重筛。
+		var condition: Callable = func(_event: RuleEvent) -> bool:
+			checks.append(index)
+			return index == 4
+		manager.subscribe("filter", self, func(_event: RuleEvent) -> void: checks.append(99), 0, 0, "global", false, false, condition)
+	# 原事件最终必须结束，不可残留扫描记录。
+	var event: RuleEvent = RuleEvent.new("filter")
+	manager.dispatch(event, 0, [0])
+	if checks != [0, 1] or manager.get_deferred_dispatch_count() != 1:
+		return _fail("filter_first_slice=%s" % [checks])
+	manager.resume_next_deferred()
+	if checks != [0, 1, 2, 3] or manager.get_deferred_dispatch_count() != 1:
+		return _fail("filter_second_slice=%s" % [checks])
+	manager.resume_next_deferred()
+	if checks != [0, 1, 2, 3, 4, 99, 0]:
+		return _fail("filter_rescan=%s" % [checks])
+	manager.resume_next_deferred()
+	manager.resume_next_deferred()
+	if checks != [0, 1, 2, 3, 4, 99, 0, 1, 2, 3] or manager.has_deferred_dispatches() or event.status != RuleEvent.Status.FINISHED:
+		return _fail("filter_completion=%s" % [checks])
+	return true
+
+
+## 先完成全部 next，再逐个处理 after 和其子树。收尾不能抹掉主体结果，取消不能发布未生效的结果。
+func _test_after_result_isolation() -> bool:
+	# 根事件只在所有普通子事件结束后提交内容结果，after 队列需晚于这一提交。
+	var order: Array[String] = []
+	# 主体通过非空普通子结果读取最近一次明确输出。
+	var root: GameEvent = _scheduler.create_event("owned", "root", [func(event: GameEvent, _runtime: EventScheduler) -> void:
+		order.append("body:%s" % str(event.result.get("value", -1)))
+		event.result = {"value":11}
+		event.finish()
+	])
+	_scheduler.create_child(root.event_id, "first", "content", [func(event: GameEvent, _runtime: EventScheduler) -> void:
+		order.append("first")
+		event.result = {"value":7}
+	])
+	_scheduler.create_child(root.event_id, "empty", "content", [func(_event: GameEvent, _runtime: EventScheduler) -> void: order.append("empty")])
+	_scheduler.create_child(root.event_id, "cancel", "content", [func(event: GameEvent, _runtime: EventScheduler) -> void:
+		order.append("cancel")
+		event.result = {"value":9}
+		event.cancel()
+	])
+	_scheduler.create_child(root.event_id, "cleanup", "content", [func(event: GameEvent, runtime: EventScheduler) -> void:
+		order.append("after1")
+		event.result = {"value":13}
+		runtime.create_child(event.event_id, "nested", "content", [func(_child: GameEvent, _nested: EventScheduler) -> void: order.append("nested")])
+	], {}, "after")
+	_scheduler.create_child(root.event_id, "cleanup2", "content", [func(_event: GameEvent, _runtime: EventScheduler) -> void: order.append("after2")], {}, "after")
+	# 非法队列不能降级到普通子事件抢占正文。
+	var invalid: GameEvent = _scheduler.create_child(root.event_id, "invalid", "content", [], {}, "unknown")
+	if not invalid.finalized or invalid.status != GameEvent.Status.ABORTED:
+		return _fail("invalid_parent_queue")
+	if not _scheduler.start(root.event_id) or not root.finalized or root.result != {"value":11}:
+		return _fail("after_overwrote_parent=%s" % [root.to_dict()])
+	if order != ["first", "empty", "cancel", "body:7", "after1", "nested", "after2"]:
+		return _fail("after_nested_order=%s" % [order])
 	return true
 
 
@@ -279,6 +419,49 @@ func _test_trigger_order() -> bool:
 	manager.dispatch(RuleEvent.new("damage"), 1, [0, 1, 2])
 	if order != ["first", "normal-seat1", "normal-seat0", "last"]:
 		return _fail("trigger_order=%s" % [order])
+	return true
+
+
+## 普通技能按座次处理。同级中暂时不满足的候选，在其他技能改变条件后可重新进入。
+func _test_trigger_seat_windows() -> bool:
+	# 1号死亡仍占用原有座位，死亡清理技能能否发动由技能本身判定。
+	var state: GameState = GameState.new()
+	for seat_id: int in range(3):
+		state.players.append(PlayerState.new(seat_id, str(seat_id)))
+	state.players[1].alive = false
+	# 正式时机入口，无回合时以来源作为第一座。
+	var manager: TriggerManager = TriggerManager.new()
+	# 记录每个中间窗口，不依赖终态数值。
+	var order: Array[String] = []
+	# 窗口冻结环形座次，切换行动人不能改变暂停恢复时还未处理的座次。
+	var timing: RuleTimingService = RuleTimingService.new(null, manager, state)
+	# 共享暂停状态，只模拟一次选择。
+	var paused: Array[bool] = [false]
+	timing.set_trigger_pause_condition(func() -> bool: return paused[0])
+	# 同座先行技能开启条件，更高优先级的候选一旦错过不得回溯。
+	var enabled: Callable = func(window: RuleEvent) -> bool: return bool(window.data.get("enabled", false))
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("seat0"), 100, 0)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("expired"), 50, 1, "global", false, false, enabled)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("same"), 0, 1, "global", false, false, enabled)
+	manager.subscribe("timing", self, func(window: RuleEvent) -> void:
+		order.append("enable")
+		window.data["enabled"] = true
+		paused[0] = true
+	, 0, 1)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("later"), -10, 1, "global", false, false, enabled)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("seat2"), 10, 2)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("first0"), 10, 0, "global", true)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("first1"), 0, 1, "global", true)
+	manager.subscribe("timing", self, func(_event: RuleEvent) -> void: order.append("last"), 500, 1, "global", false, true)
+	# 主要角色为0，来源为1，无当前回合时必须从1开始。
+	var event: RuleEvent = timing.emit("timing", 0, 1, 2)
+	if order != ["first0", "first1", "enable"] or not manager.is_dispatch_deferred(event):
+		return _fail("seat_window_pause=%s" % [order])
+	paused[0] = false
+	state.current_player_id = 0
+	timing.resume_deferred_dispatches()
+	if order != ["first0", "first1", "enable", "same", "later", "seat2", "seat0", "last"] or not event.is_terminal() or manager.has_deferred_dispatches():
+		return _fail("seat_window_resume=%s" % [order])
 	return true
 
 

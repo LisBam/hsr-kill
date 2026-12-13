@@ -20,7 +20,7 @@ func _init() -> void:
 
 ## 安装全局回合重置与持有者伤害来源监听。
 func install() -> void:
-	subscribe_timing("phaseBefore", _on_any_turn_before, "global")
+	subscribe_silent_timing("phaseBefore", _on_any_turn_before, "global")
 	subscribe_timing("damageSource", _on_owner_damage_source, "source")
 
 

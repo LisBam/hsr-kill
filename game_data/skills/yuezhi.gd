@@ -71,8 +71,8 @@ func install() -> void:
 	subscribe_timing("useCard", _on_card_used, "global")
 	subscribe_timing("damageBegin4", _on_damage_begin_four, "target")
 	subscribe_timing("recoverBegin", _on_recover_begin, "target")
-	subscribe_timing("useCardAfter", _on_card_after, "global")
-	subscribe_timing("dieAfter", _on_player_died, "global")
+	subscribe_silent_timing("useCardAfter", _on_card_after, "global")
+	subscribe_silent_timing("dieAfter", _on_player_died, "global")
 
 
 ## 卸载技能时解除守卫，避免状态泄漏到后续的牌。

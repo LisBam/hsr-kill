@@ -22,7 +22,7 @@ func _init() -> void:
 
 ## 订阅所有角色的出牌阶段开始与指定目标时机；次数状态只保存在本技能运行时实例。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_any_play_phase_begin, "global")
+	subscribe_silent_timing("phaseUseBegin", _on_any_play_phase_begin, "global")
 	subscribe_timing("useCardToTargeted", _on_slash_targeted, "global")
 
 

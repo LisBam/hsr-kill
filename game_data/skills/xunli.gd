@@ -92,7 +92,7 @@ func _init() -> void:
 	super({
 		"id":"xunli",
 		"name":"巡礼",
-		"trigger":"phaseBefore",
+		"trigger":"phaseBegin",
 		"ui_enabled":false,
 		"half_locked":true,
 		"description":"每轮限一次，一名角色的回合开始时，你可以依次执行额外的摸牌阶段、出牌阶段、弃牌阶段，这些阶段内，你计算与所有和当前回合角色距离为1的其他角色的距离1。锁定技，你的武将牌始终背面向上。",
@@ -103,7 +103,7 @@ func _init() -> void:
 ## 本订阅是半锁定技前段：locked_segment保持默认false，“非锁定技失效”期间不再创建询问；
 ## 后段的背面锁定由 locks_face_down() 独立声明，不受该压制影响。
 func install() -> void:
-	subscribe_timing("phaseBefore", _on_any_turn_before, "global")
+	subscribe_timing("phaseBegin", _on_any_turn_before, "global")
 
 
 ## 卸载时清除阶段链与距离改写；换将、失去技能或重新获得技能都不会残留旧改写。
@@ -117,7 +117,7 @@ func uninstall() -> void:
 func _on_any_turn_before(event: RuleEvent) -> void:
 	if not _can_request_activation():
 		return
-	# 正在开始回合的角色；phaseBefore的player_id即该角色，距离快照以它为原点。
+	# 正在开始回合的角色；phaseBegin的player_id即该角色，距离快照以它为原点。
 	var turn_player_id: int = int(event.player_id)
 	if turn_player_id < 0:
 		return

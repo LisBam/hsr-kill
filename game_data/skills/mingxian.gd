@@ -35,7 +35,7 @@ func _init() -> void:
 
 ## 订阅持有者每个出牌阶段的开始时机；额外出牌阶段会重新获得一次鸣弦次数。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_play_phase_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_play_phase_begin, "player")
 
 
 ## 新出牌阶段开始时重置限一次记录。

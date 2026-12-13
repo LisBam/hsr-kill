@@ -47,7 +47,7 @@ func _init() -> void:
 	super({
 		"id":"shengbian",
 		"name":"升变",
-		"trigger":"phaseBefore",
+		"trigger":"phaseBegin",
 		"ui_enabled":false,
 		"description":"回合开始时，你可选择一名角色，若其没有“军功”标记，你移除场上所有的“军功”标记。然后令其获得2枚“军功”标记（至多获得至8枚）。拥有“军功”标记的角色视为拥有技能“奇袭”。",
 	})
@@ -56,7 +56,7 @@ func _init() -> void:
 ## 订阅持有者自己的回合开始时时机；普通回合与额外回合都会各自提供一次询问机会。
 ## 时机本身即“每回合一次”，因此本技能不再依赖轮回通用限次。
 func install() -> void:
-	subscribe_timing("phaseBefore", _on_turn_begin, "player")
+	subscribe_timing("phaseBegin", _on_turn_begin, "player")
 
 
 ## 回合开始时创建目标询问；持有者失效、非自身回合或场上没有合法角色时不创建无效询问。

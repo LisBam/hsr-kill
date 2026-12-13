@@ -25,8 +25,8 @@ func _init() -> void:
 
 ## 订阅持有者回合边界与全局弃牌堆移动；统计依据唯一移牌时机，不区分进入弃牌堆的原因。
 func install() -> void:
-	subscribe_timing("phaseBefore", _on_owner_turn_before, "player")
-	subscribe_timing("cardsDiscardAfter", _on_card_entered_discard, "global")
+	subscribe_silent_timing("phaseBefore", _on_owner_turn_before, "player")
+	subscribe_silent_timing("cardsDiscardAfter", _on_card_entered_discard, "global")
 	subscribe_timing("phaseEnd", _on_owner_phase_end, "player")
 
 

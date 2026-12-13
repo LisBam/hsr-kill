@@ -79,7 +79,7 @@ func _init() -> void:
 
 ## 订阅自身每个出牌阶段的开始时机；“出牌阶段限一次”的额度在这里复原，额外出牌阶段同样复原。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_phase_use_begin, "player")
+	subscribe_silent_timing("phaseUseBegin", _on_phase_use_begin, "player")
 
 
 ## 复原本阶段的发动额度；“每种类别限一次”是整局额度，不在此处恢复。

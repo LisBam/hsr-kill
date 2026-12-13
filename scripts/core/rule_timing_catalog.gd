@@ -14,7 +14,7 @@ const GAME_PHASE_TIMINGS: Array[String] = [
 	"phaseJudgeBefore", "phaseJudgeBegin", "phaseJudge", "phaseJudgeEnd", "phaseJudgeAfter", "phaseJudgeCancelled", "phaseJudgeSkipped",
 	"phaseDrawBefore", "phaseDrawBegin", "phaseDrawBegin1", "phaseDrawBegin2", "phaseDrawEnd", "phaseDrawAfter", "phaseDrawCancelled", "phaseDrawSkipped",
 	"phaseUseBefore", "phaseUseBegin", "phaseUseEnd", "phaseUseAfter", "phaseUseCancelled", "phaseUseSkipped",
-	"phaseDiscardBefore", "phaseDiscardBegin", "phaseDiscardEnd", "phaseDiscardAfter", "phaseDiscardCancelled", "phaseDiscardSkipped",
+	"phaseDiscardBefore", "phaseDiscardBegin", "phaseDiscard", "phaseDiscardEnd", "phaseDiscardAfter", "phaseDiscardCancelled", "phaseDiscardSkipped",
 	"phaseJieshuBefore", "phaseJieshuBegin", "phaseJieshu", "phaseJieshuEnd", "phaseJieshuAfter", "phaseJieshuCancelled", "phaseJieshuSkipped",
 ]
 

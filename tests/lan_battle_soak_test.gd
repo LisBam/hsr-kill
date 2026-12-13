@@ -119,11 +119,6 @@ func _on_game_event_received(event_type: String, event_payload: Dictionary) -> v
 	super._on_game_event_received(event_type, event_payload)
 
 
-## 长测使用独立超时；普通基类仍保留30秒启动规则。
-func _install_timeout_guard() -> void:
-	_timeout_timer = Timer.new()
-	_timeout_timer.one_shot = true
-	_timeout_timer.wait_time = SOAK_TIMEOUT_SECONDS
-	_timeout_timer.timeout.connect(_on_timeout)
-	add_child(_timeout_timer)
-	_timeout_timer.start()
+## 长测只覆盖协议时限，首个对端的启动预算与普通选将一致。
+func _protocol_timeout_seconds() -> float:
+	return SOAK_TIMEOUT_SECONDS

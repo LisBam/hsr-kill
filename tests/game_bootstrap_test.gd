@@ -26,11 +26,16 @@ func _run() -> void:
 	var bootstrap: Control = packed.instantiate() as Control
 	get_tree().root.add_child(bootstrap)
 	get_tree().current_scene = bootstrap
+	# 独立保留线程句柄，以便在启动节点销毁后核对是否已经领取结果。
+	var scene_thread: Thread = bootstrap.get("_scene_thread") as Thread
 	await get_tree().process_frame
 	# 首个反馈帧耗时；只描述测试进程内的首屏，不能充当完整设备冷启动时间。
 	var feedback_ms: float = (Time.get_ticks_usec() - started) / 1000.0
 	if not bootstrap.is_visible_in_tree() or not bootstrap.has_node("%BootStatus"):
 		_fail("首帧缺少可见启动反馈")
+		return
+	if scene_thread == null or scene_thread.is_started():
+		_fail("首帧绘制前不应启动重型场景加载")
 		return
 	if (bootstrap.get_node("Background") as ColorRect).color.get_luminance() >= 0.3 or (bootstrap.get_node("%BootStatus") as Label).get_theme_color("font_color").get_luminance() < 0.6:
 		_fail("启动页深色背景或文字对比度不符合统一主题")
@@ -47,6 +52,9 @@ func _run() -> void:
 		await get_tree().process_frame
 	# 实际正式首页；路径和未开局状态均必须符合启动契约。
 	var main: Node = get_tree().current_scene
+	if scene_thread.is_started():
+		_fail("切换首页之前必须完成加载线程回收")
+		return
 	if main.scene_file_path != "res://scenes/main.tscn" or main.get_node("MatchController").get("state") != null:
 		_fail("启动没有进入未开局的正式首页")
 		return
@@ -56,13 +64,29 @@ func _run() -> void:
 	await GameDatabase.wait_until_ready()
 	# 在数据库就绪回调退出后由场景树卸载正式场景，监视器保留到释放断言完成。
 	await get_tree().process_frame
-	packed = null
 	get_tree().unload_current_scene()
 	get_tree().current_scene = self
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if is_instance_valid(main) or is_instance_valid(bootstrap):
 		_fail("启动场景未完成释放")
+		return
+	# 重用已缓存的轻量场景，覆盖任务提交后、首轮轮询前离树的取消路径。
+	var interrupted: Control = packed.instantiate() as Control
+	interrupted.set("main_scene_path", entry_path)
+	get_tree().root.add_child(interrupted)
+	# 记录第二个启动实例的任务，离树后仍用同一线程句柄断言回收完成。
+	var interrupted_thread: Thread = interrupted.get("_scene_thread") as Thread
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not interrupted_thread.is_started() or not (interrupted.get_node("%BootProgress") as ProgressBar).indeterminate:
+		_fail("启动加载任务未按预期提交")
+		return
+	interrupted.free()
+	packed = null
+	await get_tree().process_frame
+	if interrupted_thread.is_started() or get_tree().current_scene != self:
+		_fail("中断启动后仍有未回收线程或过期场景切换")
 		return
 	print("GAME_BOOTSTRAP_PASS ", JSON.stringify({"feedback_ms":feedback_ms, "main_ready_ms":main_ready_ms}))
 	get_tree().quit()

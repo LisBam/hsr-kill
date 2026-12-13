@@ -44,29 +44,36 @@ func _init() -> void:
 
 ## 订阅全场伤害完成时机；受伤者必须是“其他角色”，因此使用global角色过滤后在回调内自行复核。
 func install() -> void:
-	subscribe_timing("damageAfter", _on_damage_after, "global")
+	subscribe_timing("damageAfter", _on_damage_after, "global", 0, false, false, _can_offer_xinji)
 
 
 ## 翁法罗斯势力的其他角色本局首次受到正数伤害后，询问该角色是否发动本技能。
-func _on_damage_after(event: RuleEvent) -> void:
+func _can_offer_xinji(event: RuleEvent) -> bool:
 	# 受伤角色ID；技能持有者本人受伤由【负火】结算，不属于原文的“其他角色”。
 	var victim_id: int = event.target_id if event != null else -1
 	if victim_id < 0 or victim_id == owner_player_id:
-		return
+		return false
 	# 本次伤害数量；护盾全额吸收、被抵消或零伤害都不构成“受到伤害”。
 	if int(event.data.get("amount", 0)) <= 0:
-		return
+		return false
 	# “首次”判定；同一角色一旦记录过就不再产生新的询问，无论上次是否实际发动。
 	if _get_triggered_ids().has(victim_id):
-		return
+		return false
 	# 技能持有者；死亡或离场的领袖不再接收触发时机，也不产生消耗。
 	var owner: PlayerState = get_owner_skill_player().get_state()
 	if owner == null or not owner.alive or owner.out_of_game:
-		return
+		return false
 	# 受伤角色；必须存活在场且属于“翁法罗斯”势力才能继续，否则不消耗该角色的首次机会。
 	var victim: PlayerState = host.state.get_player(victim_id) as PlayerState
-	if victim == null or not victim.alive or victim.out_of_game or not _is_faction_player(victim, FACTION_ID):
+	return victim != null and victim.alive and not victim.out_of_game and _is_faction_player(victim, FACTION_ID)
+
+
+## 选序和复核都不消耗首次机会，只有实际进入询问时才写入记录。
+func _on_damage_after(event: RuleEvent) -> void:
+	if not _can_offer_xinji(event):
 		return
+	# 此次正式询问的角色，复核通过后与伤害事件目标一致。
+	var victim_id: int = event.target_id
 	_mark_triggered(victim_id)
 	# 选择权在受伤角色手上；它决定是否令领袖获得火种，因此请求的chooser是受伤角色本人。
 	request_card_selection_for_player(victim_id, "薪继", "是否发动【薪继】令“薪继”的持有者获得一枚“火种”标记？", [], 0, 0, true, {"kind":"xinji_confirm", "victim_id":victim_id, "ai_allow_confirm":true})

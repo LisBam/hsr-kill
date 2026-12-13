@@ -55,7 +55,7 @@ func _init() -> void:
 func install() -> void:
 	subscribe_timing("phaseZhunbeiBegin", _on_preparation_phase_begin, "player")
 	subscribe_timing("damageAfter", _on_damage_after, "source")
-	subscribe_timing("useCardAfter", _on_card_use_after, "source")
+	subscribe_silent_timing("useCardAfter", _on_card_use_after, "source")
 
 
 ## 准备阶段枚举虚拟火攻合法目标；没有手牌目标时不创建空询问。

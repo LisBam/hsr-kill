@@ -1,7 +1,7 @@
 class_name DamageResolutionService
 extends RefCounted
 
-## 伤害步骤编排组件；窗口、装备修正、护盾和扣血各自只有一个执行点，实际状态写入仍委托权威控制器。
+## 伤害步骤编排组件；窗口、装备修正、护盾和扣血各自只有一个执行点，所有修改窗口结束后才在本组件内提交一次状态。
 
 ## 权威规则宿主；只在本局运行期引用，不写入序列上下文、回放或网络数据。
 var _host: Object
@@ -250,7 +250,7 @@ func _commit(sequence: RuleStepSequence) -> void:
 	sequence.waiting_event = null
 	if hujia_before_event != null:
 		sequence.context["shield_absorbed"] = 0 if hujia_before_event.cancelled or hujia_before_event.neutralized else maxi(int(hujia_before_event.data.get("amount", 0)), 0)
-	sequence.context["result"] = _host.call("_commit_prepared_damage", sequence.context)
+	sequence.context["result"] = _commit_prepared_damage(sequence.context)
 
 
 ## 提交后逐个发布结果窗口；护盾耗尽、体力变化和damage之间都允许插入独立子选择。
@@ -415,3 +415,92 @@ func _resolve_result_dying(sequence: RuleStepSequence) -> void:
 	var target: PlayerState = _host.state.get_player(int(result.get("target_id", sequence.context.get("target_id", -1))))
 	if target != null and target.alive and target.hp <= 0 and target.character_generation == int(result.get("target_character_generation", -1)):
 		_host._resolve_dying(target.player_id, int(result.get("source_id", sequence.context.get("source_id", -1))))
+
+
+## 原子写入已通过全部修改窗口的伤害；本函数不派发可暂停时机，不承担选择或阶段推进。
+func _commit_prepared_damage(context: Dictionary) -> Dictionary:
+	# 已确认伤害上下文中的source_id；恢复仅按稳定值定位，不重复执行前置窗口。
+	var source_id: int = int(context.get("source_id", -1))
+	# 已确认伤害上下文中的target_id；恢复仅按稳定值定位，不重复执行前置窗口。
+	var target_id: int = int(context.get("target_id", -1))
+	# 已确认伤害上下文中的source_character_generation；恢复仅按稳定值定位，不重复执行前置窗口。
+	var source_character_generation: int = int(context.get("source_character_generation", -1))
+	# 已确认伤害上下文中的target_character_generation；恢复仅按稳定值定位，不重复执行前置窗口。
+	var target_character_generation: int = int(context.get("target_character_generation", -1))
+	# 已确认伤害上下文中的nature；恢复仅按稳定值定位，不重复执行前置窗口。
+	var nature: String = str(context.get("nature", "normal"))
+	# 已确认伤害上下文中的card_id；恢复仅按稳定值定位，不重复执行前置窗口。
+	var card_id: String = str(context.get("card_id", ""))
+	# 已确认伤害上下文中的card_user_id；恢复仅按稳定值定位，不重复执行前置窗口。
+	var card_user_id: int = int(context.get("card_user_id", -1))
+	# 已确认伤害上下文中的chain_transfer；恢复仅按稳定值定位，不重复执行前置窗口。
+	var chain_transfer: bool = bool(context.get("chain_transfer", false))
+	# 已确认伤害上下文中的damage_event_id；恢复仅按稳定值定位，不重复执行前置窗口。
+	var damage_event_id: int = int(context.get("damage_event_id", -1))
+	# 来源牌扩展上下文；保留父牌、实际使用者和逐目标规则参数。
+	var source_context: Dictionary = context.get("source_context", {}) as Dictionary
+	# 本次最终伤害值；已经通过全部可暂停修改窗口，负值仍按0处理。
+	var final_amount: int = maxi(int(context.get("amount", 0)), 0)
+	# 提交时目标；目标代次由编排组件在本函数前复核。
+	var target: PlayerState = _host.state.get_player(target_id)
+	if target == null:
+		return {}
+	if final_amount == 0:
+		# 零伤害事实；不扣盾、扣血或增加受伤次数，但仍保留标准零伤害尾部。
+		var zero_data: Dictionary = context.duplicate(true)
+		zero_data.merge({"amount":0, "shield_absorbed":0, "hp_lost":0, "hp":target.hp, "max_hp":target.max_hp, "shield":target.shield, "chain_targets":[]}, true)
+		return zero_data
+
+	# 伤害发生前是否处于连环状态；属性伤害需要基于该状态决定传导。
+	var should_chain: bool = nature != "normal" and target.chained and not chain_transfer
+	# 需要接收传导的其他横置角色；在原目标结算前建立快照。
+	var chain_targets: Array[int] = []
+	if should_chain:
+		# 连环传导顺序；多角色结算从当前回合角色起按存活座次建立目标快照。
+		var chain_order: Array[PlayerState] = _host._get_alive_players_in_action_order(_host.state.current_player_id)
+		for player: PlayerState in chain_order:
+			if player.alive and not player.out_of_game and player.chained and player.player_id != target_id:
+				chain_targets.append(player.player_id)
+
+	# 伤害结算前护盾值；异步等待后的当前值，不能覆盖期间合法增减。
+	var shield_before_damage: int = maxi(target.shield, 0)
+	# 本次由护盾吸收的伤害值；最多吸收到最终伤害值，护盾不会变成负数。
+	var shield_absorbed: int = clampi(int(context.get("shield_absorbed", 0)), 0, mini(shield_before_damage, final_amount))
+	# 本次实际扣减的体力值；伤害剩余量为0时仍属于一次有效伤害并触发 damage_after。
+	var hp_lost: int = final_amount - shield_absorbed
+	target.shield = shield_before_damage - shield_absorbed
+	target.hp -= hp_lost
+	_host._record_runtime_event("damage", "damage", {"source_id":source_id, "target_id":target_id, "nature":nature}, {"amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "shield":target.shield, "hp":target.hp}, damage_event_id)
+	# 终局累计受伤值；护盾抵消的部分仍是有效伤害，和现有damage_taken_count的受伤语义保持一致。
+	target.total_damage_received += final_amount
+	target.damage_taken_count += 1
+	target.damage_history.append({"event_id":damage_event_id, "source_id":source_id, "target_id":target_id, "amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "nature":nature})
+	# 伤害来源；无来源伤害不累计任何角色的造成伤害统计。
+	var source_player: PlayerState = _host.state.get_player(source_id)
+	# 终局累计造成伤害值；自伤仍属于来源角色造成的伤害，故不与目标是否相同绑定。
+	if source_player != null:
+		source_player.total_damage_dealt += final_amount
+	if source_player != null and source_player != target:
+		source_player.damage_history.append({"event_id":damage_event_id, "source_id":source_id, "target_id":target_id, "amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "nature":nature})
+	if target.chained and nature != "normal":
+		target.chained = false
+	# 受伤效果音；护盾实际吸收伤害时使用护甲音效，否则使用体力音效，并已按属性与伤害点数选好变体。
+	_host.request_effect_voice(target_id, _host._resolve_damage_effect_id(nature, final_amount, shield_absorbed))
+	if shield_absorbed > 0:
+		_host.add_log("%s受到%d点%s伤害，护盾抵消%d点（%d/%d，护盾%d）。" % [_host.format_player_state_log_name(target), final_amount, _host._nature_text(nature), shield_absorbed, target.hp, target.max_hp, target.shield])
+	else:
+		_host.add_log("%s受到%d点%s伤害（%d/%d）。" % [_host.format_player_state_log_name(target), final_amount, _host._nature_text(nature), target.hp, target.max_hp])
+	# 伤害实际成立时机；发生在护甲和体力扣减后、旧 damage_after 与濒死流程前。
+	var damage_result_data: Dictionary = {"amount":final_amount, "shield_absorbed":shield_absorbed, "hp_lost":hp_lost, "shield":target.shield, "hp":target.hp, "nature":nature, "card_id":card_id, "card_user_id":card_user_id, "chain_transfer":chain_transfer, "damage_event_id":damage_event_id, "source_character_generation":source_character_generation, "target_character_generation":target_character_generation}
+	for context_key_variant: Variant in source_context.keys():
+		# 来源上下文字段名；只补充【杀】父牌与目标流程数据，不覆盖伤害核心最终值。
+		var context_key: String = str(context_key_variant)
+		if not damage_result_data.has(context_key):
+			damage_result_data[context_key] = source_context[context_key_variant]
+	# 已提交伤害结果；当前伤害序列持有后续时机、濒死和尾部，不额外写入恢复阶段标记。
+	damage_result_data["chain_targets"] = chain_targets.duplicate()
+	damage_result_data["source_context"] = source_context.duplicate(true)
+	damage_result_data["source_id"] = source_id
+	damage_result_data["target_id"] = target_id
+	damage_result_data["max_hp"] = target.max_hp
+	return damage_result_data

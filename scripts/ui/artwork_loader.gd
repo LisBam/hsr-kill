@@ -25,18 +25,51 @@ static var _background_paths: Dictionary = {}
 static var _prepared_textures: Dictionary = {}
 
 
+## 只读检查已提交但未领取的任务，不轮询进度或隐式回收，以便验证页面自身的清理行为。
+static func has_pending() -> bool:
+	return not _background_paths.is_empty()
+
+
 ## 只领取已完成的后台请求，不启动新请求。返回剩余数量，供页面关闭和测试清理时判断是否已空闲。
 static func poll_pending() -> int:
+	return _collect_pending(false)
+
+
+## 图鉴切页会暂停视图创建，插画请求必须独立完成。只在有任务时监听帧信号，两个图鉴共用一组连接。
+static func _watch_pending(active: bool) -> void:
+	# 应用场景树比任一图鉴页面生存更久，退出前仍可回收最后一批资源请求。
+	var tree: SceneTree = Engine.get_main_loop() as SceneTree
+	if tree == null or tree.process_frame.is_connected(poll_pending) == active:
+		return
+	if active:
+		tree.process_frame.connect(poll_pending)
+		tree.root.tree_exiting.connect(_finish_pending)
+	else:
+		tree.process_frame.disconnect(poll_pending)
+		tree.root.tree_exiting.disconnect(_finish_pending)
+
+
+## 应用退出后不再有下一帧，等待最后一批已提交的解码任务，避免丢失引擎持有的加载请求。
+static func _finish_pending() -> void:
+	_collect_pending(true)
+
+
+## 常规轮询只取已结束的任务。仅根窗口卸载时允许等待，不阻塞切页、隐藏和滚动。
+static func _collect_pending(wait_for_completion: bool) -> int:
+	if not has_pending():
+		return 0
 	# 后台路径快照；领取完成任务时会修改字典，遍历快照避免迭代失效。
 	for pending_path: String in _background_paths.keys():
 		# 当前任务状态；轮询不会等待解码线程，完成后领取释放引擎任务引用。
 		var status: ResourceLoader.ThreadLoadStatus = ResourceLoader.load_threaded_get_status(pending_path)
-		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS and not wait_for_completion:
 			continue
 		# 完成或失败的纹理；失败时缓存 null，避免同一坏资源每帧重复发起请求。
-		var resource: Resource = ResourceLoader.load_threaded_get(pending_path) if status == ResourceLoader.THREAD_LOAD_LOADED else null
+		var resource: Resource = ResourceLoader.load_threaded_get(pending_path) if status != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE else null
 		_background_paths.erase(pending_path)
 		_cache_prepared(pending_path, resource as Texture2D)
+	if not has_pending():
+		_watch_pending(false)
 	return _background_paths.size()
 
 
@@ -62,6 +95,7 @@ static func prepare_from_definition(definition: Dictionary) -> bool:
 		_cache_prepared(artwork_path, null)
 		return true
 	_background_paths[artwork_path] = true
+	_watch_pending(true)
 	return false
 
 

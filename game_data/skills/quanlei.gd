@@ -35,7 +35,7 @@ func _init() -> void:
 
 ## 安装每个出牌阶段的次数重置；额外出牌阶段同样派发phaseUseBegin。
 func install() -> void:
-	subscribe_timing("phaseUseBegin", _on_play_phase_begin, "player", 100)
+	subscribe_silent_timing("phaseUseBegin", _on_play_phase_begin, "player", 100)
 
 
 ## 新的普通或额外出牌阶段开始时恢复1次发动额度。

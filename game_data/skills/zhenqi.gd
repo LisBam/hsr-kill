@@ -53,7 +53,7 @@ func _init() -> void:
 	super({
 		"id": "zhenqi",
 		"name": "振旗",
-		"trigger": "phaseBefore",
+		"trigger": "phaseBegin",
 		"ui_enabled": false,
 		"leader_skill": true,
 		"description": "领袖技，“贝洛伯格”势力的角色的回合开始时，其可弃置一张手牌/失去1点体力，然后你令另一名“贝洛伯格”势力的角色摸一张牌/回复1点体力。",
@@ -62,7 +62,7 @@ func _init() -> void:
 
 ## 订阅全部角色的回合开始时机；实际触发者与目标均由贝洛伯格势力规则过滤。
 func install() -> void:
-	subscribe_timing("phaseBefore", _on_any_turn_begin, "global")
+	subscribe_timing("phaseBegin", _on_any_turn_begin, "global")
 
 
 ## 判断技能持有者能否继续提供领袖技；死亡或离场后保留的全局订阅不能再创建或恢复技能选择。
@@ -76,7 +76,7 @@ func _is_owner_available() -> bool:
 func _on_any_turn_begin(event: RuleEvent) -> void:
 	if not _is_owner_available():
 		return
-	# 本回合角色 ID；phaseBefore 的 player_id 是唯一权威回合来源，不使用当前界面操作者推断。
+	# 本回合角色 ID；phaseBegin 的 player_id 是唯一权威回合来源，不使用当前界面操作者推断。
 	var turn_player_id: int = event.player_id
 	# 本回合角色；死亡、离场或非贝洛伯格角色不能触发领袖技。
 	var turn_player: PlayerState = host.state.get_player(turn_player_id) as PlayerState

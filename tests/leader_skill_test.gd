@@ -216,7 +216,7 @@ func _test_zhenqi_paired_branches() -> bool:
 	# 费用牌与补牌；费用牌应进入弃牌堆，补牌应进入三号玩家手牌。
 	var cost_card: CardInstance = _add_hand_card(1, "shan", "heart", 2)
 	var draw_card: CardInstance = _add_draw_pile_card("sha", "spade", 7)
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 	if str(_controller._pending_card_choice.get("choice_type", "")) != "control" or int(_controller._pending_card_choice.get("chooser_id", -1)) != 1:
 		return _fail("zhenqi_cost_chooser=%s" % [_controller._pending_card_choice])
 	if not _submit_pending_choice(1, [], [], "discard_hand", true):
@@ -232,7 +232,7 @@ func _test_zhenqi_paired_branches() -> bool:
 	zhenqi = _install_single_skill(0, "zhenqi")
 	_controller.state.get_player(1).hp = 3
 	_controller.state.get_player(2).hp = 2
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 	if not _submit_pending_choice(1, [], [], "lose_hp", true):
 		return false
 	if not _submit_pending_choice(0, [], [2], "", true):
@@ -243,12 +243,12 @@ func _test_zhenqi_paired_branches() -> bool:
 	_reset_state(["bronya", "xier", "xier"], ["leader", "loyalist", "loyalist"])
 	zhenqi = _install_single_skill(0, "zhenqi")
 	_controller.state.get_player(0).alive = false
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 	if not _controller._pending_card_choice.is_empty():
 		return _fail("zhenqi_dead_owner_prompt=%s" % [_controller._pending_card_choice])
 	_controller.state.get_player(0).alive = true
 	_controller.state.get_player(0).out_of_game = true
-	_controller._emit_rule_timing("phaseBefore", 1, 1, 1, {"turn_number":1})
+	_controller._emit_rule_timing("phaseBegin", 1, 1, 1, {"turn_number":1})
 	if not _controller._pending_card_choice.is_empty():
 		return _fail("zhenqi_absent_owner_prompt=%s" % [_controller._pending_card_choice])
 	return zhenqi != null
