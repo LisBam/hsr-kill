@@ -98,7 +98,7 @@ var _queue_defer_registered: bool = false
 func _init() -> void:
 	super({
 		"id": "fengkou",
-		"audio":2,
+		"audio":true,
 		"name": "风口",
 		"trigger": "active/phaseUse",
 		"enable": "phaseUse",

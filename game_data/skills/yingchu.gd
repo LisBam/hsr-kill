@@ -10,7 +10,7 @@ var _waiting_owner_turn_end: bool = false
 func _init() -> void:
 	super({
 		"id":"yingchu",
-		"audio":2,
+		"audio":true,
 		"name":"影出",
 		"trigger":"phaseEnd",
 		"ui_enabled":false,

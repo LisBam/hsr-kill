@@ -22,7 +22,7 @@ const AI_DEFAULT_CARD_VALUE: float = 1.0
 func _init() -> void:
 	super({
 		"id":"xifa",
-		"audio":2,
+		"audio":true,
 		"direct":true,
 		"name":"戏法",
 		"trigger":"judgeBefore",

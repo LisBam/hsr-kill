@@ -9,7 +9,7 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "xinghuo",
-		"audio":3,
+		"audio":true,
 		"name": "星火",
 		"trigger": "useCardToTargeted",
 		"locked": true,

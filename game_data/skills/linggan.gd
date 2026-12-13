@@ -96,7 +96,7 @@ var _used_this_play_phase: int = 0
 func _init() -> void:
 	super({
 		"id":"linggan",
-		"audio":6,
+		"audio":true,
 		"name":"灵感",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",

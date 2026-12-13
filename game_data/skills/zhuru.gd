@@ -61,7 +61,7 @@ var _applied_game_start: bool = false
 func _init() -> void:
 	super({
 		"id":"zhuru",
-		"audio":4,
+		"audio":true,
 		"name":"注入",
 		"trigger":"",
 		"ui_enabled":false,

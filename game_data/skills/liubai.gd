@@ -22,7 +22,7 @@ const SKILL_LOSS_COST: float = 1.0
 func _init() -> void:
 	super({
 		"id":"liubai",
-		"audio":1,
+		"audio":true,
 		"name":"留白",
 		"trigger":["active", "phaseEnd"],
 		"enable":"phaseUse",

@@ -44,7 +44,7 @@ var _used_this_play_phase: int = 0
 func _init() -> void:
 	super({
 		"id":"zhuxv",
-		"audio":2,
+		"audio":true,
 		"name":"逐虚",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",

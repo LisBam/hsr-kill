@@ -25,7 +25,7 @@ var _used_current_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": "quanlei",
-		"audio":3,
+		"audio":true,
 		"name": "全垒",
 		"trigger": "active",
 		"enable": ["phaseUse"],

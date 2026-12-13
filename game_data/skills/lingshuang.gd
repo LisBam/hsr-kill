@@ -35,7 +35,7 @@ const AI_CRITICAL_HP_THRESHOLD: int = 1
 func _init() -> void:
 	super({
 		"id":"lingshuang",
-		"audio":2,
+		"audio":true,
 		"name":"凌霜",
 		"trigger":"useCardToTargeted",
 		"ui_enabled":false,

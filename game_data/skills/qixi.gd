@@ -23,7 +23,7 @@ const RESET_MARK_REMOVE_COUNT: int = 5
 func _init() -> void:
 	super({
 		"id":"qixi",
-		"audio":2,
+		"audio":true,
 		"name":"奇袭",
 		"trigger":"skillAfter",
 		"ui_enabled":false,

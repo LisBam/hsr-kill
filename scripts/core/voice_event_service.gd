@@ -25,8 +25,10 @@ func request_skill_voice(player_id: int, skill_id: String, metadata: Dictionary,
 		"kind":_host.VOICE_KIND_SKILL, "player_id":player_id, "skill_id":skill_id,
 		"owner_player_id":owner_player_id, "character_id":_resolve_player_character_id(owner_player_id), "activation_id":activation_id,
 		"audio_source":str(audio) if audio is String else skill_id,
-		"audio_count":maxi(0, int(audio)) if audio is int or audio is float else 0,
 	}
+	# 只传递多段确认的播放策略。旧版正整数配置等同开启，数量由接收端资源目录决定。
+	if metadata.get("repeat_audio", false):
+		presentation_data["repeat_audio"] = true
 	if not fallback_card.is_empty():
 		presentation_data["fallback_card"] = fallback_card.duplicate(true)
 	_publish(presentation_data)

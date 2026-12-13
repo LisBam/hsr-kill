@@ -40,7 +40,7 @@ const AI_DEFAULT_CARD_VALUE: float = 1.0
 func _init() -> void:
 	super({
 		"id":"touxia",
-		"audio":2,
+		"audio":true,
 		"name":"投狭",
 		"trigger":"phaseAfter",
 		"ui_enabled":false,

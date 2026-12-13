@@ -61,7 +61,7 @@ var _used_suits: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"yaota",
-		"audio":2,
+		"audio":true,
 		"direct":true,
 		"name":"咬它",
 		"trigger":"phaseBefore",

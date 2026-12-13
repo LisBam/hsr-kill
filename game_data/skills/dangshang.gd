@@ -35,7 +35,7 @@ const AI_INVALID_TARGET_SCORE: float = -20.0
 func _init() -> void:
 	super({
 		"id":"dangshang",
-		"audio":1,
+		"audio":true,
 		"name":"当赏",
 		"trigger":"passive",
 		"joy_skill":true,

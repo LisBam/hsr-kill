@@ -32,7 +32,7 @@ const SELL_BLOOD_VALUE: float = 1.0
 func _init() -> void:
 	super({
 		"id": MEIZHAN_SKILL_ID,
-		"audio":2,
+		"audio":true,
 		"name": "梅绽",
 		"trigger": ["damageAfter"],
 		"lock": true,

@@ -31,7 +31,7 @@ var _used_items_this_turn: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"fuhuo",
-		"audio":2,
+		"audio":true,
 		"name":"负火",
 		"trigger":["useCard", "useCardToTargeted", "damageAfter"],
 		"ui_enabled":false,

@@ -10,7 +10,7 @@ const IDENTITY_TARGET_RESULT: float = -0.8
 func _init() -> void:
 	super({
 		"id":"qianggong",
-		"audio":1,
+		"audio":true,
 		"name":"强攻",
 		"trigger":"useCardToTargeted",
 		"ui_enabled":false,

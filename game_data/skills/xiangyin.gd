@@ -28,7 +28,7 @@ const IDENTITY_TARGET_RESULT: float = 1.0
 func _init() -> void:
 	super({
 		"id":"xiangyin",
-		"audio":2,
+		"audio":true,
 		"name":"祥音",
 		"trigger":"active",
 		"enable":"phaseUse",

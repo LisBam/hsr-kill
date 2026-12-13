@@ -40,7 +40,7 @@ var _marked_target_id: int = -1
 func _init() -> void:
 	super({
 		"id":"mingding",
-		"audio":2,
+		"audio":true,
 		"name":"酩酊",
 		"trigger":"active/damagePointAfter",
 		"enable":"phaseUse",

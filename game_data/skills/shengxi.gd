@@ -60,7 +60,7 @@ var _pending_increase_by_turn: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"shengxi",
-		"audio":2,
+		"audio":true,
 		"name":"生息",
 		"ui_enabled":false,
 		"description":"每回合限X次，当你使用基本牌时，你可摸1张牌，或令本回合结束后X+1。（X初始为1）",

@@ -57,6 +57,7 @@ func _test_installed_audio() -> void:
 	for key: String in GameDatabase.skill_scripts:
 		# 每个技能自己的条数或复用的配音基名。
 		var audio: Variant = GameDatabase.get_skill(key).get("audio")
+		_check(not (audio is int or audio is float), "fixed skill voice count " + key)
 		sources[str(audio) if audio is String else key] = audio
 	for entry: String in DirAccess.get_files_at(AudioCatalog.SKILL_AUDIO_DIR):
 		if not AudioCatalog.AUDIO_EXTENSIONS.has(entry.get_extension()):
@@ -81,7 +82,7 @@ func _test_installed_audio() -> void:
 		var pool: Array[String] = catalog.resolve_skill_voice_pool(source, character_id)
 		# 当前实际路径必须可以进入对应的技能池并加载到有效音频流。
 		var path: String = AudioCatalog.SKILL_AUDIO_DIR.path_join(entry)
-		_check(pool.has(path) and (not sources[source] is int or pool.find(path) < int(sources[source])), "unreachable audio " + entry)
+		_check(pool.has(path), "unreachable audio " + entry)
 		# 单次解码检查不需要创建播放器。
 		var stream: AudioStream = catalog.load_stream(path)
 		_check(stream != null and stream.get_length() > 0, "cannot decode skill audio " + entry)
@@ -212,6 +213,14 @@ func _test_local_fallback() -> void:
 	AudioService.play_voice_presentation(request)
 	AudioService.play_voice_presentation(request)
 	_check(AudioService._voice_player._started_msec.has("good") and catalog.cards.size() == 2, "success or repeat suppression caused fallback")
+	# 单文件连点仍需两次真正起播，普通事件的防重不应因其他技能被全局关闭。
+	var active_before := AudioService._voice_player.get_active_voice_count()
+	request["repeat_audio"] = true
+	AudioService.play_voice_presentation(request)
+	AudioService.play_voice_presentation(request)
+	request.erase("repeat_audio")
+	AudioService.play_voice_presentation(request)
+	_check(AudioService._voice_player.get_active_voice_count() == active_before + 2, "multi-step voice repeat policy")
 	catalog.pool.clear()
 	AudioService.play_voice_presentation({"kind":"skill", "skill_id":"test"})
 	AudioService.set_audio_muted(true)

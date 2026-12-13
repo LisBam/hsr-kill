@@ -75,7 +75,7 @@ var _mint_sequence_id: int = -1
 func _init() -> void:
 	super({
 		"id":"yitai",
-		"audio":1,
+		"audio":true,
 		"name":"以太",
 		"trigger":"phaseAfter",
 		"enable":"phaseUse",

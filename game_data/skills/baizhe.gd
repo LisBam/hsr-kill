@@ -40,7 +40,7 @@ var _gains_this_turn: int = 0
 func _init() -> void:
 	super({
 		"id":"baizhe",
-		"audio":3,
+		"audio":true,
 		"name":"百折",
 		"trigger":"active/damagePointAfter",
 		"enable":"phaseUse",

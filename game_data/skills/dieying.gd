@@ -16,7 +16,7 @@ var _slash_count: int = 0
 func _init() -> void:
 	super({
 		"id": "dieying",
-		"audio":2,
+		"audio":true,
 		"name": "蝶影",
 		"trigger": "phaseEnd",
 		"ui_enabled": false,

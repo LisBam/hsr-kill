@@ -23,7 +23,7 @@ const AI_LETHAL_SELF_HARM_PENALTY: float = 30.0
 func _init() -> void:
 	super({
 		"id":"tiancai",
-		"audio":3,
+		"audio":true,
 		"name":"天裁",
 		"trigger":"active",
 		"enable":"phaseUse",

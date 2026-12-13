@@ -12,7 +12,7 @@ const PEACH_DEFINITION_ID: String = "tao"
 func _init() -> void:
 	super({
 		"id":"xuanhu",
-		"audio":3,
+		"audio":true,
 		"name":"悬壶",
 		"lock":true,
 		"ui_enabled":false,

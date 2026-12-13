@@ -37,7 +37,7 @@ const AI_LETHAL_SELF_DAMAGE_SCORE: float = -100.0
 func _init() -> void:
 	super({
 		"id": "yongyi",
-		"audio":4,
+		"audio":true,
 		"name": "永屹",
 		"trigger": "damageAfter/phaseDiscardBegin",
 		"ui_enabled": false,

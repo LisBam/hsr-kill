@@ -16,7 +16,7 @@ const AI_FAVORABLE_RESULT_VALUE: float = 2.0
 func _init() -> void:
 	super({
 		"id":"jianshi",
-		"audio":2,
+		"audio":true,
 		"name":"剑势",
 		"trigger":"shaDamage",
 		"ui_enabled":false,

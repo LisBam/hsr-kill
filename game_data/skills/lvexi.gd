@@ -19,7 +19,7 @@ const AI_DIRECT_HIT_VALUE: float = 2.5
 func _init() -> void:
 	super({
 		"id":"lvexi",
-		"audio":3,
+		"audio":true,
 		"name":"掠袭",
 		"trigger":"damageAfter",
 		"ui_enabled":false,

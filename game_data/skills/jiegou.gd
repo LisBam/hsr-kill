@@ -66,7 +66,7 @@ const RECAST_PRIORITY_AI_SCORE: float = 50.0
 func _init() -> void:
 	super({
 		"id":"jiegou",
-		"audio":4,
+		"audio":true,
 		"name":"解构",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",

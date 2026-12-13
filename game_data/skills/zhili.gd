@@ -35,7 +35,7 @@ var _pending_hp_cost_card_uids: Array[int] = []
 func _init() -> void:
 	super({
 		"id":"zhili",
-		"audio":4,
+		"audio":true,
 		"name":"支离",
 		"lock":true,
 		"ui_enabled":false,

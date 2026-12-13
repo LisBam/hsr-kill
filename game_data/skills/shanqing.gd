@@ -46,7 +46,7 @@ var _used_this_turn: bool = false
 func _init() -> void:
 	super({
 		"id":"shanqing",
-		"audio":2,
+		"audio":true,
 		"name":"山倾",
 		"trigger":"active",
 		"enable":["phaseUse"],

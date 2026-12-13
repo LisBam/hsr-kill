@@ -31,7 +31,7 @@ const AI_INVALID_ACTION_SCORE: float = -100.0
 func _init() -> void:
 	super({
 		"id":"kansha",
-		"audio":2,
+		"audio":true,
 		"name":"堪杀",
 		"trigger":"active",
 		"enable":"phaseUse",

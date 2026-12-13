@@ -88,8 +88,6 @@ func attach_entry(list: VBoxContainer, entry: VBoxContainer, label: Label, chara
 	var pool: Array[String] = []
 	if audio:
 		pool = catalog.resolve_skill_voice_pool(str(audio) if audio is String else skill, character)
-		if (audio is float or audio is int) and int(audio) > 0:
-			pool = pool.slice(0, int(audio))
 	# 每个技能只绑定自己的播放列表，不接入战斗随机抽取逻辑。
 	var button := Button.new()
 	button.name = "Voice_" + skill

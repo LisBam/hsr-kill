@@ -198,10 +198,8 @@ func _play_skill_voice(presentation_data: Dictionary) -> void:
 	# 素材候选由本机决定，不将文件存在性或播放结果传回规则层。
 	var pool: Array[String] = _catalog.resolve_skill_voice_pool(source_id, character_id)
 	# 0 表示使用完整素材池，正数遵循技能定义中的 audio 数量。
-	var limit: int = int(presentation_data.get("audio_count", 0))
-	if limit > 0 and limit < pool.size():
-		pool = pool.slice(0, limit)
-	if _voice_player.try_pool(pool, _catalog, "skill:%s" % source_id) != AudioVoicePlayer.Playback.MISSING:
+	# 兼容旧回放时忽略上述数量字段，始终使用本机首个匹配层级的完整池。
+	if _voice_player.try_pool(pool, _catalog, "skill:%s" % source_id, bool(presentation_data.get("repeat_audio", false))) != AudioVoicePlayer.Playback.MISSING:
 		return
 	_log_missing_audio("skill", source_id, character_id)
 	# 只有同一转化声明有备用牌音。静音、重复保护和独立技能不产生任何补播。

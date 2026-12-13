@@ -16,7 +16,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"huanri",
-		"audio":1,
+		"audio":true,
 		"name":"换日",
 		"trigger":"active",
 		"enable":"phaseUse",

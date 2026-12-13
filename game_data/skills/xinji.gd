@@ -35,7 +35,7 @@ func _init() -> void:
 	super({
 		"id":"xinji",
 		# 其他角色可代为发动，框架按当前持有者身份解析专属配音。
-		"audio":2,
+		"audio":true,
 		"direct":true,
 		"name":"薪继",
 		"trigger":"damageAfter",

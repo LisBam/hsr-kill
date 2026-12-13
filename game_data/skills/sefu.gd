@@ -10,7 +10,7 @@ var _used_this_turn: bool = false
 func _init() -> void:
 	super({
 		"id": "shefu",
-		"audio":3,
+		"audio":true,
 		"direct":true,
 		"name": "摄伏",
 		"trigger": "damageSource",

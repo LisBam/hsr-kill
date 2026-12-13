@@ -50,7 +50,7 @@ const DELAYED_KEY: String = "delayed"
 func _init() -> void:
 	super({
 		"id":"yanling",
-		"audio":2,
+		"audio":true,
 		"name":"言灵",
 		"trigger":"gameStart",
 		"lock":true,

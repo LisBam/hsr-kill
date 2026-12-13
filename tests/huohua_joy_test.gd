@@ -289,6 +289,12 @@ func _test_haoxi_discards_random_hand_cards() -> bool:
 ## 校验【连戏】的完整链路：出牌阶段开始时询问，一轮重铸全部基本牌并等量补摸，重复九次后按Y=3造成伤害。
 func _test_lianxi_recast_times_and_damage() -> bool:
 	_reset_state(2)
+	# 只累计连戏请求，从零开始，避免伤害音效混入确认次数。
+	var voices: Array[Dictionary] = []
+	_controller.voice_presentation_requested.connect(func(event: Dictionary) -> void:
+		if event.get("skill_id") == "lianxi":
+			voices.append(event)
+	)
 	_controller.state.get_player(0).character_id = "huohua"
 	# 火花手牌；全部为基本牌，用于确认“一次重铸所有基本牌”而不是只重铸一张。
 	_add_hand_card(0, "sha", "spade", 7)
@@ -321,6 +327,8 @@ func _test_lianxi_recast_times_and_damage() -> bool:
 		var hand_count_before: int = _controller.state.get_player(0).hand.size()
 		if not _submit_pending_choice(0, [], [], true, "recast"):
 			return false
+		if voices.size() != recast_index + 1 or not voices.back().get("repeat_audio", false):
+			return _fail("lianxi_recast_voice=%d" % voices.size())
 		if _controller.state.get_player(0).hand.size() != hand_count_before:
 			return _fail("lianxi_hand_count index=%d before=%d after=%d" % [recast_index, hand_count_before, _controller.state.get_player(0).hand.size()])
 	# 九次用尽后窗口只剩“结束重铸并造成伤害”。
@@ -335,6 +343,8 @@ func _test_lianxi_recast_times_and_damage() -> bool:
 	if not _submit_pending_choice(0, [], [1], true):
 		return false
 	# Y = 9 / 3 向下取整 = 3；目标从4点体力降到1点。
+	if voices.size() != 10:
+		return _fail("lianxi_damage_voice=%d" % voices.size())
 	if _controller.state.get_player(1).hp != 1:
 		return _fail("lianxi_damage hp=%d" % _controller.state.get_player(1).hp)
 	return true

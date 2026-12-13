@@ -19,7 +19,7 @@ const CONFIRM_KIND: String = "huitao_confirm"
 func _init() -> void:
 	super({
 		"id":"huitao",
-		"audio":2,
+		"audio":true,
 		"direct":true,
 		"name":"回涛",
 		"trigger":"reincarnationStart",

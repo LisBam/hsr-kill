@@ -34,7 +34,7 @@ var _uses_this_round: int = 0
 func _init() -> void:
 	super({
 		"id":"anke",
-		"audio":3,
+		"audio":true,
 		"name":"安可",
 		"trigger":"phaseEnd",
 		"ui_enabled":false,

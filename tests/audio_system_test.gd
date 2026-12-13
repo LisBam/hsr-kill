@@ -145,6 +145,21 @@ func _verify_skill_pool_tiers() -> bool:
 	var catalog: AudioCatalog = AudioCatalog.new()
 	catalog.path_probe = func(candidate_path: String) -> bool: return existing_paths.has(candidate_path)
 	# 第一级；角色专属多音效池存在时优先，且不向下回退。
+	# 非连续大编号与同编号异格式，验证排序、去重和专属优先，不能因缺少第 1 条退回通用。
+	var late_path := "%s/%s_%s_12.wav" % [AudioCatalog.SKILL_AUDIO_DIR, PROBE_SKILL_ID, PROBE_CHARACTER_ID]
+	existing_paths[late_path] = true
+	existing_paths[late_path.get_basename() + ".mp3"] = true
+	catalog.directory_probe = func(_directory: String) -> PackedStringArray:
+		# 模拟引擎逻辑目录，仅返回源文件名。
+		var files := PackedStringArray()
+		for path: String in existing_paths:
+			files.append(path.get_file())
+		return files
+	if not _expect_pool(catalog.resolve_skill_voice_pool(PROBE_SKILL_ID, PROBE_CHARACTER_ID), [tier_one_path, late_path], "exclusive_sparse_numeric_order"):
+		return false
+	existing_paths.erase(late_path)
+	existing_paths.erase(late_path.get_basename() + ".mp3")
+	catalog.clear_cache()
 	if not _expect_pool(catalog.resolve_skill_voice_pool(PROBE_SKILL_ID, PROBE_CHARACTER_ID), [tier_one_path], "skill_tier_exclusive_pool"):
 		return false
 	# 第二级；专属池缺失后回退角色专属单音效。

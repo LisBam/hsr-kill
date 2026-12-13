@@ -19,7 +19,7 @@ const AI_FRIENDLY_AOE_RECOVERY_COMPENSATION: float = 4.0
 func _init() -> void:
 	super({
 		"id":"wuxie_2",
-		"audio":3,
+		"audio":true,
 		"name":"无邪",
 		"trigger":"damageAfter",
 		"ui_enabled":false,

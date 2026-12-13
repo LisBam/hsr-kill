@@ -63,7 +63,7 @@ const AI_LAST_CHANCE_BONUS: float = 1.0
 func _init() -> void:
 	super({
 		"id":"duanjie",
-		"audio":2,
+		"audio":true,
 		"name":"断界",
 		"trigger":"active",
 		"enable":"phaseUse",

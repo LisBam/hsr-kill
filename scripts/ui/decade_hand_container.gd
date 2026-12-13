@@ -175,9 +175,9 @@ func _layout_cards() -> void:
 		# 当前卡牌是否悬停；悬停牌只补偿缩放后的宽高并提高层级，不移动任何其他手牌。
 		var hovered: bool = card_index == hovered_card_index
 		# 悬停缩放额外占用的水平尺寸；左右各补偿一半，使放大围绕牌面中心发生。
-		var hover_width_compensation: float = card_size.x * (card.hover_scale - 1.0) * 0.5 if hovered else 0.0
+		var hover_width_compensation: float = card_size.x * (card.scale.x - 1.0) * 0.5
 		# 悬停缩放额外占用的垂直尺寸；整体向上补偿，使放大后的牌底仍与普通手牌对齐。
-		var hover_height_compensation: float = card_size.y * (card.hover_scale - 1.0) if hovered else 0.0
+		var hover_height_compensation: float = card_size.y * (card.scale.y - 1.0)
 		# 当前期望纵坐标；悬停补偿由容器即时计算，选中抬升由 CardView 的0.025秒独立偏移动画负责。
 		var desired_card_y: float = base_y - hover_height_compensation
 		# 当前卡牌的稳定槽位左上角；只由压缩步长与基础纵坐标决定，不含悬停放大补偿，

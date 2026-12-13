@@ -291,6 +291,12 @@ func _test_zhuoshi_requires_play_phase_cost_and_target() -> bool:
 ## 【濯世】三段完整流程：每段各弃一张基本牌，依次拆手牌、拆任意一张牌、造成1点雷电伤害。
 func _test_zhuoshi_full_chain() -> bool:
 	_reset_state(2)
+	# 每次支付费用后增加一次，选择被弃牌时应保持不变。
+	var voices: Array[Dictionary] = []
+	_controller.voice_presentation_requested.connect(func(event: Dictionary) -> void:
+		if event.get("skill_id") == "zhuoshi":
+			voices.append(event)
+	)
 	# 持有者三张基本牌费用与目标两张手牌。
 	var zhuoshi: SkillDefinition = _install_skill(0, "zhuoshi")
 	if zhuoshi == null:
@@ -310,6 +316,8 @@ func _test_zhuoshi_full_chain() -> bool:
 	if _controller.state.get_player(0).hand.size() != 2:
 		return _fail("zhuoshi_chain_step1_cost=%d" % _controller.state.get_player(0).hand.size())
 	# 第二段第一步：弃置其一张手牌（必选）。
+	if voices.size() != 1:
+		return _fail("zhuoshi_first_voice=%d" % voices.size())
 	if not _submit_choice(0, [victim_hand_first.uid], [], true):
 		return false
 	if _controller.state.get_player(1).hand.size() != 1:
@@ -320,6 +328,8 @@ func _test_zhuoshi_full_chain() -> bool:
 	if _controller.state.get_player(0).hand.size() != 1:
 		return _fail("zhuoshi_chain_step2_cost=%d" % _controller.state.get_player(0).hand.size())
 	# 第二段第二步：弃置其一张牌。
+	if voices.size() != 2:
+		return _fail("zhuoshi_second_voice=%d" % voices.size())
 	if not _submit_choice(0, [victim_hand_second.uid], [], true):
 		return false
 	if _controller.state.get_player(1).hand.size() != 0:
@@ -328,6 +338,8 @@ func _test_zhuoshi_full_chain() -> bool:
 	var victim_hp_before: int = _controller.state.get_player(1).hp
 	if not _submit_choice(0, [cost_third.uid], [], true):
 		return false
+	if voices.size() != 3 or not voices.back().get("repeat_audio", false):
+		return _fail("zhuoshi_third_voice=%d" % voices.size())
 	if _controller.state.get_player(1).hp != victim_hp_before - 1:
 		return _fail("zhuoshi_chain_damage=%d" % _controller.state.get_player(1).hp)
 	if not _controller.state.get_player(0).hand.is_empty():

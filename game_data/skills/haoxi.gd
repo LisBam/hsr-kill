@@ -37,7 +37,7 @@ const AI_DISCARDED_HAND_VALUE: float = NonameAIEvaluator.RECAST_DRAW_VALUE
 func _init() -> void:
 	super({
 		"id":"haoxi",
-		"audio":3,
+		"audio":true,
 		"name":"好戏",
 		"trigger":"passive",
 		"joy_skill":true,

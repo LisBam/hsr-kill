@@ -58,7 +58,7 @@ var _shield_expiry_records: Array = []
 func _init() -> void:
 	super({
 		"id":"buzhui",
-		"audio":2,
+		"audio":true,
 		"name":"补缀",
 		"trigger":"passive",
 		"joy_skill":true,

@@ -52,7 +52,8 @@ func play_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String = ""
 
 
 ## 候选加载失败时尝试剩余文件。被重复保护拦截表示素材存在，不能借机改播另一句或牌音。
-func try_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String) -> Playback:
+## allow_repeat 只允许本次有效确认绕过同文件时间限制，仍优先选择与上一句不同的台词。
+func try_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String, allow_repeat: bool = false) -> Playback:
 	if catalog == null:
 		return Playback.MISSING
 	# 当前可尝试的独立候选副本，不能移除资源目录中的缓存条目。
@@ -67,7 +68,7 @@ func try_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String) -> P
 		var stream: AudioStream = catalog.load_stream(selected_path)
 		if stream == null:
 			continue
-		if not play_path(selected_path, stream):
+		if not play_path(selected_path, stream, allow_repeat):
 			return Playback.SUPPRESSED
 		if not pool_key.is_empty():
 			_last_played_path_by_pool[pool_key] = selected_path
@@ -76,10 +77,10 @@ func try_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String) -> P
 
 
 ## 仅为有路径的语音使用同文件保护。基础出牌声和通用效果音沿用直接播放。
-func play_path(path: String, stream: AudioStream) -> bool:
+func play_path(path: String, stream: AudioStream, allow_repeat: bool = false) -> bool:
 	# 使用单调时间，从首次起播算一秒，被拦截的请求不延长时限。
 	var now: int = Time.get_ticks_msec()
-	if not repeat_audio and _started_msec.has(path) and now - int(_started_msec[path]) < REPEAT_INTERVAL_MS:
+	if not allow_repeat and not repeat_audio and _started_msec.has(path) and now - int(_started_msec[path]) < REPEAT_INTERVAL_MS:
 		return false
 	if not play_stream(stream):
 		return false

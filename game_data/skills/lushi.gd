@@ -14,7 +14,7 @@ const AI_UNKNOWN_DRAW_VALUE: float = NonameAIEvaluator.RECAST_DRAW_VALUE
 func _init() -> void:
 	super({
 		"id": "lushi",
-		"audio":2,
+		"audio":true,
 		"name": "录事",
 		"trigger": "active",
 		"enable": "phaseUse",

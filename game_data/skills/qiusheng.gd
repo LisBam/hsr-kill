@@ -10,7 +10,7 @@ const RECOVERY_TARGET_HP: int = 1
 func _init() -> void:
 	super({
 		"id":"qiusheng",
-		"audio":2,
+		"audio":true,
 		"name":"求生",
 		"trigger":"dyingBegin",
 		"ui_enabled":false,

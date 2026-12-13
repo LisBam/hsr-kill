@@ -51,7 +51,7 @@ const AI_SELF_PREFER_JOY_ADVANTAGE: int = 2
 func _init() -> void:
 	super({
 		"id":"xiongxing",
-		"audio":2,
+		"audio":true,
 		"name":"凶星",
 		"trigger":"passive",
 		"joy_skill":true,

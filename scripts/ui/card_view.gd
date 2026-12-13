@@ -46,7 +46,8 @@ signal information_dismissed
 @export_range(1.0, 1.2, 0.01) var hover_scale: float = 1.06
 
 ## 悬停缩放动画时长；默认0.12秒保证反馈迅速且不过度跳动，运行时可调整。
-@export_range(0.05, 0.4, 0.01) var hover_animation_seconds: float = 0.12
+## 正弦缓动采用 0.16 秒以平滑起止，运行时修改从下一次移入或移出起生效。
+@export_range(0.05, 0.4, 0.01) var hover_animation_seconds: float = 0.16
 
 ## 禁用牌面纸张的压暗比例；默认0.38形成明确深灰反馈，仅影响表现，可在运行时按主题调整。
 @export_range(0.0, 0.8, 0.01) var disabled_darkening: float = 0.38
@@ -727,9 +728,16 @@ func _start_hover_tween(target_scale: Vector2) -> void:
 	if _hover_tween != null and _hover_tween.is_valid():
 		_hover_tween.kill()
 	_hover_tween = create_tween()
-	_hover_tween.set_trans(Tween.TRANS_QUAD)
-	_hover_tween.set_ease(Tween.EASE_OUT)
-	_hover_tween.tween_property(self, "scale", target_scale, hover_animation_seconds)
+	_hover_tween.set_trans(Tween.TRANS_SINE)
+	_hover_tween.set_ease(Tween.EASE_IN_OUT)
+	_hover_tween.tween_method(_apply_hover_scale, scale, target_scale, hover_animation_seconds)
+
+
+## 每帧仅补偿缩放增量，保留选中与整理偏移；拖动时由鼠标决定位置。
+func _apply_hover_scale(value: Vector2) -> void:
+	if get_parent() is DecadeHandContainer and not _is_hand_dragging:
+		position -= get_card_size() * (value - scale) * Vector2(0.5, 1.0)
+	scale = value
 
 
 ## 根据卡牌类型与伤害属性返回牌面强调色；配置缺失时回退到统一木褐色。

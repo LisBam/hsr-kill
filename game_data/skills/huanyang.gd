@@ -10,7 +10,7 @@ const RECOVER_AMOUNT: int = 1
 func _init() -> void:
 	super({
 		"id": "huanyang",
-		"audio":2,
+		"audio":true,
 		"name": "还阳",
 		"trigger": "damageBegin4",
 		"ui_enabled": false,

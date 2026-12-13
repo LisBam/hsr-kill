@@ -47,7 +47,7 @@ var _pending_batches: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"fanyin",
-		"audio":2,
+		"audio":true,
 		"name":"泛音",
 		"trigger":"active/cardsDiscardedBatchAfter",
 		"enable":"phaseUse",

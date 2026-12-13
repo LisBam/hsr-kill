@@ -17,7 +17,7 @@ const AI_ALWAYS_ACTIVATE_SCORE: float = 10000.0
 func _init() -> void:
 	super({
 		"id":"xingqi",
-		"audio":3,
+		"audio":true,
 		"name":"星祈",
 		"trigger":"phaseZhunbeiBegin",
 		"ui_enabled":false,

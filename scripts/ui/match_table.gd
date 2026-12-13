@@ -1,5 +1,12 @@
 extends Control
 
+## 身份标注沿用主菜单星纹，颜色随身份变化；仅作装饰，不影响菜单项 ID。
+const MARK_STAR = preload("res://assets/ui/menu/spark.svg")
+## 菜单字号与星纹宽度共用正像素值，让单字与图标在同一行内平衡。
+const MARK_SIZE: int = 16
+## 选项间隔使用正像素值，给相邻单字留出独立点击空间。
+const MARK_GAP: int = 8
+
 ## 统一材料键与有序目标协议；只传递数据，不依赖当前对局、场景或角色。
 const CHOICE_COMBINATIONS = preload("res://scripts/data/choice_combinations.gd")
 
@@ -902,6 +909,20 @@ func _create_identity_mark_menu() -> void:
 	_identity_mark_menu.add_item("忠", 0)
 	_identity_mark_menu.add_item("反", 1)
 	_identity_mark_menu.add_item("内", 2)
+	_identity_mark_menu.add_theme_stylebox_override("panel", BATTLE_STYLE.make_inset_panel(BATTLE_STYLE.get_color("metal_panel"), BATTLE_STYLE.get_color("accent")))
+	_identity_mark_menu.add_theme_stylebox_override("hover", BATTLE_STYLE.make_decade_button())
+	_identity_mark_menu.add_theme_font_override("font", Typography.SEMIBOLD)
+	_identity_mark_menu.add_theme_font_size_override("font_size", MARK_SIZE)
+	_identity_mark_menu.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
+	_identity_mark_menu.add_theme_color_override("font_hover_color", BATTLE_STYLE.get_color("accent"))
+	_identity_mark_menu.add_theme_constant_override("v_separation", MARK_GAP)
+	_identity_mark_menu.add_theme_constant_override("h_separation", MARK_GAP)
+	# 按稳定菜单 ID 取色，问号代表清除标注，使用中性星纹。
+	var mark_colors := {3:"player_identity_unknown", 0:"identity_loyalist", 1:"identity_rebel", 2:"identity_renegade"}
+	for index in _identity_mark_menu.item_count:
+		_identity_mark_menu.set_item_icon(index, MARK_STAR)
+		_identity_mark_menu.set_item_icon_max_width(index, MARK_SIZE)
+		_identity_mark_menu.set_item_icon_modulate(index, BattleUIStyle.get_color(mark_colors[_identity_mark_menu.get_item_id(index)]))
 	_identity_mark_menu.id_pressed.connect(_on_identity_mark_selected)
 	add_child(_identity_mark_menu)
 

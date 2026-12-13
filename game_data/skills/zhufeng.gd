@@ -19,7 +19,7 @@ var _distance_reduction_count: int = 0
 func _init() -> void:
 	super({
 		"id":"zhufeng",
-		"audio":4,
+		"audio":true,
 		"name":"逐风",
 		"trigger":"damageEnd",
 		"ui_enabled":false,

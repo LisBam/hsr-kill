@@ -31,7 +31,7 @@ const AI_NO_RESPONSE_MULTIPLIER: float = 1.4
 func _init() -> void:
 	super({
 		"id":"duyi",
-		"audio":2,
+		"audio":true,
 		"name":"独弈",
 		"trigger":"passive/phaseDiscardBegin",
 		"lock":true,

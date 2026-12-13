@@ -48,7 +48,7 @@ const AI_INVALID_CARD_SCORE: float = -20.0
 func _init() -> void:
 	super({
 		"id":"haohuo",
-		"audio":1,
+		"audio":true,
 		"name":"好活",
 		"trigger":"passive",
 		"joy_skill":true,

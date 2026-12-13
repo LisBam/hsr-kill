@@ -46,7 +46,7 @@ const AI_MATCHED_SKILL_MAX_COUNT: int = 3
 func _init() -> void:
 	super({
 		"id":"shengbian",
-		"audio":2,
+		"audio":true,
 		"name":"升变",
 		"trigger":"phaseBegin",
 		"ui_enabled":false,

@@ -19,7 +19,7 @@ const RESPONSE_ACTION_PLAY: String = "play"
 func _init() -> void:
 	super({
 		"id":"fuchen",
-		"audio":2,
+		"audio":true,
 		"name":"伏辰",
 		"trigger":"respond",
 		"lock":true,

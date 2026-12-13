@@ -43,7 +43,7 @@ const AI_DUEL_TARGET_DOUZHI_DETERRENT: float = 1.0
 func _init() -> void:
 	super({
 		"id":"zhidong",
-		"audio":3,
+		"audio":true,
 		"name":"制动",
 		"trigger":"active/damageBegin3",
 		"enable":["phaseUse", "chooseToRespond"],

@@ -6,6 +6,7 @@ extends RefCounted
 ## 并负责音频流的加载与缓存；不持有任何节点、不播放、不读取对局状态，因此可被独立单元测试。
 ## 路径发现全部使用 ResourceLoader.exists() 探测，不使用 DirAccess 目录扫描：
 ## 导出包中音频资源的磁盘文件名会被改写为 .oggvorbisstr 等导入名，目录扫描结果不可靠。
+## 编号由 ResourceLoader.list_directory 枚举导入前的逻辑文件名，再用 exists 校验，兼容导出包。
 
 
 ## 技能音效目录；技能音效以稳定技能 ID 或 audio 声明的音源别名为基准。
@@ -43,6 +44,7 @@ const BGM_DEFAULT_DISPLAY_NAME: String = "默认"
 const AUDIO_EXTENSIONS: Array[String] = ["ogg", "wav", "mp3"]
 
 ## 多音效池允许的最大序号；序号从1开始，上限8足以覆盖同一配音的多套变体，同时限制无效探测次数。
+## 此范围仅供未提供目录的旧内存探测器使用，实际资源目录没有编号上限。
 const MAX_POOL_SIZE: int = 8
 
 ## 多音效池的首个序号；与命名约定一致，编号文件形如 gangfeng_1、gangfeng_2。
@@ -65,6 +67,12 @@ var _stream_cache: Dictionary = {}
 
 ## 资源存在性探测器；留空时使用引擎的 ResourceLoader.exists，自动化测试可注入内存探测器以覆盖全部回退分支。
 var path_probe: Callable = Callable()
+
+## 可选虚拟目录，按路径返回文件名列表。默认为空以使用引擎资源目录，供离线测试模拟任意编号。
+var directory_probe: Callable = Callable()
+
+## 目录到基名和编号集合的索引，首次访问才构建；不缓存音频内容，清空缓存后重新发现新增文件。
+var _numbered_files: Dictionary = {}
 
 
 ## 解析技能音效的最终候选池。
@@ -248,13 +256,43 @@ func load_stream(path: String) -> AudioStream:
 ## 清空音频流缓存；仅供诊断与自动化测试使用，正常流程不需要主动调用。
 func clear_cache() -> void:
 	_stream_cache.clear()
+	_numbered_files.clear()
+
+
+## 只剥离末尾的正整数，避免把带下划线的角色专属录音误归入通用池。
+func _pool_indices(base_path: String) -> Array:
+	if path_probe.is_valid() and not directory_probe.is_valid():
+		return range(FIRST_POOL_INDEX, MAX_POOL_SIZE + 1)
+	# 以所在目录分组，让战斗与图鉴查找不同技能时复用一次枚举。
+	var directory := base_path.get_base_dir()
+	if not _numbered_files.has(directory):
+		# 每个基名下用编号去重，同号不同格式交给原有扩展名优先级处理。
+		var groups: Dictionary = {}
+		# 引擎返回相对逻辑文件名，过滤目录、导入旁文件以及非音频资源。
+		var entries: PackedStringArray = directory_probe.call(directory) if directory_probe.is_valid() else ResourceLoader.list_directory(directory)
+		for entry: String in entries:
+			if not AUDIO_EXTENSIONS.has(entry.get_extension()):
+				continue
+			# 去掉扩展名后按最后一个下划线拆分，保留音源和角色的完整 ID。
+			var parts := entry.get_basename().rsplit("_", true, 1)
+			if parts.size() != 2 or not parts[1].is_valid_int():
+				continue
+			# 只接受标准十进制正整数，拒绝负数、前导零及显式正号。
+			var number := parts[1].to_int()
+			if number >= FIRST_POOL_INDEX and str(number) == parts[1]:
+				groups.get_or_add(parts[0], {})[number] = true
+		_numbered_files[directory] = groups
+	# 按整数升序保证图鉴依次播放，缺号不会阻断后续录音。
+	var indices: Array = _numbered_files[directory].get(base_path.get_file(), {}).keys()
+	indices.sort()
+	return indices
 
 
 ## 收集以给定基名加序号构成的多音效池；返回全部实际存在的路径，序号按升序排列。
 func _collect_existing_pool(base_path: String) -> Array[String]:
 	# 池路径结果；只包含真实存在的文件，随机时不会命中空路径。
 	var pool: Array[String] = []
-	for pool_index: int in range(FIRST_POOL_INDEX, MAX_POOL_SIZE + 1):
+	for pool_index: int in _pool_indices(base_path):
 		# 当前序号的候选路径；扩展名按全局优先级探测。
 		var resolved_path: String = _resolve_existing_path("%s_%d" % [base_path, pool_index])
 		if not resolved_path.is_empty():

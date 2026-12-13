@@ -7,7 +7,7 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "jianlei",
-		"audio":2,
+		"audio":true,
 		"name": "坚垒",
 		"trigger": "useCardToPlayer",
 		"ui_enabled": false,

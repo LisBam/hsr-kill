@@ -16,7 +16,7 @@ const MAX_HP_LOSS: int = 1
 func _init() -> void:
 	super({
 		"id":"xvechou",
-		"audio":2,
+		"audio":true,
 		"name":"血仇",
 		"trigger":"dyingBegin",
 		"ui_enabled":false,

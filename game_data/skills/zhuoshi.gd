@@ -88,7 +88,9 @@ var _used_this_play_phase: int = 0
 func _init() -> void:
 	super({
 		"id":"zhuoshi",
-		"audio":2,
+		"audio":true,
+		# 多段确认可在一秒内连续发生，每次有效确认独立起播。
+		"repeat_audio":true,
 		"name":"濯世",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",
@@ -194,6 +196,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 			if discarded_count != SECOND_COST_CARD_COUNT:
 				_begin_third_cost(second_target_id)
 				return
+			# 追加费用实际支付后才播报，不重复登记发动。
+			play_skill_audio()
 			_begin_second_cost_effect(second_target_id)
 		)
 		return true
@@ -220,6 +224,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		host.call("discard_selected_hand_cards", owner_player_id, third_cost_uids, func(discarded_count: int) -> void:
 			if discarded_count != THIRD_COST_CARD_COUNT:
 				return
+			# 第三段独立确认，取消或费用失效时不会进入此处。
+			play_skill_audio()
 			_resolve_thunder_damage(third_target_id)
 		)
 		return true

@@ -7,7 +7,7 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "wangpai",
-		"audio":2,
+		"audio":true,
 		"silent":true,
 		"name": "王牌",
 		"trigger": "modifier",

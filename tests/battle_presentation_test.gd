@@ -129,6 +129,18 @@ func _run() -> void:
 	_check(target.get_global_rect().is_equal_approx(target_rect), "选择反馈改变武将命中范围")
 	_check(is_equal_approx(float(feedback.get("_amount")), 1.0), "选择角线未完成入场")
 	await _capture("01_battle_selected")
+	# 使用真实角标的屏幕坐标检查八边形比例及同屏标注菜单。
+	var identity_badge: Label = target.get_node("IdentityBadge") as Label
+	# 四个圆角各用一条斜线，避免方框或圆角矩形替代八边形。
+	var badge_style := identity_badge.get_theme_stylebox("normal") as StyleBoxFlat
+	_check(is_equal_approx(identity_badge.size.x, identity_badge.size.y) and badge_style.corner_detail == 1 and badge_style.corner_radius_top_left > 0, "身份徽记应为等宽高切角八边形")
+	# 直接打开本地菜单，截图不写入玩家身份标注。
+	var marks := main.get("_identity_mark_menu") as PopupMenu
+	marks.position = Vector2i(identity_badge.get_global_rect().end)
+	marks.popup()
+	await _settle()
+	await _capture("01_identity_marks")
+	marks.hide()
 	# 选将使用同一武将牌；被选项不能再出现覆盖插画的大字。
 	var character_selection: CharacterSelectionPanel = main.get_node("CharacterSelectionPanel") as CharacterSelectionPanel
 	character_selection.bind_snapshot({"phase":"leader_selecting", "can_select":true, "local_candidates":["gepard", "march_7th", "natasha", "dan_heng"], "local_identity":"leader", "local_seat_number":1})

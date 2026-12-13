@@ -19,7 +19,7 @@ var _used_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id": "anda",
-		"audio":3,
+		"audio":true,
 		"name": "安打",
 		"trigger": "active",
 		"enable": ["phaseUse", "chooseToRespond"],

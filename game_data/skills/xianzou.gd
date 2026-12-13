@@ -16,7 +16,7 @@ var _used_suits_this_round: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"xianzou",
-		"audio":3,
+		"audio":true,
 		"direct":true,
 		"name":"弦奏",
 		"trigger":["phaseJudgeBegin", "phaseDrawBegin", "phaseUseBegin", "phaseDiscardBegin"],

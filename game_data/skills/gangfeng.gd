@@ -19,7 +19,7 @@ const AI_THUNDER_PRIORITY_METADATA_KEY: String = "ai_thunder_slash_priority_bonu
 func _init() -> void:
 	super({
 		"id": "gangfeng",
-		"audio":2,
+		"audio":true,
 		"name": "罡风",
 		"trigger": "active",
 		"enable": ["phaseUse", "chooseToRespond"],

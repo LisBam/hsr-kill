@@ -27,7 +27,7 @@ var _handled_card_uids: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"qihe",
-		"audio":2,
+		"audio":true,
 		"name":"弃和",
 		"trigger":"passive/useCardToTargeted",
 		"lock":true,

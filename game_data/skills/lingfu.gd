@@ -69,7 +69,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": LINGFU_SKILL_ID,
-		"audio":2,
+		"audio":true,
 		"name": "灵赋",
 		"trigger": "active",
 		"enable": "phaseUse",

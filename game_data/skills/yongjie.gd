@@ -40,7 +40,7 @@ const AI_MATERIAL_COST_WEIGHT: float = 0.45
 func _init() -> void:
 	super({
 		"id":"yongjie",
-		"audio":3,
+		"audio":true,
 		"name":"永劫",
 		"trigger":["gainAfter", "damageAfter", "dyingBegin"],
 		"enable":[],

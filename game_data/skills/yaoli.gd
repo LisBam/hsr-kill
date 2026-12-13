@@ -13,7 +13,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": "yaoli",
-		"audio":2,
+		"audio":true,
 		"name": "药理",
 		"trigger": "active",
 		"enable": "phaseUse",

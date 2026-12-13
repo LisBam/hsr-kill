@@ -91,7 +91,7 @@ var _turn_player_id: int = NO_TURN_PLAYER
 func _init() -> void:
 	super({
 		"id":"xunli",
-		"audio":3,
+		"audio":true,
 		"direct":true,
 		"name":"巡礼",
 		"trigger":"phaseBegin",

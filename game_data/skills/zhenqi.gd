@@ -53,7 +53,7 @@ func _init() -> void:
 	super({
 		"id": "zhenqi",
 		# 其他角色可代为发动，框架按当前持有者身份解析专属配音。
-		"audio":3,
+		"audio":true,
 		"direct":true,
 		"name": "振旗",
 		"trigger": "phaseBegin",

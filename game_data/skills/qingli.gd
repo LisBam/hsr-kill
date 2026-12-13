@@ -13,7 +13,7 @@ const HP_COST: int = 1
 func _init() -> void:
 	super({
 		"id":"qingli",
-		"audio":3,
+		"audio":true,
 		"name":"倾力",
 		"trigger":"active",
 		"enable":["phaseUse", "chooseToRespond"],

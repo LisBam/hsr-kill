@@ -31,7 +31,7 @@ const INVALID_EXTRA_PLAY_PHASE_TARGET_SCORE: float = -20.0
 func _init() -> void:
 	super({
 		"id": "huanfa",
-		"audio":2,
+		"audio":true,
 		"direct":true,
 		"name": "焕发",
 		"trigger": "phaseEnd",

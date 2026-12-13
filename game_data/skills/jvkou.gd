@@ -28,7 +28,7 @@ const AI_UNCONDITIONAL_CONFIRM_SCORE: float = 100.0
 func _init() -> void:
 	super({
 		"id":"jvkou",
-		"audio":3,
+		"audio":true,
 		"name":"聚寇",
 		"trigger":"damageAfter",
 		"ui_enabled":false,

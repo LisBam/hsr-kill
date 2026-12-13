@@ -56,7 +56,7 @@ const AI_UNCONDITIONAL_CONFIRM_SCORE: float = 100.0
 func _init() -> void:
 	super({
 		"id":"yuezhi",
-		"audio":1,
+		"audio":true,
 		"name":"岳峙",
 		"trigger":"useCard",
 		"ui_enabled":false,

@@ -1534,15 +1534,27 @@ func _run() -> void:
 	if continuity_first_card == null or continuity_second_card == null:
 		_fail("continuity_setup:%s" % (main_instance.get("_card_views") as Dictionary).keys())
 		return
+	# 牌底中点应贯穿悬停过渡保持不动，特别是移入、移出时不能提前套用终点补偿。
+	var hover_anchor := continuity_first_card.position + continuity_first_card.get_card_size() * Vector2(0.5, 1.0)
 	continuity_first_card.call("_on_mouse_entered")
+	if not (continuity_first_card.position + continuity_first_card.get_card_size() * Vector2(0.5, 1.0)).is_equal_approx(hover_anchor):
+		_fail("hover_enter_jump")
+		return
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if not continuity_first_card.hand_layout_offset.is_zero_approx() or not continuity_second_card.hand_layout_offset.is_zero_approx():
 		_fail("hover_layout_transition:%s/%s" % [continuity_first_card.hand_layout_offset, continuity_second_card.hand_layout_offset])
 		return
+	if not (continuity_first_card.position + continuity_first_card.get_card_size() * continuity_first_card.scale * Vector2(0.5, 1.0)).is_equal_approx(hover_anchor):
+		_fail("hover_anchor_drift")
+		return
 	continuity_first_card.call("_on_mouse_exited")
 	# 等待0.12秒悬停缩放补间结束；后面的展示起点断言要求牌面恰好处于未缩放的稳定外形。
-	await get_tree().create_timer(0.15).timeout
+	await get_tree().create_timer(continuity_first_card.hover_animation_seconds).timeout
+	await get_tree().process_frame
+	if not continuity_first_card.scale.is_equal_approx(Vector2.ONE) or not (continuity_first_card.position + continuity_first_card.get_card_size() * Vector2(0.5, 1.0)).is_equal_approx(hover_anchor):
+		_fail("hover_exit_drift")
+		return
 	# 展示本机手牌；展示副本必须从该牌在手牌区的真实位置起飞，而不是从手牌区中心锚点凭空出现。
 	var continuity_shown_rect: Rect2 = continuity_first_card.get_global_rect()
 	# 展示牌快照；实体仍留在手牌区，因此不得接管未来真正进入弃牌堆的移动。

@@ -72,7 +72,7 @@ const AI_INVALID_PENALTY: float = -100.0
 func _init() -> void:
 	super({
 		"id":"lijie",
-		"audio":2,
+		"audio":true,
 		"name":"礼节",
 		"trigger":"cardsGainedBatchAfter/recoverAfter",
 		"ui_enabled":false,

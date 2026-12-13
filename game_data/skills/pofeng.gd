@@ -19,7 +19,7 @@ var _active_restricted_target_ids: Dictionary = {}
 func _init() -> void:
 	super({
 		"id": "pofeng",
-		"audio":3,
+		"audio":true,
 		"name": "破风",
 		"trigger": "phaseJieshuBegin",
 		"ui_enabled": false,

@@ -57,7 +57,7 @@ const AI_INVALID_CHOICE_SCORE: float = -10.0
 func _init() -> void:
 	super({
 		"id": RUANXIAN_SKILL_ID,
-		"audio":2,
+		"audio":true,
 		"name": "阮弦",
 		"trigger": "phaseEnd",
 		"ui_enabled": false,

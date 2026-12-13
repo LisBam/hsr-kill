@@ -105,7 +105,7 @@ var _extended_limit_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id":"zimo",
-		"audio":4,
+		"audio":true,
 		"name":"自摸",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",

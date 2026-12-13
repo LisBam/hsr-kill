@@ -35,7 +35,9 @@ const AI_UNCONDITIONAL_RECAST_SCORE: float = 10000.0
 func _init() -> void:
 	super({
 		"id":"lianxi",
-		"audio":4,
+		"audio":true,
+		# 多段确认可在一秒内连续发生，每次有效确认独立起播。
+		"repeat_audio":true,
 		"name":"连戏",
 		"trigger":"phaseUseBegin",
 		"enable":["phaseUse"],
@@ -129,6 +131,9 @@ func _execute_recast_round(recast_count: int, presentation: Dictionary) -> bool:
 	# 本轮费用由独立结果持有；全部材料和补摸完成后才创建下一轮选择。
 	if presentation.is_empty():
 		presentation = log_skill()
+	else:
+		# 后续确认只补播语音，整段连戏共用首次发动记录。
+		play_skill_audio()
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.recast_hand_cards(owner_player_id, basic_card_uids),
 		func(sequence: RuleStepSequence) -> void:
@@ -163,6 +168,8 @@ func _execute_damage(target_id: int, recast_count: int, presentation: Dictionary
 	if damage_amount <= 0 or not _get_damage_target_ids().has(target_id):
 		_finish_lianxi(recast_count, -1, presentation)
 		return false
+	# 伤害目标通过校验才播报，取消或只结束重铸时保持静默。
+	play_skill_audio()
 	_finish_lianxi(recast_count, target_id, presentation)
 	host.call("damage", owner_player_id, target_id, damage_amount, "normal", get_id())
 	return true

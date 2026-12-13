@@ -44,7 +44,7 @@ var _reward_resolved: bool = false
 func _init() -> void:
 	super({
 		"id":"feiyan",
-		"audio":2,
+		"audio":true,
 		"name":"飞焰",
 		"trigger":"phaseZhunbeiBegin",
 		"ui_enabled":false,

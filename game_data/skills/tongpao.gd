@@ -74,7 +74,7 @@ const AI_CARD_SEMANTICS_DISCARD_TARGET: String = "discard_target"
 func _init() -> void:
 	super({
 		"id":"tongpao",
-		"audio":6,
+		"audio":true,
 		"name":"同袍",
 		"trigger":"active",
 		"enable":"phaseUse",

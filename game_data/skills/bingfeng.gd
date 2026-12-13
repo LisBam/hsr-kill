@@ -22,7 +22,7 @@ var _used_turn_by_target: Dictionary = {}
 func _init() -> void:
 	super({
 		"id": "bingfeng",
-		"audio":2,
+		"audio":true,
 		"name": "冰封",
 		"trigger": "useCardToTargeted",
 		"ui_enabled": false,

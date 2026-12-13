@@ -19,7 +19,7 @@ var _used_current_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"xingluo",
-		"audio":5,
+		"audio":true,
 		"name":"星落",
 		"trigger":"active",
 		"enable":["phaseUse"],
