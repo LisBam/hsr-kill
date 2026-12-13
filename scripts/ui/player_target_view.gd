@@ -1458,6 +1458,11 @@ func _refresh_identity_badge() -> void:
 	# 当前身份字体色；公开身份、手动标记与自动标记使用同一阵营语义色，未知状态使用次级文字色。
 	var identity_color: Color = BattleUIStyle.get_color("identity_%s" % displayed_identity, BattleUIStyle.get_color("player_identity_unknown", BattleUIStyle.get_color("text_secondary"))) if not displayed_identity.is_empty() else BattleUIStyle.get_color("player_identity_unknown", BattleUIStyle.get_color("text_secondary"))
 	_identity_badge_label.add_theme_color_override("font_color", identity_color)
+	# 保留身份文本供标注逻辑读取，未知身份仅绘制几何居中的矢量图。
+	var question: TextureRect = _identity_badge_label.get_node("Question")
+	question.visible = identity_text == "?"
+	question.self_modulate = identity_color
+	_identity_badge_label.visible_characters = 0 if question.visible else -1
 
 
 ## 同步玩家名称阴影可见性；选将候选不显示玩家名，正式对局悬停时才显示。

@@ -1,5 +1,7 @@
 [gd_scene format=3 uid="uid://ba884ejr4ffaj"]
 
+[ext_resource type="Texture2D" path="res://assets/ui/battle/unknown_identity.svg" id="8_unknown"]
+
 [ext_resource type="Script" uid="uid://b1sh1pk8e66xu" path="res://scripts/ui/player_target_view.gd" id="1_script"]
 [ext_resource type="Script" uid="uid://kr7juvj53s26" path="res://scripts/ui/player_target_input_area.gd" id="2_input"]
 [ext_resource type="PackedScene" path="res://scenes/components/judgment_zone_view.tscn" id="3_judgment_zone"]
@@ -222,6 +224,22 @@ theme_override_styles/normal = SubResource("StyleOverlay")
 text = "反"
 horizontal_alignment = 1
 vertical_alignment = 1
+
+[node name="Question" type="TextureRect" parent="IdentityBadge"]
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -7.5
+offset_top = -7.5
+offset_right = 7.5
+offset_bottom = 7.5
+mouse_filter = 2
+texture = ExtResource("8_unknown")
+expand_mode = 1
 
 [node name="HandCount" type="Label" parent="." unique_id=237863011]
 unique_name_in_owner = true
