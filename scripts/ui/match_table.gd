@@ -411,6 +411,9 @@ var _last_action_rejection_message: String = ""
 ## 最近一次本地可见状态快照；界面刷新与选择校验均以此为准。
 var _snapshot: Dictionary = {}
 
+## 已提交结束的出牌请求编号；-1 表示未等待。屏蔽同一请求的重复刷新，新请求仍可正常操作。
+var _ending_play_request_id: int = -1
+
 ## 已自动展示结算面板的对局ID；用户手动关闭后保持该ID，避免同一终局快照再次广播时自动弹回。
 var _settlement_auto_shown_match_id: String = ""
 
@@ -1957,6 +1960,9 @@ func _on_state_changed(snapshot: Dictionary) -> void:
 	var damaged_player_ids: Array[int] = _update_player_hp_snapshot(snapshot)
 	# 控制器每次广播都会新建完整序列化快照，桌面在本次广播后只读保存，避免再次复制整棵玩家与手牌数据。
 	_snapshot = snapshot
+	# 阶段切换或新的额外出牌阶段均由权威请求接管，不能沿用上一次的提交状态。
+	if _ending_play_request_id >= 0 and int(snapshot.get("current_choice_request", {}).get("request_id", -1)) != _ending_play_request_id:
+		_ending_play_request_id = -1
 	# 快照代次递增；必须紧随快照替换，使随后登记的门闸知道“当前快照是否已经包含本次移动”。
 	_local_hand_snapshot_generation += 1
 	# 新对局检测必须先于武将牌渲染执行；否则复用座次的联机客户端会先把上一局的身份标注与忠反推断重新画到新一局的身份徽记上。
@@ -3877,7 +3883,22 @@ func _on_end_play_pressed() -> void:
 	if _has_group_trick_response_button_context():
 		_toggle_group_trick_suppression()
 		return
-	match_controller.submit_action(PlayerAction.new("end_play", match_controller.local_human_player_id))
+	if not _can_local_player_act():
+		return
+	# 提交可能同步触发多次界面刷新，必须在进入控制器之前关闭本次操作入口。
+	_ending_play_request_id = int(_snapshot.get("current_choice_request", {}).get("request_id", -1))
+	end_play_button.hide()
+	end_play_button.disabled = true
+	if not match_controller.submit_action(PlayerAction.new("end_play", match_controller.local_human_player_id)):
+		_restore_rejected_end_play()
+
+
+## 本地提交失败和联机异步拒绝共用恢复入口，按最新快照决定是否重新显示按钮。
+func _restore_rejected_end_play() -> void:
+	if _ending_play_request_id < 0:
+		return
+	_ending_play_request_id = -1
+	_refresh_selection_text()
 
 
 ## 将 AI 建议的低价值手牌写入本次纯手牌弃置的临时选中集合；保留玩家已选牌并占用其位置。
@@ -5921,6 +5942,7 @@ func _global_to_animation_position(global_position: Vector2) -> Vector2:
 
 ## 显示最近一次动作拒绝原因。
 func _on_action_rejected(message: String) -> void:
+	_restore_rejected_end_play()
 	_last_action_rejection_message = message
 	error_label.text = message
 	if main_menu != null and is_instance_valid(main_menu) and main_menu.visible:
@@ -6785,6 +6807,8 @@ func _on_auto_manage_pressed() -> void:
 
 ## 判断当前是否为本地玩家的有效出牌阶段；所有交互控件共用该条件。
 func _can_local_player_act() -> bool:
+	if _ending_play_request_id >= 0:
+		return false
 	# 当前本地玩家快照；手动或离线托管均必须在表现层禁用一切常规操作，控制器仍会再次权威拒绝。
 	var local_player: Dictionary = _get_player_snapshot(match_controller.local_human_player_id)
 	if bool(local_player.get("auto_managed", false)):

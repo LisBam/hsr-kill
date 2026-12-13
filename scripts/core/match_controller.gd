@@ -2235,6 +2235,10 @@ func _has_current_play_phase_content() -> bool:
 func _begin_play_choice(player_id: int, phase_entry: bool = false) -> void:
 	if state == null or state.game_over or state.current_phase != "play" or state.current_player_id != player_id:
 		return
+	# 结算队列排空时，已结束的阶段在转场间隔内仍叫 play。此时不能补开
+	# chooseToUse，否则真人按钮会闪回，AI 也可能再次行动。新阶段由主体入口独立建窗。
+	if not phase_entry and game_flow_transition_coordinator != null and game_flow_transition_coordinator.has_pending():
+		return
 	if _has_active_play_choice():
 		return
 	if not phase_entry and _has_current_play_phase_content():
