@@ -198,14 +198,27 @@ func _run() -> void:
 		return
 	await _capture("03_guide")
 	gallery.call("_close_information", false)
-	gallery.call("_open_information", "characters", str(GameDatabase.characters.keys()[0]))
+	gallery.call("_open_information", "characters", "baie")
 	await _settle()
-	if not _check(is_equal_approx(gallery.get_node("%AllCardsInfoTitle").get_global_rect().get_center().x, gallery.get_node("%AllCardsInfoPanel").get_global_rect().get_center().x), "关闭按钮不应使图鉴标题偏离弹窗中心"):
+	if not _check(gallery.get_node("%AllCardsInfoTitle").horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT, "角色名应在星轨标题栏左侧"):
 		return
 	await _capture("03_card_details")
+	# 白厄三项固有技能在标准窗口中应完整可见。
+	if not _check(not gallery.get_node("%AllCardsInfoCharacterSkillScroll").get_v_scroll_bar().visible, "白厄详情底部被裁剪"):
+		return
+	# 交叉点击不同技能验证独立游标、循环以及实际音频资源路径。
+	var preview := gallery.get("_sheet") as AudioStreamPlayer
+	for sample: String in ["fuhuo_1", "lunhui_1", "fuhuo_2", "fuhuo_1", "lunhui_2", "xinji_1", "xinji_2"]:
+		# 试听按钮由稳定技能 ID 命名。
+		var voice := gallery.find_child("Voice_" + sample.get_slice("_", 0), true, false) as Button
+		if not _check(voice != null and not voice.disabled, "技能台词入口不可用 " + sample):
+			return
+		voice.pressed.emit()
+		if not _check(preview.playing and preview.stream.resource_path.ends_with(sample.replace("_", "_baie_") + ".wav"), "台词顺序不符 " + sample):
+			return
 	gallery.call("_close_information")
 	await _settle()
-	if not _check(not (gallery.get_node("%AllCardsInfoBackdrop") as Control).visible, "图鉴详情关闭必须移除模态"):
+	if not _check(not preview.playing and preview.stream == null and not (gallery.get_node("%AllCardsInfoBackdrop") as Control).visible, "图鉴详情关闭必须移除模态并停止试听"):
 		return
 	for category: String in ["game_cards", "opportunities", "characters"]:
 		gallery.call("_select_category", category)

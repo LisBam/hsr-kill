@@ -8,6 +8,8 @@ const BATTLE_STYLE: Script = preload("res://scripts/ui/battle_surface_style.gd")
 
 ## 是否使用战斗界面配色；默认false适用于局外图鉴，局内信息层创建前设为true，运行时通常无需修改。
 @export var use_battle_colors: bool = false
+## 图鉴纸面正文使用主色，默认关闭以保留局内及其他提示的次级层次。
+var paper_primary := false
 
 ## 可识别的轮回节序号；数组索引与轮回状态中的零基section_index完全一致。
 const SECTION_SYMBOLS: Array[String] = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"]
@@ -166,6 +168,8 @@ func refresh_ui_style() -> void:
 
 ## 按所属界面读取文字语义色；局外使用纸面文字，局内使用深色面板的战斗文字。
 func _get_description_color(key: String) -> Color:
+	if paper_primary and key == "text_secondary":
+		return Typography.INK
 	return BATTLE_STYLE.get_color(key) if use_battle_colors else BattleUIStyle.get_color(key)
 
 

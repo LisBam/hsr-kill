@@ -4,6 +4,13 @@ extends Control
 ## 图鉴武将卡的高度系数，横向稍宽以适配七列浏览；插画本身保持原始比例。
 const CHARACTER_ASPECT := 0.88
 ## 内容面板与分类栏的局外样式工厂。
+## 仅图鉴详情使用的版式及独立试听组件。
+const SHEET := preload("res://scripts/ui/gallery_character_sheet.gd")
+## 图鉴通用资料窗口与角色资料窗口的内边距。
+const INFO_INSETS := Vector4i(24, 20, 24, 20)
+## 角色页标题和正文分别与星轨、纸面边框对齐。
+const CHARACTER_INSETS := Vector4i(34, 12, 34, 32)
+## 局外资料页沿用菜单公共装饰资源。
 const SECTION := preload("res://scripts/ui/menu_section_art.gd")
 ## 空字符串表示全部势力，其他值来自武将定义，不依赖本地化名称。
 var _faction_id: String = ""
@@ -118,10 +125,11 @@ const EXCLUSIVE_CARD_TAG_NAME: String = "专属"
 @export_range(0.0, 64.0, 1.0) var gallery_scroll_bar_clearance: float = 28.0
 
 ## 武将详情左侧正式武将牌的缩放倍率；默认0.78兼顾牌面辨识度与右侧技能说明宽度，运行时只影响详情布局。
-@export_range(0.5, 1.0, 0.01) var information_character_card_scale: float = 0.78
+## 星轨资料页在牌下单列属性，牌面最大倍率调整为1.22，避免侵占属性区域。
+@export_range(0.5, 1.22, 0.01) var information_character_card_scale: float = 1.22
 
 ## 武将详情右侧技能条目之间的垂直间距；默认12像素明确区分相邻技能，运行时只影响文字排版。
-@export_range(4, 28, 1) var information_skill_separation: int = 12
+@export_range(4, 28, 1) var information_skill_separation: int = 10
 
 ## 武将详情右侧技能名称颜色；默认使用稳定暖黄色确保在两套主题中都与说明正文形成清晰层级，运行时只影响文字表现。
 @export var information_skill_name_color: Color = Color("f4cf66")
@@ -239,6 +247,8 @@ var _information_character_view: PlayerTargetView
 
 ## 武将详情右侧当前创建的技能名称标签；主题刷新时统一恢复指定黄色。
 var _information_skill_name_labels: Array[Label] = []
+## 共享同一试听播放器，避免技能间语音叠加。
+var _sheet := SHEET.new()
 
 ## 武将详情右侧当前创建的技能说明视图；局外轮回技固定以初始①高亮并随主题重绘。
 var _information_skill_description_labels: Array[SkillDescriptionView] = []
@@ -287,6 +297,7 @@ func _ready() -> void:
 	_opportunities_tab_button.pressed.connect(_select_category.bind(CATEGORY_OPPORTUNITIES))
 	_search_input.text_changed.connect(_on_search_text_changed)
 	_grid_scroll.resized.connect(_queue_filter_and_layout)
+	add_child(_sheet)
 	_information_close_button.pressed.connect(_close_information)
 	_information_backdrop.gui_input.connect(_on_information_backdrop_gui_input)
 	_information_character_card_area.resized.connect(_center_information_character_card)
@@ -324,7 +335,8 @@ func refresh_ui_style() -> void:
 	_detail_surface.color = BattleUIStyle.get_color("table_surface")
 	_detail_shade.color = Color(BattleUIStyle.get_color("panel"), detail_shade_opacity)
 	_information_backdrop.color = Color(BattleUIStyle.get_color("shade"), information_backdrop_opacity)
-	SECTION.ART.dialog(_information_panel, _information_title)
+	if _information_close_button.icon == null:
+		_style_standard_info()
 	(%AllCardsSideListTitle as Label).add_theme_color_override("font_color", BattleUIStyle.get_color("text_secondary"))
 	for category_label: Label in [
 		%AllCharactersTabName as Label,
@@ -354,7 +366,6 @@ func refresh_ui_style() -> void:
 		button.get_theme_stylebox("normal").content_margin_left = 14 if button == _factions else 0
 		SECTION.ART.tint(button, SECTION.ART.LIGHT)
 		SECTION.ART.bold(button)
-	_information_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	# 左侧补偿右侧关闭键和容器间距，使标题相对整个弹窗居中。
 	%InfoHeaderBalance.custom_minimum_size.x = _information_close_button.custom_minimum_size.x
 	_information_subtitle.add_theme_color_override("font_color", BattleUIStyle.get_color("text_guide"))
@@ -362,16 +373,10 @@ func refresh_ui_style() -> void:
 	_information_character_skill_list.add_theme_constant_override("separation", information_skill_separation)
 	for skill_name_label: Label in _information_skill_name_labels:
 		if skill_name_label != null and is_instance_valid(skill_name_label):
-			skill_name_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_guide") if bool(UIStyleRegistry.get_value(BattleUIStyle.get_active_style_id(), "paper_theme", false)) else information_skill_name_color)
+			skill_name_label.add_theme_color_override("font_color", Typography.INK)
 	for skill_description_label: SkillDescriptionView in _information_skill_description_labels:
 		if skill_description_label != null and is_instance_valid(skill_description_label):
 			skill_description_label.refresh_ui_style()
-	SECTION.ART.tint(_information_close_button, SECTION.ART.GOLD)
-	_information_close_button.add_theme_font_size_override("font_size", 24)
-	_information_close_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
-	for state: String in SECTION.ART.STATES:
-		_information_close_button.add_theme_stylebox_override(state, SECTION.ART.flat(Color("7d633e") if state == "hover" else Color("292620"), SECTION.ART.GOLD, 8))
-	_information_close_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	_apply_scroll_bar_style(_grid_scroll.get_v_scroll_bar())
 	_apply_scroll_bar_style(_information_scroll.get_v_scroll_bar())
 	_apply_scroll_bar_style(_information_character_skill_scroll.get_v_scroll_bar())
@@ -720,12 +725,13 @@ func _open_information(category_id: String, entry_id: String) -> void:
 		return
 	_information_title.text = str(information.get("title", "卡牌资料"))
 	_information_subtitle.text = str(information.get("subtitle", ""))
-	_information_subtitle.visible = not _information_subtitle.text.is_empty()
+	_information_subtitle.visible = category_id != CATEGORY_CHARACTERS and not _information_subtitle.text.is_empty()
 	_information_description.text = str(information.get("description", "暂无说明。"))
 	if category_id == CATEGORY_CHARACTERS:
 		_information_scroll.visible = false
 		_information_character_body.visible = true
 		_show_character_information(entry_id)
+		_set_character_layout(true)
 	else:
 		_clear_information_character_content()
 		_information_character_body.visible = false
@@ -825,11 +831,23 @@ func _show_character_information(character_id: String) -> void:
 	}
 	_information_character_view = PLAYER_TARGET_VIEW_SCENE.instantiate() as PlayerTargetView
 	_information_character_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	# 金色底框在牌面下方，不参与输入和牌面快照。
+	var rim := Panel.new()
+	rim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rim.size = _information_character_view.card_size * information_character_card_scale + Vector2(4, 4)
+	rim.position = (Vector2(182, 242) - rim.size) * 0.5
+	rim.add_theme_stylebox_override("panel", SECTION.ART.flat(Typography.GOLD, Typography.GUIDE, 9))
+	_information_character_card_area.add_child(rim)
 	_information_character_card_area.add_child(_information_character_view)
 	_information_character_view.scale = Vector2.ONE * information_character_card_scale
 	_information_character_view.configure_snapshot(character_snapshot, character_definition, false, faction_definition)
 	_information_character_view.set_match_overlays_visible(false)
 	_information_character_view.set_interactable(false)
+	_sheet.facts(_information_character_card_area, [
+		faction_definition.get("display_name", character_definition.get("faction", "")),
+		_resolve_gender_name(str(character_definition.get("gender", "unknown"))),
+		character_snapshot.max_hp,
+	])
 	for skill_id_variant: Variant in character_definition.get("skills", []) as Array:
 		# 当前技能稳定 ID；只查询静态定义，不安装技能实例。
 		var skill_id: String = str(skill_id_variant)
@@ -837,19 +855,20 @@ func _show_character_information(character_id: String) -> void:
 		var skill_definition: Dictionary = GameDatabase.get_skill(skill_id)
 		# 当前技能条目容器；名称与说明各占一行以便应用不同颜色。
 		var skill_entry: VBoxContainer = VBoxContainer.new()
-		skill_entry.add_theme_constant_override("separation", 4)
-		_information_character_skill_list.add_child(skill_entry)
+		skill_entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		skill_entry.add_theme_constant_override("separation", 9)
 		# 当前技能名称标签；固定暖黄色并保持技能定义中的原始名称。
 		var skill_name_label: Label = Label.new()
-		skill_name_label.text = "【%s】" % str(skill_definition.get("name", skill_id))
+		skill_name_label.text = str(skill_definition.get("name", skill_id))
 		skill_name_label.add_theme_font_size_override("font_size", 18)
-		skill_name_label.add_theme_color_override("font_color", BattleUIStyle.get_color("text_guide") if bool(UIStyleRegistry.get_value(BattleUIStyle.get_active_style_id(), "paper_theme", false)) else information_skill_name_color)
+		skill_name_label.add_theme_color_override("font_color", Typography.INK)
 		skill_name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		skill_entry.add_child(skill_name_label)
+		_sheet.attach_entry(_information_character_skill_list, skill_entry, skill_name_label, character_id, skill_id, skill_definition)
 		_information_skill_name_labels.append(skill_name_label)
 		# 当前技能说明标签；解析全局卡牌名称模式后自动换行，并使用主题次级文字色。
 		var skill_description_label: SkillDescriptionView = SkillDescriptionView.new()
 		# 局外静态武将资料没有运行时状态；轮回数初始为1且当前轮回节固定从①开始。
+		skill_description_label.paper_primary = true
 		skill_description_label.configure_description(GameDatabase.resolve_card_names_in_text(str(skill_definition.get("description", "技能元数据尚未登记。"))), bool(skill_definition.get("reincarnation", false)), 0)
 		skill_description_label.add_theme_font_size_override("normal_font_size", 14)
 		skill_description_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -873,12 +892,15 @@ func _center_information_character_card() -> void:
 	var scaled_card_size: Vector2 = _information_character_view.card_size * information_character_card_scale
 	_information_character_view.position = Vector2(
 		maxf((_information_character_card_area.size.x - scaled_card_size.x) * 0.5, 0.0),
-		maxf((_information_character_card_area.size.y - scaled_card_size.y) * 0.5, 0.0)
+		maxf((242.0 - scaled_card_size.y) * 0.5, 0.0)
 	)
 
 
 ## 清理武将详情动态牌面与技能条目；游戏牌、机缘牌或关闭详情后不残留隐藏节点和旧主题引用。
 func _clear_information_character_content() -> void:
+	_sheet.reset_preview()
+	if _information_close_button.icon != null:
+		_set_character_layout(false)
 	_information_skill_name_labels.clear()
 	_information_skill_description_labels.clear()
 	if _information_character_card_area != null:
@@ -890,6 +912,46 @@ func _clear_information_character_content() -> void:
 			_information_character_skill_list.remove_child(child)
 			child.queue_free()
 	_information_character_view = null
+
+
+## 共用模态框只切换内容区和标题栏，保留原有关闭、焦点与键盘处理。
+func _set_character_layout(active: bool) -> void:
+	# 标题栏所在的内容容器同时控制标题至正文的留白。
+	var content := _information_character_body.get_parent() as VBoxContainer
+	# 原场景的内边距容器随卡牌类别恢复。
+	var margin := content.get_parent() as MarginContainer
+	# 左上右下对应四条纸面内边线。
+	var inset := CHARACTER_INSETS if active else INFO_INSETS
+	for index: int in range(4):
+		margin.add_theme_constant_override("margin_" + ["left", "top", "right", "bottom"][index], inset[index])
+	content.add_theme_constant_override("separation", 32 if active else 12)
+	%InfoHeaderBalance.visible = not active
+	_information_character_card_area.custom_minimum_size = Vector2(182, 356)
+	_information_character_body.add_theme_constant_override("separation", 24)
+	if active:
+		_sheet.decorate(_information_panel, _information_title, _information_close_button)
+	else:
+		for item: Node in _information_title.get_children():
+			_information_title.remove_child(item)
+			item.queue_free()
+		_information_panel.custom_minimum_size = Vector2(760, 420)
+		_information_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_information_close_button.icon = null
+		_information_close_button.text = "×"
+		_information_close_button.custom_minimum_size = Vector2(48, 42)
+		_style_standard_info()
+
+
+## 仅恢复共用弹窗的样式，关闭详情无需刷新图鉴中所有牌面。
+func _style_standard_info() -> void:
+	SECTION.ART.dialog(_information_panel, _information_title)
+	_information_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	SECTION.ART.tint(_information_close_button, SECTION.ART.GOLD)
+	_information_close_button.add_theme_font_size_override("font_size", 24)
+	_information_close_button.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	for state: String in SECTION.ART.STATES:
+		_information_close_button.add_theme_stylebox_override(state, SECTION.ART.flat(Color("7d633e") if state == "hover" else Color("292620"), SECTION.ART.GOLD, 8))
+	_information_close_button.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
 
 ## 生成游戏牌完整资料；同时显示双名称和细分类别，规则说明保持卡牌文件中的长期文本。

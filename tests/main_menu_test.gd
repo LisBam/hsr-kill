@@ -542,7 +542,7 @@ func _run() -> void:
 		_fail("all_cards_character_information_layout")
 		return
 	for character_skill_name_label: Label in character_information_skill_names:
-		if not character_skill_name_label.get_theme_color("font_color").is_equal_approx(BattleUIStyle.get_color("text_guide") if bool(UIStyleRegistry.get_value(BattleUIStyle.get_active_style_id(), "paper_theme", false)) else all_cards_panel.information_skill_name_color):
+		if not character_skill_name_label.get_theme_color("font_color").is_equal_approx(Typography.INK):
 			_fail("all_cards_character_skill_name_color")
 			return
 	await _click_control(all_cards_panel.get_node("%AllCardsInfoCloseButton") as Button)
