@@ -727,6 +727,27 @@ func _run() -> void:
 	if not settings_panel.visible or not settings_backdrop.visible or settings_backdrop.z_index <= main_frame.z_index or not settings_backdrop.get_global_rect().has_point(start_game_button.get_global_rect().get_center()):
 		_fail("settings_open")
 		return
+	# 通过真实设置项检查两套曲目与显示名称，切换战斗曲不能抢占菜单。
+	var music_catalog := AudioCatalog.new()
+	for music_scene: String in [AudioCatalog.BGM_SCENE_MENU, AudioCatalog.BGM_SCENE_BATTLE]:
+		# 两个选择器独立绑定各自场景。
+		var music_option := settings_panel.get_node("%MenuMusicOption" if music_scene == AudioCatalog.BGM_SCENE_MENU else "%BattleMusicOption") as OptionButton
+		# 与实际目录核对，不要求固定曲目数量。
+		var music_pool := music_catalog.resolve_bgm_pool(music_scene)
+		if music_pool.is_empty():
+			continue
+		if music_option.item_count != music_pool.size() or music_option.get_item_text(0) != music_pool[0].get_file().get_basename():
+			_fail("settings_music_options")
+			return
+		# 缓存原选择，验证信号后恢复偏好。
+		var initial_track := str(GameSettings.bgm_tracks.get(music_scene, ""))
+		# 优先验证非默认曲目，单曲时安全回绕。
+		var next_index := (music_option.selected + 1) % music_pool.size()
+		music_option.item_selected.emit(next_index)
+		if GameSettings.bgm_tracks.get(music_scene) != music_pool[next_index] or AudioService.get_current_bgm_scene() != AudioCatalog.BGM_SCENE_MENU:
+			_fail("settings_music_selection")
+			return
+		GameSettings.set_bgm_track(music_scene, initial_track)
 	if start_game_button.focus_mode != Control.FOCUS_NONE or settings_button.focus_mode != Control.FOCUS_NONE or online_settings_button.focus_mode != Control.FOCUS_NONE or all_cards_button.focus_mode != Control.FOCUS_NONE or top_identity_mode_button.focus_mode != Control.FOCUS_NONE or identity_mode_button.focus_mode != Control.FOCUS_NONE or match_menu_button.focus_mode != Control.FOCUS_NONE or log_toggle_button.focus_mode != Control.FOCUS_NONE:
 		_fail("settings_background_focus_suspension")
 		return

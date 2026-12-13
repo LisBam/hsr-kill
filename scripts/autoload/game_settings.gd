@@ -72,6 +72,8 @@ signal wheel_duel_face_down_candidate_count_changed(count: int)
 
 ## 背景音乐音量变化信号；音频服务订阅后即时应用新的BGM总线音量，不修改任何对局状态。
 signal bgm_volume_changed(volume_linear: float)
+## 仅通知发生变更的场景，避免修改战斗音乐打断主菜单。
+signal bgm_track_changed(scene_id: String)
 
 ## 音效与语音音量变化信号；音频服务订阅后即时应用新的音效总线音量，不修改任何对局状态。
 signal sfx_volume_changed(volume_linear: float)
@@ -421,6 +423,8 @@ var control_all_characters_enabled: bool = false
 
 ## 当前背景音乐音量；取值0.0至1.0，默认0.8，运行时可通过主菜单音频设置即时修改并写入存档。
 var bgm_volume: float = DEFAULT_BGM_VOLUME
+## 按场景记录首选资源路径，空字典默认使用各目录的第一首。
+var bgm_tracks: Dictionary = {}
 
 ## 当前音效与卡牌、技能语音音量；取值0.0至1.0，默认0.9，运行时可通过主菜单音频设置即时修改并写入存档。
 var sfx_volume: float = DEFAULT_SFX_VOLUME
@@ -509,6 +513,15 @@ func set_game_speed_interval_seconds(interval_seconds: float) -> void:
 	game_speed_interval_seconds = clamped_interval_seconds
 	_queue_settings_save()
 	game_speed_changed.emit(game_speed_interval_seconds)
+
+
+## 保存曲目而非列表下标，新增歌曲不会改变已有选择。
+func set_bgm_track(scene_id: String, path: String) -> void:
+	if bgm_tracks.get(scene_id, "") == path:
+		return
+	bgm_tracks[scene_id] = path
+	_queue_settings_save()
+	bgm_track_changed.emit(scene_id)
 
 
 ## 设置背景音乐音量；范围外输入按滑条步长取整后写入存档，并通知音频服务刷新BGM总线增益。
@@ -975,6 +988,9 @@ func _load_saved_settings() -> void:
 	wheel_duel_face_down_candidate_count = clampi(int(settings_file.get_value(GAMEPLAY_SETTINGS_SECTION, "wheel_duel_face_down_candidate_count", wheel_duel_face_down_candidate_count)), MIN_WHEEL_DUEL_CANDIDATE_COUNT, MAX_WHEEL_DUEL_CANDIDATE_COUNT)
 	# 已保存的背景音乐音量；旧存档缺少该字段时保留脚本默认0.8，并按滑条步长取整后写入内存。
 	bgm_volume = snappedf(clampf(float(settings_file.get_value(GAMEPLAY_SETTINGS_SECTION, "bgm_volume", bgm_volume)), MIN_AUDIO_VOLUME, MAX_AUDIO_VOLUME), AUDIO_VOLUME_STEP)
+	# 非字典旧值按未选曲处理。
+	var saved_tracks: Variant = settings_file.get_value(GAMEPLAY_SETTINGS_SECTION, "bgm_tracks", {})
+	bgm_tracks = saved_tracks if saved_tracks is Dictionary else {}
 	# 已保存的音效与语音音量；与背景音乐共用同一取值区间与步长，旧存档同样回退脚本默认0.9。
 	sfx_volume = snappedf(clampf(float(settings_file.get_value(GAMEPLAY_SETTINGS_SECTION, "sfx_volume", sfx_volume)), MIN_AUDIO_VOLUME, MAX_AUDIO_VOLUME), AUDIO_VOLUME_STEP)
 	# 已保存的全局静音开关；旧存档缺少该字段时保持默认不静音，不会突然出现无声现象。
@@ -1064,6 +1080,7 @@ func _save_settings() -> void:
 	settings_file.set_value(GAMEPLAY_SETTINGS_SECTION, "wheel_duel_face_up_candidate_count", wheel_duel_face_up_candidate_count)
 	settings_file.set_value(GAMEPLAY_SETTINGS_SECTION, "wheel_duel_face_down_candidate_count", wheel_duel_face_down_candidate_count)
 	settings_file.set_value(GAMEPLAY_SETTINGS_SECTION, "bgm_volume", bgm_volume)
+	settings_file.set_value(GAMEPLAY_SETTINGS_SECTION, "bgm_tracks", bgm_tracks)
 	settings_file.set_value(GAMEPLAY_SETTINGS_SECTION, "sfx_volume", sfx_volume)
 	settings_file.set_value(GAMEPLAY_SETTINGS_SECTION, "audio_muted", audio_muted)
 	settings_file.set_value(ONLINE_SETTINGS_SECTION, "player_name", online_player_name)

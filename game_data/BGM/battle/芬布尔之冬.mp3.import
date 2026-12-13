@@ -3,11 +3,12 @@
 importer="mp3"
 type="AudioStreamMP3"
 uid="uid://h4fwo2vacvso"
-valid=false
+path="res://.godot/imported/芬布尔之冬.mp3-d4bee72e091e86d2edc20b98258f3c42.mp3str"
 
 [deps]
 
 source_file="res://game_data/BGM/battle/芬布尔之冬.mp3"
+dest_files=["res://.godot/imported/芬布尔之冬.mp3-d4bee72e091e86d2edc20b98258f3c42.mp3str"]
 
 [params]
 

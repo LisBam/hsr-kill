@@ -15,7 +15,7 @@ const PROBE_SKILL_ID: String = "_audio_probe_skill"
 const PROBE_CARD_ID: String = "_audio_probe_card"
 
 ## 虚构 BGM 场景标识；不占用正式的主菜单与战斗两个场景名。
-const PROBE_BGM_SCENE: String = "_audio_probe_menu"
+const PROBE_BGM_SCENE: String = AudioCatalog.BGM_SCENE_MENU
 
 ## 虚构角色 ID；用于验证角色专属配音的优先级。
 const PROBE_CHARACTER_ID: String = "qiong"
@@ -276,14 +276,22 @@ func _verify_card_voice_layers() -> bool:
 func _verify_bgm_pool_merge() -> bool:
 	# 虚构存在集合；两首编号曲目与一首无序号单曲，覆盖“多首随机”与“单曲兜底”两种投放方式。
 	var existing_paths: Dictionary = {}
-	var numbered_one: String = "%s/%s_1.ogg" % [AudioCatalog.BGM_DIR, PROBE_BGM_SCENE]
-	var numbered_two: String = "%s/%s_2.ogg" % [AudioCatalog.BGM_DIR, PROBE_BGM_SCENE]
-	var single_track: String = "%s/%s.ogg" % [AudioCatalog.BGM_DIR, PROBE_BGM_SCENE]
+	# 使用真实目录结构，混合格式并保留曲名中的数字和点号。
+	var numbered_one: String = AudioCatalog.BGM_DIR + "/main_menu/A_1.ogg"
+	var numbered_two: String = AudioCatalog.BGM_DIR + "/main_menu/A_2.wav"
+	var single_track: String = AudioCatalog.BGM_DIR + "/main_menu/星.海.mp3"
 	for probe_path: String in [numbered_one, numbered_two, single_track]:
 		existing_paths[probe_path] = true
 	var catalog: AudioCatalog = AudioCatalog.new()
 	catalog.path_probe = func(candidate_path: String) -> bool: return existing_paths.has(candidate_path)
+	catalog.directory_probe = func(folder: String) -> PackedStringArray:
+		return PackedStringArray(["星.海.mp3", "A_2.wav", "A_1.ogg", "目录/", "A_1.ogg.import"]) if folder.ends_with("/main_menu") else PackedStringArray()
 	# 合并顺序；编号曲目按序号升序在前，无序号单曲追加在后。
+	# 现在按文件名排序，同时验证手动选择与跨目录隔离。
+	var options := catalog.resolve_bgm_pool(PROBE_BGM_SCENE)
+	if AudioCatalog.selected_bgm(options, numbered_two) != numbered_two or AudioCatalog.selected_bgm(options, "missing") != numbered_one or not catalog.resolve_bgm_pool(AudioCatalog.BGM_SCENE_BATTLE).is_empty():
+		_fail("bgm_selection")
+		return false
 	if not _expect_pool(catalog.resolve_bgm_pool(PROBE_BGM_SCENE), [numbered_one, numbered_two, single_track], "bgm_merged_pool"):
 		return false
 	# 仅有无序号单曲；仍然是合法候选池，进入场景后照常播放。
@@ -296,10 +304,10 @@ func _verify_bgm_pool_merge() -> bool:
 	if not _expect_pool(catalog.resolve_bgm_pool(PROBE_BGM_SCENE), [], "bgm_missing"):
 		return false
 	# BGM显示名；无序号后缀的曲目在游戏内显示为“默认”，带序号时附带序号以便区分多首候选。
-	if catalog.get_bgm_display_name(single_track) != AudioCatalog.BGM_DEFAULT_DISPLAY_NAME:
+	if catalog.get_bgm_display_name(single_track) != "星.海":
 		_fail("bgm_display_name_default=%s" % catalog.get_bgm_display_name(single_track))
 		return false
-	if catalog.get_bgm_display_name(numbered_two) != "%s 2" % AudioCatalog.BGM_DEFAULT_DISPLAY_NAME:
+	if catalog.get_bgm_display_name(numbered_two) != "A_2":
 		_fail("bgm_display_name_numbered=%s" % catalog.get_bgm_display_name(numbered_two))
 		return false
 	return true
@@ -355,12 +363,21 @@ func _verify_real_audio_assets() -> bool:
 			return false
 	if not _verify_audio_asset_names():
 		return false
+	# 对两套真实曲库逐首加载，避免仅扩展名正确而内容无法解码。
+	for scene_key: String in [AudioCatalog.BGM_SCENE_MENU, AudioCatalog.BGM_SCENE_BATTLE]:
+		for track: String in catalog.resolve_bgm_pool(scene_key):
+			# 导入后的音频流应有实际可播放时长。
+			var music := catalog.load_stream(track)
+			if music == null or music.get_length() <= 0.0:
+				_fail("invalid_music=" + track)
+				return false
 	# 战斗BGM；必须真实存在，且游戏内显示名为“默认”。
+	# 当前以实际文件名替代默认别名。
 	var bgm_pool: Array[String] = catalog.resolve_bgm_pool(AudioCatalog.BGM_SCENE_BATTLE)
 	if bgm_pool.is_empty():
 		_fail("real_bgm_battle_missing")
 		return false
-	if catalog.get_bgm_display_name(bgm_pool[0]) != AudioCatalog.BGM_DEFAULT_DISPLAY_NAME:
+	if catalog.get_bgm_display_name(bgm_pool[0]) != bgm_pool[0].get_file().get_basename():
 		_fail("real_bgm_battle_name=%s" % catalog.get_bgm_display_name(bgm_pool[0]))
 		return false
 	return true

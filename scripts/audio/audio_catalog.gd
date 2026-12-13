@@ -61,6 +61,8 @@ const BGM_SCENE_MENU: String = "menu"
 
 ## 战斗BGM场景标识；对应 game_data/BGM/battle 系列文件，进入对局后含选将与结算阶段持续播放。
 const BGM_SCENE_BATTLE: String = "battle"
+## 当前场景到独立曲库的映射，文件名无需场景前缀和编号。
+const BGM_FOLDERS := {BGM_SCENE_MENU:"main_menu", BGM_SCENE_BATTLE:"battle"}
 
 ## 已加载音频流缓存；键为资源路径、值为 AudioStream，命中后不再重复读取磁盘。
 var _stream_cache: Dictionary = {}
@@ -204,16 +206,34 @@ func resolve_effect_path(effect_id: String) -> String:
 func resolve_bgm_pool(scene_id: String) -> Array[String]:
 	# 规范化场景标识；空标识无法定位BGM目录中的文件。
 	var normalized_scene_id: String = scene_id.strip_edges()
-	if normalized_scene_id.is_empty():
+	if not BGM_FOLDERS.has(normalized_scene_id):
 		return []
 	# 场景基名；全部BGM位于统一目录下，以场景标识作为文件名前缀。
-	var base_path: String = "%s/%s" % [BGM_DIR, normalized_scene_id]
+	# 现以子目录隔离场景，枚举导入前的逻辑文件名以兼容导出包。
+	var base_path: String = BGM_DIR.path_join(BGM_FOLDERS[normalized_scene_id])
 	# 候选池；先收集编号曲目，再补充无序号单曲，二者都可参与随机。
-	var pool: Array[String] = _collect_existing_pool(base_path)
-	var single_path: String = _resolve_existing_path(base_path)
-	if not single_path.is_empty():
-		pool.append(single_path)
+	# 当前按文件名排序，未设置或素材移除时默认第一首。
+	var pool: Array[String] = []
+	if not directory_probe.is_valid() and not DirAccess.dir_exists_absolute(base_path):
+		return pool
+	# 只枚举直接子项，不递归进入其他曲库。
+	var entries: PackedStringArray = directory_probe.call(base_path) if directory_probe.is_valid() else ResourceLoader.list_directory(base_path)
+	for entry: String in entries:
+		if not AUDIO_EXTENSIONS.has(entry.get_extension().to_lower()):
+			continue
+		# 保存完整资源路径，避免不同目录中同名歌曲互相覆盖。
+		var single_path := base_path.path_join(entry)
+		if _path_exists(single_path):
+			pool.append(single_path)
+	pool.sort()
 	return pool
+
+
+## 仅接受当前目录中实际存在的曲目，旧存档或空目录安全回退。
+static func selected_bgm(pool: Array[String], preferred: String) -> String:
+	if pool.has(preferred):
+		return preferred
+	return "" if pool.is_empty() else pool[0]
 
 
 ## 解析BGM素材路径在游戏内的显示名称。
@@ -223,6 +243,9 @@ func resolve_bgm_pool(scene_id: String) -> Array[String]:
 func get_bgm_display_name(bgm_path: String) -> String:
 	# 文件基名；去掉目录与扩展名后只保留场景标识与可选序号。
 	var base_name: String = bgm_path.get_file().get_basename()
+	# 独立曲库保留原始名称及数字；下方旧命名规则仅兼容根目录历史路径。
+	if bgm_path.get_base_dir().get_file() in BGM_FOLDERS.values():
+		return base_name
 	if base_name.is_empty():
 		return BGM_DEFAULT_DISPLAY_NAME
 	# 序号前缀位置；从最后一个下划线处切分，场景标识自身含下划线时不会误判成序号。

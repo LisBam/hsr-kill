@@ -2126,6 +2126,40 @@ max_value = 1.0
 step = 0.05
 value = 0.30000000000000004
 
+[node name="MenuMusicRow" type="HBoxContainer" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox"]
+layout_mode = 2
+
+[node name="MenuMusicLabel" type="Label" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/MenuMusicRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "局外音乐"
+
+[node name="MenuMusicOption" type="OptionButton" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/MenuMusicRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 32)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+fit_to_longest_item = false
+clip_text = true
+text_overrun_behavior = 3
+
+[node name="BattleMusicRow" type="HBoxContainer" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox"]
+layout_mode = 2
+
+[node name="BattleMusicLabel" type="Label" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/BattleMusicRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "战斗音乐"
+
+[node name="BattleMusicOption" type="OptionButton" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox/BattleMusicRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 32)
+layout_mode = 2
+mouse_default_cursor_shape = 2
+fit_to_longest_item = false
+clip_text = true
+text_overrun_behavior = 3
+
 [node name="MainMenuBgmVolumeLabel" type="Label" parent="MainMenu/MainMenuSettingsPanel/SettingsVBox" unique_id=1903200201]
 unique_name_in_owner = true
 layout_mode = 2

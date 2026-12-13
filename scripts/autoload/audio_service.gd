@@ -117,7 +117,16 @@ func request_bgm(scene_id: String) -> void:
 	var pool: Array[String] = _catalog.resolve_bgm_pool(normalized_scene_id)
 	if pool.is_empty():
 		_log_missing_audio("bgm", normalized_scene_id, "")
-	_bgm_player.play_pool(normalized_scene_id, pool, _catalog)
+	# 只加载实际选择的曲目，空目录仍由播放器接管并停止上一场景。
+	var track := AudioCatalog.selected_bgm(pool, str(GameSettings.bgm_tracks.get(normalized_scene_id, "")))
+	_bgm_player.play_stream(normalized_scene_id, _catalog.load_stream(track))
+
+
+## 当前场景立即切歌，其他场景在下次取得播放权时应用。
+func _on_bgm_track_changed(scene_id: String) -> void:
+	if get_current_bgm_scene() == scene_id:
+		release_bgm(scene_id)
+		request_bgm(scene_id)
 
 
 ## 释放指定场景的背景音乐播放权；只有当前正在播放的正是该场景时才会停止，返回是否真的停止。
@@ -283,6 +292,8 @@ func _bind_settings() -> void:
 	var settings: Node = get_node_or_null(GAME_SETTINGS_PATH)
 	if settings == null:
 		return
+	if settings.has_signal("bgm_track_changed"):
+		settings.bgm_track_changed.connect(_on_bgm_track_changed)
 	if settings.has_signal("bgm_volume_changed"):
 		settings.bgm_volume_changed.connect(_on_bgm_volume_changed)
 	if settings.has_signal("sfx_volume_changed"):
