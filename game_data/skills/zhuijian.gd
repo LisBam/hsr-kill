@@ -25,6 +25,7 @@ var _reserved_damage_event_id: int = -1
 func _init() -> void:
 	super({
 		"id":"zhuijian",
+		"audio":2,
 		"name":"追歼",
 		"trigger":"phaseZhunbeiBegin/damageBegin3",
 		"ui_enabled":false,

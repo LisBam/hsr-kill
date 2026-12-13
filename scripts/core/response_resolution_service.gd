@@ -232,6 +232,12 @@ func _start(sequence: RuleStepSequence) -> void:
 		return
 	sequence.context["event_id"] = _host._record_runtime_event("respond", "response", {"player_id":sequence.context.player_id, "response_pattern":sequence.context.pattern, "card_uid":sequence.context.selected_uid, "material_card_uids":sequence.context.physical_material_uids.duplicate(), "response_action":sequence.context.action}, {"responded":true, "response_action":sequence.context.action})
 	sequence.context.timing_data["respond_event_id"] = int(sequence.context.event_id)
+	# respond 主体开始才允许播音。普通打出要求存在对应的用牌父内容，响应式使用仍按 useCard 处理。
+	var mode: String = _host._get_card_action_voice_mode(str(sequence.context.action))
+	# 父牌身份取自权威响应询问。转化技能可以在缺少素材时使用逻辑响应牌的配音。
+	var has_parent_card: bool = int(sequence.context.response_context.get("parent_card_uid", -1)) >= 0 or _host.event_scheduler.has_active_ancestor("CardUseEvent")
+	# 发动凭证跟随本次内容等待材料结算。成功后只提交一次规则事实。
+	sequence.context["presentation"] = _host.request_card_action_voice(int(sequence.context.player_id), str(sequence.context.candidate.definition_id), mode, str(sequence.context.response_skill_id), mode == _host.VOICE_PLAY_MODE_USE or has_parent_card or not str(sequence.context.response_skill_id).is_empty())
 
 
 ## 只安排下一张材料的完整失牌、展示和回收，后续材料与响应主体均在其后等待。
@@ -333,21 +339,23 @@ func _notify_skill(sequence: RuleStepSequence) -> void:
 	var skill: SkillDefinition = _host.get_skill_instance(int(sequence.context.player_id), str(sequence.context.response_skill_id)) if _valid(sequence) else null
 	if skill != null and str(sequence.context.kind) == "cardless":
 		skill.on_cardless_response_consumed(str(sequence.context.pattern), card.definition_id)
-		skill.announce_activation({"response_pattern":sequence.context.pattern, "virtual_card_id":card.definition_id})
+		# 成功后读取额外费用事实，通用响应字段由权威序列掌握。
+		var facts: Dictionary = skill.cardless_response_facts()
+		facts.merge({"response_pattern":sequence.context.pattern, "virtual_card_id":card.definition_id}, true)
+		skill.announce_activation(facts, sequence.context.presentation)
 	elif skill != null and str(sequence.context.kind) == "converted":
 		# 材料此刻可能被子技能合法移走，使用原稳定快照通知消费语义。
 		var material: CardInstance = _host._find_card_location_by_uid(int(sequence.context.material_uids[0])).get("card") as CardInstance
 		if material == null:
 			material = CardInstance.from_dict(sequence.context.material_snapshots[0])
 		skill.on_converted_response_consumed(material, str(sequence.context.pattern), card.definition_id)
-		skill.announce_activation({"material_card_uid":material.uid, "response_pattern":sequence.context.pattern, "virtual_card_id":card.definition_id})
+		skill.announce_activation({"material_card_uid":material.uid, "response_pattern":sequence.context.pattern, "virtual_card_id":card.definition_id}, sequence.context.presentation)
 	# 日志角色；原角色死亡仍保留已经成立的使用/打出事实。
 	var player: PlayerState = _host.state.get_player(int(sequence.context.player_id))
 	if not str(sequence.context.get("log_message", "")).is_empty():
 		_host.add_log(str(sequence.context.log_message))
 	elif player != null:
 		_host.add_log(_host._build_card_action_log(player, card, str(sequence.context.action)))
-	_host.request_card_voice(int(sequence.context.player_id), card.definition_id, _host._get_card_action_voice_mode(str(sequence.context.action)))
 
 
 ## 手牌来源装备触发按真实原材料快照判断，不把木牛牌源或装备费用误当普通手牌。

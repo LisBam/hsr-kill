@@ -16,6 +16,7 @@ const AI_LINK_COST: float = 1.0
 func _init() -> void:
 	super({
 		"id": "jiahu",
+		"audio":2,
 		"name": "加护",
 		"trigger": "phaseZhunbeiBegin",
 		"ui_enabled": false,

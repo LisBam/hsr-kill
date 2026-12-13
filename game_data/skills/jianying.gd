@@ -73,6 +73,7 @@ var _revealed_material_definition_id: String = ""
 func _init() -> void:
 	super({
 		"id":"jianying",
+		"audio":2,
 		"name":"鉴映",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -205,6 +206,8 @@ func _execute_jianying(material_uid: int, target_id: int, revealed_card_uid: int
 	var revealed_card: CardInstance = _find_hand_card(target_id, revealed_card_uid)
 	if revealed_card == null:
 		return false
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	if host.call("reveal_hand_card", target_id, revealed_card_uid, get_id()) == null:
 		return false
 	# B的静态定义；只读取类型判断是否为装备牌。
@@ -220,7 +223,7 @@ func _execute_jianying(material_uid: int, target_id: int, revealed_card_uid: int
 		"view_as_definition_id":revealed_card.definition_id if applied_view_as else "",
 		"view_as_suit":revealed_card.suit if applied_view_as else "",
 		"view_as_rank":revealed_card.rank if applied_view_as else 0,
-	})
+	}, presentation)
 	if target_id != owner_player_id:
 		observe_identity_behavior([target_id], {"target_result":AI_REVEAL_TARGET_RESULT})
 	return true

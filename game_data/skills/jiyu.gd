@@ -22,6 +22,7 @@ const AI_SLASH_PRIORITY_BONUS: float = 4.0
 func _init() -> void:
 	super({
 		"id": "jiyu",
+		"audio":2,
 		"name": "疾雨",
 		"trigger": "useCardToTargeted",
 		"ui_enabled": false,

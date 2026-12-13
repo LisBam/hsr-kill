@@ -17,6 +17,7 @@ const AI_ALWAYS_ACTIVATE_SCORE: float = 10000.0
 func _init() -> void:
 	super({
 		"id":"xingqi",
+		"audio":3,
 		"name":"星祈",
 		"trigger":"phaseZhunbeiBegin",
 		"ui_enabled":false,
@@ -73,13 +74,15 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 			var selected_uid: int = int(context.get("selected_card_uid", -1))
 			var recipient_id: int = response.target_ids[0]
 			# 完成结果槽；取消获得时所选牌仍可参与剩余牌堆排列。
+			# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+			var presentation: Dictionary = log_skill({"target_id":recipient_id})
 			run_steps([
 				func(_sequence: RuleStepSequence) -> void: _sequence.effect_result = host.gain_draw_pile_card_by_uid(recipient_id, selected_uid, get_id()),
 				func(_sequence: RuleStepSequence) -> void:
 					# 原观看范围；实际获得成功才移除所选UID。
 					var remaining_uids: Array[int] = _int_values(context.get("viewed_card_uids", []) as Array)
 					if _sequence.effect_result != null and _sequence.effect_result.completed and bool(_sequence.effect_result.result.get("success", false)):
-						announce_activation({"target_id":recipient_id, "card_uid":selected_uid})
+						announce_activation({"target_id":recipient_id, "card_uid":selected_uid}, presentation)
 						observe_identity_behavior([recipient_id], {"target_result":1.0, "gain":true})
 						remaining_uids.erase(selected_uid)
 					_begin_arrangement(remaining_uids),

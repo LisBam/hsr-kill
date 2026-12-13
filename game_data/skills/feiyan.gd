@@ -44,6 +44,7 @@ var _reward_resolved: bool = false
 func _init() -> void:
 	super({
 		"id":"feiyan",
+		"audio":2,
 		"name":"飞焰",
 		"trigger":"phaseZhunbeiBegin",
 		"ui_enabled":false,
@@ -85,10 +86,12 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	# 【火攻】在结算与AI评分时读取该键，从而在使用者对自己使用火攻时按真实联动收益决策，
 	# 而不是只看到统一评分给出的自伤惩罚；实体火攻没有扩展存储，行为完全不受影响。
 	var virtual_storage: Dictionary = {"source_skill_id":get_id(), VIRTUAL_STORAGE_HIT_REWARD_KEY:AI_HIT_REWARD_VALUE}
-	if not bool(host.call("execute_cardless_virtual_card_use", owner_player_id, "huogong", target_ids, "虎克发动【飞焰】，视为使用【火攻】。", VIRTUAL_RULE_OVERRIDES, virtual_storage)):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_cardless_virtual_card_use", owner_player_id, "huogong", target_ids, "虎克发动【飞焰】，视为使用【火攻】。", VIRTUAL_RULE_OVERRIDES, virtual_storage, declaration)):
 		_resolving_feiyan_huogong = false
 		return true
-	announce_activation({"target_id":target_id})
+	announce_activation({"target_id":target_id}, declaration)
 	return true
 
 

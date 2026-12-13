@@ -54,6 +54,7 @@ var _used_count: int = 0
 func _init() -> void:
 	super({
 		"id":"jiezhi",
+		"audio":1,
 		"name":"揭质",
 		"trigger":"passive/useSkillAfter",
 		"ui_enabled":false,

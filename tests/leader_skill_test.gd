@@ -213,6 +213,12 @@ func _test_zhenqi_paired_branches() -> bool:
 	# 弃牌分支场景；领袖0、费用支付者1与受益者2均为贝洛伯格角色。
 	_reset_state(["bronya", "xier", "xier"], ["leader", "loyalist", "loyalist"])
 	var zhenqi: SkillDefinition = _install_single_skill(0, "zhenqi")
+	# 正式振旗声音。代为发动者和技能持有者各自使用真实座位。
+	var voices: Array[Dictionary] = []
+	_controller.voice_presentation_requested.connect(func(data: Dictionary) -> void:
+		if data.get("skill_id") == "zhenqi":
+			voices.append(data)
+	)
 	# 费用牌与补牌；费用牌应进入弃牌堆，补牌应进入三号玩家手牌。
 	var cost_card: CardInstance = _add_hand_card(1, "shan", "heart", 2)
 	var draw_card: CardInstance = _add_draw_pile_card("sha", "spade", 7)
@@ -227,6 +233,8 @@ func _test_zhenqi_paired_branches() -> bool:
 		return _fail("zhenqi_recipient_choice=%s" % [_controller._pending_card_choice])
 	if _controller.state.get_player(1).find_hand_card(cost_card.uid) != null or not _controller.state.discard_pile.has(cost_card) or _controller.state.get_player(2).find_hand_card(draw_card.uid) == null or _controller.state.get_player(2).hp != 4:
 		return _fail("zhenqi_discard_draw payer_hand=%d target_hand=%d target_hp=%d" % [_controller.state.get_player(1).hand.size(), _controller.state.get_player(2).hand.size(), _controller.state.get_player(2).hp])
+	if voices.size() != 1 or voices[0].player_id != 1 or voices[0].owner_player_id != 0 or voices[0].character_id != "bronya":
+		return _fail("zhenqi_voice_owner=%s" % [voices])
 	# 失去体力分支场景；不弃牌、不摸牌，只让支付者失去1点并令所选另一角色回复1点。
 	_reset_state(["bronya", "xier", "xier"], ["leader", "loyalist", "loyalist"])
 	zhenqi = _install_single_skill(0, "zhenqi")

@@ -14,6 +14,8 @@ const AI_FARTHEST_REACHABILITY_BONUS: float = 1.5
 func _init() -> void:
 	super({
 		"id":"yaoji",
+		"audio":2,
+		"silent":true,
 		"name":"遥击",
 		"trigger":"passive",
 		"ui_enabled":false,

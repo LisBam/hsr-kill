@@ -25,6 +25,7 @@ const AI_FRIENDLY_HAND_DEFICIT_VALUE: float = 0.15
 func _init() -> void:
 	super({
 		"id":"mice",
+		"audio":2,
 		"name":"秘策",
 		"trigger":"phaseEnd",
 		"ui_enabled":false,

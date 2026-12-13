@@ -105,6 +105,7 @@ var _extended_limit_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id":"zimo",
+		"audio":4,
 		"name":"自摸",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",
@@ -453,13 +454,15 @@ func _continue_effect_selection(context: Dictionary, response: ChoiceResponse) -
 	if not host.card_rules.validate_virtual_use(owner_player_id, definition_id, target_ids).is_empty():
 		_reopen_effect_selection()
 		return
-	if not bool(host.call("execute_cardless_virtual_card_use", owner_player_id, definition_id, target_ids, "", EMPTY_OVERRIDES, {"source_skill_id":get_id()})):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_cardless_virtual_card_use", owner_player_id, definition_id, target_ids, "", EMPTY_OVERRIDES, {"source_skill_id":get_id()}, declaration)):
 		_reopen_effect_selection()
 		return
 	# 使用记录：只有普通锦囊计入“未以此法使用过”的名单，【杀】可以重复使用。
 	if definition_id != SLASH_DEFINITION_ID:
 		host.call("add_skill_used_card_name", owner_player_id, get_id(), definition_id)
-	announce_activation({"effect_definition_id":definition_id, "target_ids":target_ids.duplicate()})
+	announce_activation({"effect_definition_id":definition_id, "target_ids":target_ids.duplicate()}, declaration)
 	_refresh_display_description()
 
 
@@ -481,13 +484,15 @@ func _continue_suit_selection(response: ChoiceResponse) -> void:
 	suit_uids.assign(suit_groups.get(suit, []) as Array)
 	if suit_uids.is_empty():
 		return
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill()
 	# 本次发动计次与上限改写时机：弃置真正落地后才消耗次数并扩展上限，避免弃置被中断时白吃一次额度。
 	host.call("discard_selected_hand_cards", owner_player_id, suit_uids, func(discarded_count: int) -> void:
 		if discarded_count <= 0:
 			return
 		_used_this_play_phase += 1
 		_extended_limit_turn_number = host.state.turn_number
-		announce_activation({"discarded_suit":suit, "discarded_count":discarded_count, "play_phase_limit":EXTENDED_PLAY_PHASE_LIMIT})
+		announce_activation({"discarded_suit":suit, "discarded_count":discarded_count, "play_phase_limit":EXTENDED_PLAY_PHASE_LIMIT}, presentation)
 	)
 
 

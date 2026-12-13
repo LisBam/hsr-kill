@@ -68,8 +68,12 @@ func _ready() -> void:
 ## 播放一次语音表现请求；负载由核心层组装，本节点只负责解析与播放。
 ## 负载缺少必要字段或对应音频文件不存在时静默返回，不报错也不刷屏。
 func play_voice_presentation(presentation_data: Dictionary) -> void:
-	if _catalog == null or _voice_player == null:
+	if _catalog == null or _voice_player == null or bool(_read_settings_value("audio_muted", false)):
 		return
+	# 导入回放可能来自外部。这里仅接受素材标识，不能把路径交给资源目录拼接。
+	for key: String in ["skill_id", "audio_source", "character_id", "effect_id", "card_definition_id", "gender"]:
+		if not str(presentation_data.get(key, "")).is_empty() and not str(presentation_data[key]).is_valid_filename():
+			return
 	# 请求类别；未知类别直接忽略，保持与核心层协议的前向兼容。
 	var kind: String = str(presentation_data.get("kind", ""))
 	if kind == VOICE_KIND_SKILL:
@@ -185,17 +189,25 @@ func get_debug_state() -> Dictionary:
 
 ## 播放技能语音；按“角色专属池 → 角色专属单音 → 通用池 → 通用单音”顺序解析候选。
 func _play_skill_voice(presentation_data: Dictionary) -> void:
-	# 技能ID；与技能源码文件名一致，是音效命名基准。
+	# 稳定技能 ID，未指定音源别名时用于解析音效。
 	var skill_id: String = str(presentation_data.get("skill_id", ""))
-	# 发动者武将ID；用于优先命中该角色的专属配音，技能换主后音色随之变化。
+	# 持有者武将 ID 在公开时快照，跨角色发动也只查询持有者的专属配音。
 	var character_id: String = str(presentation_data.get("character_id", ""))
-	# 候选池；空表示该技能尚无任何配音，静默处理。
-	var pool: Array[String] = _catalog.resolve_skill_voice_pool(skill_id, character_id)
-	if pool.is_empty():
-		_log_missing_audio("skill", skill_id, character_id)
+	# audio 允许复用其他技能的配音。角色专属优先，正整数仅取配置数量内的语音。
+	var source_id: String = str(presentation_data.get("audio_source", skill_id))
+	# 素材候选由本机决定，不将文件存在性或播放结果传回规则层。
+	var pool: Array[String] = _catalog.resolve_skill_voice_pool(source_id, character_id)
+	# 0 表示使用完整素材池，正数遵循技能定义中的 audio 数量。
+	var limit: int = int(presentation_data.get("audio_count", 0))
+	if limit > 0 and limit < pool.size():
+		pool = pool.slice(0, limit)
+	if _voice_player.try_pool(pool, _catalog, "skill:%s" % source_id) != AudioVoicePlayer.Playback.MISSING:
 		return
-	# 池标识使用技能ID；同一技能的多套配音共享“避免连续重复”的记录。
-	_voice_player.play_pool(pool, _catalog, "skill:%s" % skill_id)
+	_log_missing_audio("skill", source_id, character_id)
+	# 只有同一转化声明有备用牌音。静音、重复保护和独立技能不产生任何补播。
+	var fallback: Variant = presentation_data.get("fallback_card")
+	if fallback is Dictionary and fallback.get("kind") == VOICE_KIND_CARD:
+		play_voice_presentation(fallback)
 
 
 ## 播放卡牌语音；基础伴随音效与专属牌名配音各播放一次，两层叠加而不是互相替代。

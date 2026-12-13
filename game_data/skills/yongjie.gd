@@ -40,6 +40,7 @@ const AI_MATERIAL_COST_WEIGHT: float = 0.45
 func _init() -> void:
 	super({
 		"id":"yongjie",
+		"audio":3,
 		"name":"永劫",
 		"trigger":["gainAfter", "damageAfter", "dyingBegin"],
 		"enable":[],
@@ -141,9 +142,11 @@ func _execute_fire_slash_conversion(material_card_uid: int, target_ids: Array[in
 		return false
 	# 单材料UID数组；强类型保证动态控制器调用参数稳定。
 	var material_card_uids: Array[int] = [material_card_uid]
-	if not bool(host.call("execute_virtual_card_use", owner_player_id, FIRE_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", rule_overrides, {"source_skill_id":get_id()})):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_virtual_card_use", owner_player_id, FIRE_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", rule_overrides, {"source_skill_id":get_id()}, declaration)):
 		return false
-	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":FIRE_SLASH_DEFINITION_ID})
+	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":FIRE_SLASH_DEFINITION_ID}, declaration)
 	observe_identity_behavior(target_ids, {"target_result":-1.5, "damage":true, "respond_shan":true, "nature_damage":true})
 	return true
 
@@ -157,11 +160,6 @@ func can_convert_response_card(card: CardInstance, response_patterns: Array[Stri
 ## 返回永劫响应转化后的火【杀】定义；等待期间条件失效时返回空字符串。
 func get_converted_response_definition_id(card: CardInstance, response_patterns: Array[String]) -> String:
 	return FIRE_SLASH_DEFINITION_ID if can_convert_response_card(card, response_patterns) else ""
-
-
-## 非伤害手牌已经成功转化并响应后记录永劫发动；响应本身没有目标选择。
-func on_converted_response_consumed(card: CardInstance, response_pattern: String, virtual_definition_id: String) -> void:
-	announce_activation({"material_card_uid":card.uid if card != null else -1, "response_pattern":response_pattern, "virtual_card_id":virtual_definition_id})
 
 
 ## 持有者获得普通手牌后立即应用永劫锁定视为；摸牌、交牌与获得牌统一经过gainAfter。
@@ -228,6 +226,8 @@ func _on_fire_damage_after(event: RuleEvent) -> void:
 	var section_index: int = get_reincarnation_section_index()
 	# 本次受影响的其他轮回技；仅枚举当前真实安装技能，避免旧形态残留状态被误修改。
 	var affected_skill_ids: Array[String] = _get_other_reincarnation_skill_ids()
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	if section_index == ENTER_ETERNAL_SECTION_INDEX:
 		for skill_id: String in affected_skill_ids:
 			host.call("enter_eternal_reincarnation_state", owner_player_id, skill_id, OTHER_SKILL_ETERNAL_PER_TURN_LIMIT)
@@ -236,7 +236,7 @@ func _on_fire_damage_after(event: RuleEvent) -> void:
 	elif section_index == DRAW_AND_EXIT_ETERNAL_SECTION_INDEX:
 		for skill_id: String in affected_skill_ids:
 			host.call("exit_eternal_reincarnation_state", owner_player_id, skill_id)
-	announce_activation({"section_number":section_index + 1, "round_count":get_reincarnation_round_count(), "damage_event_id":int(event.data.get("damage_event_id", -1)), "affected_skill_ids":affected_skill_ids.duplicate(), "draw_count":DRAW_COUNT if section_index in [DRAW_SECTION_INDEX, DRAW_AND_EXIT_ETERNAL_SECTION_INDEX] else 0})
+	announce_activation({"section_number":section_index + 1, "round_count":get_reincarnation_round_count(), "damage_event_id":int(event.data.get("damage_event_id", -1)), "affected_skill_ids":affected_skill_ids.duplicate(), "draw_count":DRAW_COUNT if section_index in [DRAW_SECTION_INDEX, DRAW_AND_EXIT_ETERNAL_SECTION_INDEX] else 0}, presentation)
 	complete_reincarnation_activation()
 
 

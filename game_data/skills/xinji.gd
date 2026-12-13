@@ -34,6 +34,9 @@ const TRIGGERED_STATE_KEY: String = "xinji_triggered_player_ids"
 func _init() -> void:
 	super({
 		"id":"xinji",
+		# 其他角色可代为发动，框架按当前持有者身份解析专属配音。
+		"audio":2,
+		"direct":true,
 		"name":"薪继",
 		"trigger":"damageAfter",
 		"ui_enabled":false,
@@ -127,7 +130,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	if owner == null or not owner.alive or owner.out_of_game:
 		return true
 	# 实际发动者是受伤角色；日志与牌面提示必须归属到该角色，而不是被动受益的领袖。
-	announce_activation_for_player(victim_id, {"victim_id":victim_id, "fire_seed_gain":FIRE_SEED_GAIN})
+	log_skill_and_commit({"victim_id":victim_id, "fire_seed_gain":FIRE_SEED_GAIN}, victim_id)
 	host.call("change_player_mark_count", owner_player_id, FIRE_SEED_MARK_ID, FIRE_SEED_GAIN, FIRE_SEED_MARK_DATA)
 	_advance_all_reincarnation_skills(victim_id)
 	return true

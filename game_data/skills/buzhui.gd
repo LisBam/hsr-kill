@@ -58,6 +58,7 @@ var _shield_expiry_records: Array = []
 func _init() -> void:
 	super({
 		"id":"buzhui",
+		"audio":2,
 		"name":"补缀",
 		"trigger":"passive",
 		"joy_skill":true,
@@ -111,6 +112,8 @@ func _execute_buzhui(selected_target_ids: Array[int]) -> void:
 	# 本次演出实际获得护盾的角色；等待期间死亡、离场的目标由护盾端口拒绝，不写入到期记录。
 	# 本次演出的去重结果；同一次演出内重复点名同一角色只应发放并登记一次。
 	_recorded_target_ids.clear()
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_ids":selected_target_ids.duplicate()})
 	# 逐目标规则步骤；不能在前一份护盾窗口未结束时支付下一份。
 	var steps: Array[Callable] = []
 	for target_id: int in selected_target_ids:
@@ -125,7 +128,7 @@ func _execute_buzhui(selected_target_ids: Array[int]) -> void:
 		granted_target_ids.assign(sequence.context.get("granted_target_ids", []) as Array)
 		if not granted_target_ids.is_empty():
 			_register_shield_expiry_record(granted_target_ids)
-		announce_activation({"target_ids":selected_target_ids.duplicate(), "shielded_target_ids":granted_target_ids.duplicate(), "shield_amount":SHIELD_GRANT_AMOUNT})
+		announce_activation({"target_ids":selected_target_ids.duplicate(), "shielded_target_ids":granted_target_ids.duplicate(), "shield_amount":SHIELD_GRANT_AMOUNT}, presentation)
 		finish_joy_skill_performance()
 	)
 	run_steps(steps, {"granted_target_ids":[]})

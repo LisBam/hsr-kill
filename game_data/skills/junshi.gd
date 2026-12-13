@@ -13,6 +13,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": "junshi",
+		"audio":2,
 		"name": "军势",
 		"trigger": "useCardToTargeted",
 		"ui_enabled": false,

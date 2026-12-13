@@ -38,6 +38,7 @@ var _used_round_number: int = -1
 func _init() -> void:
 	super({
 		"id":"kanpo",
+		"audio":6,
 		"name":"看破",
 		"trigger":"passive/useCardToTargeted",
 		"ui_enabled":false,

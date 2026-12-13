@@ -31,6 +31,7 @@ var _used_items_this_turn: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"fuhuo",
+		"audio":2,
 		"name":"负火",
 		"trigger":["useCard", "useCardToTargeted", "damageAfter"],
 		"ui_enabled":false,
@@ -90,10 +91,12 @@ func _apply_item(item_id: String, event: RuleEvent) -> void:
 		return
 	_sync_turn_usage()
 	_used_items_this_turn[item_id] = true
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	host.call("change_player_mark_count", owner_player_id, FIRE_SEED_MARK_ID, FIRE_SEED_GAIN, FIRE_SEED_MARK_DATA)
 	# 补牌数量；先增加火种，再按当前手牌是否小于5执行固定摸1张。
 	var draw_count: int = DRAW_COUNT if owner.hand.size() < DRAW_HAND_THRESHOLD else 0
-	announce_activation({"item_id":item_id, "related_event_id":event.event_id if event != null else -1, "fire_seed_count":_get_fire_seed_count(), "draw_count":draw_count})
+	announce_activation({"item_id":item_id, "related_event_id":event.event_id if event != null else -1, "fire_seed_count":_get_fire_seed_count(), "draw_count":draw_count}, presentation)
 	if draw_count > 0:
 		host.call("draw", owner_player_id, draw_count)
 

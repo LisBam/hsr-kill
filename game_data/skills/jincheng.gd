@@ -13,6 +13,7 @@ extends ComposedSkillBase
 func _init() -> void:
 	super({
 		"id": "jincheng",
+		"audio":true,
 		"name": "进程",
 		"trigger": "",
 		"ui_enabled": false,

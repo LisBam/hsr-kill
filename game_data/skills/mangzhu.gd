@@ -78,6 +78,7 @@ var _gained_colours: Array[String] = []
 func _init() -> void:
 	super({
 		"id": "mangzhu",
+		"audio":3,
 		"name": "盲注",
 		"trigger": "phaseDrawBegin",
 		"ui_enabled": false,

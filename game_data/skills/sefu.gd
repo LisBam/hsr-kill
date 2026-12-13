@@ -10,6 +10,8 @@ var _used_this_turn: bool = false
 func _init() -> void:
 	super({
 		"id": "shefu",
+		"audio":3,
+		"direct":true,
 		"name": "摄伏",
 		"trigger": "damageSource",
 		"ui_enabled": false,
@@ -70,7 +72,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		var selected_target: PlayerState = host.state.get_player(selected_target_id)
 		if selected_target == null or not selected_target.alive or selected_target.out_of_game:
 			return true
-		announce_activation({"target_id":selected_target_id, "damage_target_id":int(context.get("damage_target_id", -1)), "name_length":int(context.get("name_length", 0))})
+		log_skill_and_commit({"target_id":selected_target_id, "damage_target_id":int(context.get("damage_target_id", -1)), "name_length":int(context.get("name_length", 0))})
 		# 原伤害目标代次；获牌窗口发生换将后不询问新角色弃置装备。
 		var selected_generation: int = selected_target.character_generation
 		run_steps([

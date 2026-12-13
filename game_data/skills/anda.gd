@@ -19,6 +19,7 @@ var _used_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id": "anda",
+		"audio":3,
 		"name": "安打",
 		"trigger": "active",
 		"enable": ["phaseUse", "chooseToRespond"],
@@ -105,10 +106,12 @@ func _execute_conversion(material_card_uid: int, target_ids: Array[int]) -> bool
 	var material_card_uids: Array[int] = [material_card_uid]
 	# 技能持有者；仅用于长期语义日志，不直接修改其牌区。
 	var owner: PlayerState = get_owner_skill_player().get_state()
-	if owner == null or not bool(host.call("execute_virtual_card_use", owner_player_id, FIRE_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", VIRTUAL_RULE_OVERRIDES)):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if owner == null or not bool(host.call("execute_virtual_card_use", owner_player_id, FIRE_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", VIRTUAL_RULE_OVERRIDES, {}, declaration)):
 		return false
 	_used_turn_number = host.state.turn_number
-	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":FIRE_SLASH_DEFINITION_ID})
+	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":FIRE_SLASH_DEFINITION_ID}, declaration)
 	observe_identity_behavior(target_ids, {"target_result":-1.5, "damage":true, "respond_shan":true, "nature_damage":true})
 	return true
 

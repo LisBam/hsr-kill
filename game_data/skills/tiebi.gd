@@ -10,6 +10,7 @@ const GRANTED_SKILL_ID: String = "hupo"
 func _init() -> void:
 	super({
 		"id": "tiebi",
+		"audio":2,
 		"name": "铁壁",
 		"trigger": "roundStart",
 		"ui_enabled": false,

@@ -16,6 +16,8 @@ var _used_suits_this_round: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"xianzou",
+		"audio":3,
+		"direct":true,
 		"name":"弦奏",
 		"trigger":["phaseJudgeBegin", "phaseDrawBegin", "phaseUseBegin", "phaseDiscardBegin"],
 		"ui_enabled":false,
@@ -65,6 +67,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	var cost_suit: String = card.suit
 	# 预留所属轮次；嵌套推进新一轮后不擦除新记录。
 	var reserved_round: int = _tracked_round_number
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill()
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.recast_hand_card(owner_player_id, cost_uid),
 		func(sequence: RuleStepSequence) -> void:
@@ -72,7 +76,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 				if _tracked_round_number == reserved_round:
 					_used_suits_this_round.erase(cost_suit)
 				return
-			announce_activation({"card_uid":cost_uid, "suit":cost_suit, "phase_name":phase_name})
+			announce_activation({"card_uid":cost_uid, "suit":cost_suit, "phase_name":phase_name}, presentation)
 			_continue_after_recast({"phase_name":phase_name}),
 	])
 	return true

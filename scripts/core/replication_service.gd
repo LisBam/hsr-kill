@@ -5,6 +5,12 @@ extends RefCounted
 ## 权威对局，复用唯一事件栈、状态及选择协议。
 var _host: MatchController
 
+## 可靠有序通道按局记录最后一条已接收的音频序号，重连重发不会再播旧台词。
+var _last_voice_sequence: int = -1
+
+## 最近的权威播音所属对局，切换房间后不继承。
+var _voice_match_id: String = ""
+
 
 ## 只在控制器创建时绑定，所有按局数据仍使用当前对局的生命周期。
 func _init(host: MatchController) -> void:
@@ -111,7 +117,10 @@ func _on_network_game_event_received(event_type: String, event_payload: Dictiona
 	elif event_type == "equipment_activated":
 		_host.equipment_activated.emit(int(event_payload.get("player_id", -1)), str(event_payload.get("equipment_name", "")), (event_payload.get("context", {}) as Dictionary).duplicate(true))
 	elif event_type == "voice_presentation":
-		_host.voice_presentation_requested.emit((event_payload.get("presentation", {}) as Dictionary).duplicate(true))
+		# 音源和备用牌音在同一包内，去重必须先于任何本机资源探测。
+		var data: Dictionary = event_payload.get("presentation", {})
+		if _accept_voice(data):
+			_host.voice_presentation_requested.emit(data.duplicate(true))
 	elif event_type == "public_card_choice_display":
 		_host.public_card_choice_display_changed.emit((event_payload.get("display", {}) as Dictionary).duplicate(true))
 	elif event_type == "match_finished":
@@ -218,9 +227,30 @@ func _apply_replayed_identity_response(responder_id: int, card_definition_id: St
 	_host.ai_coordinator.observe_card_response(observation_snapshot, responder_id, counter_card_definition, response_subject_definition, response_context, _host.local_human_player_id)
 
 
+## 有序广播使用独立序号。仅对有序号的请求去重，不根据两端加载速度或本机时间判断。
+func _accept_voice(data: Dictionary) -> bool:
+	# 以快照标识排除迟到的上局包。开局首次快照到达前允许先收到已经公开的演出。
+	var match_id: String = str(data.get("match_id", ""))
+	if not match_id.is_empty() and not str(_host._remote_snapshot.get("match_id", "")).is_empty() and match_id != str(_host._remote_snapshot.match_id):
+		return false
+	if match_id != _voice_match_id:
+		_voice_match_id = match_id
+		_last_voice_sequence = -1
+	# 只比较音频自己的序号，允许跳号，不能借用技能或卡牌的事件 ID。
+	var serial: int = int(data.get("sequence", -1))
+	if serial < 0:
+		return not data.is_empty()
+	if serial <= _last_voice_sequence:
+		return false
+	_last_voice_sequence = serial
+	return true
+
+
 ## 清理客户端远端快照；离开房间或房主断开时调用，避免返回主菜单后仍用旧对局数据判断交互。
 func clear_remote_network_state() -> void:
 	_host._remote_snapshot.clear()
+	_last_voice_sequence = -1
+	_voice_match_id = ""
 
 
 ## 房主在正式开局广播或重连补发时主动重发当前状态；不推进阶段、不增加动作序号。
@@ -561,7 +591,12 @@ func _replicate_card_animation_reset_event(card_uid: int) -> void:
 ## 广播已经实际发动的技能提示；上下文必须保持可序列化，只供目标线与中央提示消费。
 func _replicate_skill_activated_event(player_id: int, skill_name: String, context: Dictionary) -> void:
 	if _host.network_gateway != null and _host.network_gateway.is_lan_host() and _host.network_gateway.is_lan_match_active():
-		_host.network_gateway.broadcast_game_event("skill_activated", {"player_id":player_id, "skill_name":skill_name, "context":context.duplicate(true)})
+		# 只复制桌面绘制所需的公开字段，费用牌、私有选择和规则结果留在权威端。
+		var public_context: Dictionary = {}
+		for key: String in ["activation_id", "target_id", "target_ids", "recipient_id", "slash_user_id"]:
+			if context.has(key):
+				public_context[key] = context[key]
+		_host.network_gateway.broadcast_game_event("skill_activated", {"player_id":player_id, "skill_name":skill_name, "context":public_context.duplicate(true)})
 
 
 ## 广播技能目标指示器请求；只发送来源与目标稳定ID，客户端自行解析座位锚点与绘制样式。

@@ -46,6 +46,7 @@ var _used_this_turn: bool = false
 func _init() -> void:
 	super({
 		"id":"shanqing",
+		"audio":2,
 		"name":"山倾",
 		"trigger":"active",
 		"enable":["phaseUse"],
@@ -155,10 +156,12 @@ func _execute_shanqing(material_uids: Array[int], target_ids: Array[int]) -> boo
 		return false
 	# 逻辑牌扩展存储；后续 useCard、目标与 damageSource 时机只读取该纯数据快照。
 	var virtual_storage: Dictionary = {"source_skill_id":get_id(), "suits":suits.duplicate()}
-	if not bool(host.call("execute_virtual_card_use", owner_player_id, SLASH_DEFINITION_ID, material_uids, target_ids, "", rule_overrides, virtual_storage)):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_virtual_card_use", owner_player_id, SLASH_DEFINITION_ID, material_uids, target_ids, "", rule_overrides, virtual_storage, declaration)):
 		return false
 	_used_this_turn = true
-	announce_activation({"material_card_uids":material_uids.duplicate(), "target_ids":target_ids.duplicate(), "suits":suits.duplicate(), "virtual_card_id":SLASH_DEFINITION_ID})
+	announce_activation({"material_card_uids":material_uids.duplicate(), "target_ids":target_ids.duplicate(), "suits":suits.duplicate(), "virtual_card_id":SLASH_DEFINITION_ID}, declaration)
 	observe_identity_behavior(target_ids, {"target_result":AI_IDENTITY_TARGET_RESULT, "damage":true, "respond_shan":true})
 	return true
 

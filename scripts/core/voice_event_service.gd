@@ -11,28 +11,34 @@ func _init(host: MatchController) -> void:
 	_host = host
 
 
-## 请求播放一次技能发动语音。
-## 本端口是内容层显式调用与核心统一出口的共同入口：技能源码可在效果代码中调用它自定义播放时机。
-## 同一次发动内的重复请求会被去重表拦截，因此显式调用不会与默认触发重复发声。
-func request_skill_voice(player_id: int, skill_id: String) -> void:
+## 只把已经公开的身份与素材策略交给播放器。显式音频相当于 trySkillAudio(..., true)。
+## 转化牌将备用牌音嵌在同一次请求中，各客户端独立判断是否缺素材，不额外广播播放事件。
+func request_skill_voice(player_id: int, skill_id: String, metadata: Dictionary, activation_id: int, owner_player_id: int, fallback_card: Dictionary = {}) -> bool:
 	if _host.state == null or _host.state.game_over or skill_id.is_empty():
-		return
-	# 去重键；技能以当前规则事件为令牌，同一次发动链路只允许请求一次语音。
-	var dedup_key: String = "%s|%d|%s|%d|%s" % [_host.VOICE_KIND_SKILL, player_id, skill_id, _host.state.current_event_id, ""]
-	if _is_duplicate_voice_request(dedup_key):
-		return
-	# 发动者武将ID；用于优先命中角色专属配音，同一技能被不同角色拥有时音色随之变化。
-	var character_id: String = _resolve_player_character_id(player_id)
-	# 只读表现负载；只包含已公开数据，可安全序列化并随联机表现事件广播。
+		return false
+	# 音频配置支持开关、正整数条数及其他技能的资源名。没有配置时仍按自身 ID 寻找普通技能语音。
+	var audio: Variant = metadata.get("audio", true)
+	if not audio or (bool(metadata.get("global_skill", false)) and not bool(metadata.get("forceaudio", false))):
+		return false
+	# 发动者负责日志与提示。持有者在请求瞬间提供音色，换将、网络延迟和回放都不再重新查人。
 	var presentation_data: Dictionary = {
-		"kind": _host.VOICE_KIND_SKILL,
-		"player_id": player_id,
-		"skill_id": skill_id,
-		"character_id": character_id,
-		"sequence": _host._voice_presentation_sequence,
+		"kind":_host.VOICE_KIND_SKILL, "player_id":player_id, "skill_id":skill_id,
+		"owner_player_id":owner_player_id, "character_id":_resolve_player_character_id(owner_player_id), "activation_id":activation_id,
+		"audio_source":str(audio) if audio is String else skill_id,
+		"audio_count":maxi(0, int(audio)) if audio is int or audio is float else 0,
 	}
+	if not fallback_card.is_empty():
+		presentation_data["fallback_card"] = fallback_card.duplicate(true)
+	_publish(presentation_data)
+	return true
+
+
+## 同一局的表现序号随可靠通道发送。规则、资源路径与播放结果不进入网络协议。
+func _publish(data: Dictionary) -> void:
+	data["match_id"] = _host.state.match_id
+	data["sequence"] = _host._voice_presentation_sequence
 	_host._voice_presentation_sequence += 1
-	_host.voice_presentation_requested.emit(presentation_data)
+	_host.voice_presentation_requested.emit(data)
 
 
 ## 请求播放一次卡牌使用或打出语音。
@@ -41,14 +47,23 @@ func request_skill_voice(player_id: int, skill_id: String) -> void:
 func request_card_voice(player_id: int, card_definition_id: String, play_mode: String) -> void:
 	if _host.state == null or _host.state.game_over or card_definition_id.is_empty():
 		return
-	# 卡牌定义；同时提供两套牌名，音频层据当前卡名显示模式选择并回退另一体系。
-	var card_definition: Dictionary = GameDatabase.get_card(card_definition_id)
-	if card_definition.is_empty():
+	# 牌名、性别与使用方式在正式出牌时取值，独立技能语音不能带上其他牌的回退。
+	var presentation_data: Dictionary = card_payload(player_id, card_definition_id, play_mode)
+	if presentation_data.is_empty():
 		return
 	# 去重键；卡牌以当前规则事件与动作模式为令牌，同一张牌的使用与打出各自只请求一次。
 	var dedup_key: String = "%s|%d|%s|%d|%s" % [_host.VOICE_KIND_CARD, player_id, card_definition_id, _host.state.current_event_id, play_mode]
 	if _is_duplicate_voice_request(dedup_key):
 		return
+	_publish(presentation_data)
+
+
+## 生成只读的卡牌语音参数，不分配序号或占用去重键。转化技可把它作为同一请求的备用音源。
+func card_payload(player_id: int, card_definition_id: String, play_mode: String) -> Dictionary:
+	# 只使用公开定义，不能向客户端传递手牌材料。
+	var card_definition: Dictionary = GameDatabase.get_card(card_definition_id)
+	if card_definition.is_empty():
+		return {}
 	# 两套牌名；音频层按当前卡名模式优先取用，缺失时回退另一体系。
 	var card_names: Dictionary = {
 		"custom": str(card_definition.get("custom_name", "")),
@@ -57,17 +72,14 @@ func request_card_voice(player_id: int, card_definition_id: String, play_mode: S
 	# 使用者性别；音频层据此优先选用 male/female 子目录中的专属配音，未选将或未知性别时跳过该层。
 	var gender: String = _host.get_player_gender(player_id)
 	# 只读表现负载；不包含手牌归属、身份或随机种子等任何隐藏信息。
-	var presentation_data: Dictionary = {
+	return {
 		"kind": _host.VOICE_KIND_CARD,
 		"player_id": player_id,
 		"card_definition_id": card_definition_id,
 		"card_names": card_names,
 		"gender": gender,
 		"play_mode": play_mode,
-		"sequence": _host._voice_presentation_sequence,
 	}
-	_host._voice_presentation_sequence += 1
-	_host.voice_presentation_requested.emit(presentation_data)
 
 
 ## 请求播放一次全局效果音。
@@ -85,10 +97,8 @@ func request_effect_voice(player_id: int, effect_id: String) -> void:
 		"kind": _host.VOICE_KIND_EFFECT,
 		"player_id": player_id,
 		"effect_id": effect_id,
-		"sequence": _host._voice_presentation_sequence,
 	}
-	_host._voice_presentation_sequence += 1
-	_host.voice_presentation_requested.emit(presentation_data)
+	_publish(presentation_data)
 
 
 ## 请求播放一次武将阵亡语音。
@@ -114,10 +124,8 @@ func request_die_voice(player_id: int, character_id: String = "") -> void:
 		"kind": _host.VOICE_KIND_DIE,
 		"player_id": player_id,
 		"character_id": resolved_character_id,
-		"sequence": _host._voice_presentation_sequence,
 	}
-	_host._voice_presentation_sequence += 1
-	_host.voice_presentation_requested.emit(presentation_data)
+	_publish(presentation_data)
 
 
 ## 推导一次伤害对应的效果音标识；与无名杀的伤害音效命名规则逐项对齐。
@@ -141,18 +149,6 @@ func _resolve_equipment_effect_id(slot: String) -> String:
 	return str(_host.EQUIPMENT_EFFECT_IDS.get(slot, ""))
 
 
-## 技能发动的默认音频触发；内容层已显式播放或声明手动接管时跳过，保证不重复发声。
-func _request_auto_skill_voice(player_id: int, skill_id: String, skill_metadata: Dictionary) -> void:
-	# 内容层声明手动接管的技能不自动发声，由技能文件自行选择播放时机与条件。
-	if str(skill_metadata.get("voice_trigger", "")) == _host.VOICE_TRIGGER_MANUAL:
-		return
-	# 技能实例；用于判断内容层是否已在本次发动过程中显式请求过语音。
-	var skill_instance: SkillDefinition = _host.get_skill_instance(player_id, skill_id)
-	if skill_instance != null and skill_instance.consume_explicit_voice_request(_host.EXPLICIT_VOICE_SUPPRESS_WINDOW_SECONDS):
-		return
-	request_skill_voice(player_id, skill_id)
-
-
 ## 返回指定玩家的武将ID；玩家不存在或尚未选将时返回空字符串，音频层据此回退到通用音效。
 func _resolve_player_character_id(player_id: int) -> String:
 	if _host.state == null:
@@ -166,6 +162,7 @@ func _resolve_player_character_id(player_id: int) -> String:
 
 ## 记录并判断一次音频请求是否为重复；重复请求返回 true，由调用方直接丢弃。
 func _is_duplicate_voice_request(dedup_key: String) -> bool:
+	dedup_key = "%s|%s" % [_host.state.match_id, dedup_key]
 	if _host._voice_request_tokens.has(dedup_key):
 		return true
 	# 容量保护；达到上限后清空重建，避免长局中条目无限增长。

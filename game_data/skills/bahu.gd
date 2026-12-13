@@ -7,6 +7,7 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "bahu",
+		"audio":true,
 		"name": "跋扈",
 		"trigger": "phaseZhunbeiBegin",
 		"ui_enabled": false,

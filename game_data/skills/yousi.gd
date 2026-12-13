@@ -109,6 +109,7 @@ const AI_REFUSE_SCORE: float = -100.0
 func _init() -> void:
 	super({
 		"id":"yousi",
+		"audio":3,
 		"name":"游丝",
 		"trigger":"phaseBegin",
 		"lock":false,

@@ -31,6 +31,7 @@ const AI_NO_RESPONSE_MULTIPLIER: float = 1.4
 func _init() -> void:
 	super({
 		"id":"duyi",
+		"audio":2,
 		"name":"独弈",
 		"trigger":"passive/phaseDiscardBegin",
 		"lock":true,
@@ -72,9 +73,11 @@ func _on_discard_phase_begin(_event: RuleEvent) -> void:
 	# 弃置前的手牌总数；保留张数按弃置结果反推，避免依赖弃置端口是否立即改写手牌。
 	var hand_size_before: int = owner.hand.size()
 	var discard_uids: Array[int] = _collect_random_discard_uids(owner)
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	if not discard_uids.is_empty():
 		host.call("discard_selected_hand_cards", owner_player_id, discard_uids)
-	announce_activation({"discarded_count":discard_uids.size(), "kept_count":maxi(hand_size_before - discard_uids.size(), 0)})
+	announce_activation({"discarded_count":discard_uids.size(), "kept_count":maxi(hand_size_before - discard_uids.size(), 0)}, presentation)
 	# 原文顺序：先随机保留与弃置，再跳过该阶段。
 	# 弃置本身可能触发其他技能的嵌套询问；此时必须等嵌套结算结束再跳过，否则会出现阶段提前结束的时序错乱。
 	var continuation: Dictionary = {"kind":CONTINUATION_SKIP}

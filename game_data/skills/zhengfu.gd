@@ -28,6 +28,7 @@ const AI_LATE_TURN_DISTANCE: int = 3
 func _init() -> void:
 	super({
 		"id":"zhengfu",
+		"audio":1,
 		"name":"征服",
 		"trigger":"die",
 		"ui_enabled":false,

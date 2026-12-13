@@ -31,6 +31,7 @@ const AI_INVALID_ACTION_SCORE: float = -100.0
 func _init() -> void:
 	super({
 		"id":"kansha",
+		"audio":2,
 		"name":"堪杀",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -104,12 +105,14 @@ func _execute_discard_section(card_uid: int, expected_section_index: int) -> boo
 		return false
 	# 单张费用UID数组；显式强类型保证动态控制器调用与公开端口签名一致。
 	var selected_uids: Array[int] = [card_uid]
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	host.call("discard_selected_hand_equipment", owner_player_id, selected_uids, func(discarded_count: int) -> void:
 		if discarded_count <= 0:
 			# 弃置数量不符说明费用没有真正支付：必须复位本次发动的归属快照，否则它会被后续无关的完成入口误登记为已用轮回节。
 			cancel_reincarnation_activation()
 			return
-		announce_activation({"section_number":expected_section_index + 1, "round_count":get_reincarnation_round_count(), "discarded_card_uid":card_uid})
+		announce_activation({"section_number":expected_section_index + 1, "round_count":get_reincarnation_round_count(), "discarded_card_uid":card_uid}, presentation)
 		complete_reincarnation_activation()
 	)
 	return true
@@ -119,8 +122,10 @@ func _execute_discard_section(card_uid: int, expected_section_index: int) -> boo
 func _execute_damage_section(target_id: int) -> bool:
 	if not can_activate() or get_reincarnation_section_index() != DAMAGE_SECTION_INDEX or not _get_damage_target_ids().has(target_id) or not begin_reincarnation_activation():
 		return false
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	get_owner_skill_player().damage(DAMAGE_AMOUNT, get_skill_player(target_id))
-	announce_activation({"section_number":DAMAGE_SECTION_INDEX + 1, "round_count":get_reincarnation_round_count(), "target_id":target_id, "target_ids":[target_id], "damage":DAMAGE_AMOUNT})
+	announce_activation({"section_number":DAMAGE_SECTION_INDEX + 1, "round_count":get_reincarnation_round_count(), "target_id":target_id, "target_ids":[target_id], "damage":DAMAGE_AMOUNT}, presentation)
 	observe_identity_behavior([target_id], {"target_result":-1.0, "damage":true})
 	complete_reincarnation_activation()
 	return true

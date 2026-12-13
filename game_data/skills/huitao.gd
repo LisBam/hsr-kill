@@ -19,6 +19,8 @@ const CONFIRM_KIND: String = "huitao_confirm"
 func _init() -> void:
 	super({
 		"id":"huitao",
+		"audio":2,
+		"direct":true,
 		"name":"回涛",
 		"trigger":"reincarnationStart",
 		"ui_enabled":true,
@@ -55,8 +57,10 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	if response.confirmed:
 		# 轮回技持有者；等待期间已经死亡或离场时摸牌端口会安全忽略。
 		var trigger_player_id: int = int(context.get("trigger_player_id", -1))
+		# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+		var presentation: Dictionary = log_skill()
 		host.call("draw", trigger_player_id, DRAW_COUNT)
-		announce_activation({"trigger_player_id":trigger_player_id, "draw_count":DRAW_COUNT})
+		announce_activation({"trigger_player_id":trigger_player_id, "draw_count":DRAW_COUNT}, presentation)
 	return true
 
 

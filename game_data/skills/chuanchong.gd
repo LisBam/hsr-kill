@@ -16,6 +16,7 @@ var _used_current_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"chuanchong",
+		"audio":true,
 		"name":"传冲",
 		"trigger":"active",
 		"enable":["phaseUse"],
@@ -88,10 +89,12 @@ func _execute_conversion(material_uid: int, target_ids: Array[int]) -> bool:
 	if trick_id.is_empty() or validate_virtual_use_for_material(trick_id, material, target_ids) != "":
 		return false
 	var material_uids: Array[int] = [material_uid]
-	if not bool(host.call("execute_virtual_card_use", owner_player_id, trick_id, material_uids, target_ids, "")):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_virtual_card_use", owner_player_id, trick_id, material_uids, target_ids, "", {}, {}, declaration)):
 		return false
 	_used_current_play_phase = true
-	announce_activation({"material_card_uid":material_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":trick_id})
+	announce_activation({"material_card_uid":material_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":trick_id}, declaration)
 	return true
 
 

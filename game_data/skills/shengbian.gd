@@ -46,6 +46,7 @@ const AI_MATCHED_SKILL_MAX_COUNT: int = 3
 func _init() -> void:
 	super({
 		"id":"shengbian",
+		"audio":2,
 		"name":"升变",
 		"trigger":"phaseBegin",
 		"ui_enabled":false,
@@ -91,6 +92,8 @@ func _execute_shengbian(target_id: int) -> bool:
 	var target_mark_count: int = _get_military_merit_count(target_id)
 	# 本次是否清空了全场军功；公开日志与AI评分都按该事实区分两种分支。
 	var reset_field: bool = target_mark_count <= 0
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	if reset_field:
 		_remove_all_field_military_merit()
 	# 清场后目标的剩余军功数；清场分支下目标必然为0，非清场分支下等于原数量。
@@ -100,7 +103,7 @@ func _execute_shengbian(target_id: int) -> bool:
 	if actual_gain > 0:
 		host.call("change_player_mark_count", target_id, MILITARY_MERIT_MARK_ID, actual_gain, _build_military_merit_mark_data())
 	_ensure_derived_skill(target_id)
-	announce_activation({"target_id":target_id, "target_ids":[target_id], "military_merit_before":target_mark_count, "military_merit_gain":actual_gain, "military_merit_after":remaining_count + actual_gain, "reset_field":reset_field})
+	announce_activation({"target_id":target_id, "target_ids":[target_id], "military_merit_before":target_mark_count, "military_merit_gain":actual_gain, "military_merit_after":remaining_count + actual_gain, "reset_field":reset_field}, presentation)
 	return true
 
 

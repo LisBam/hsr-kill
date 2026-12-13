@@ -27,6 +27,7 @@ var _handled_card_uids: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"qihe",
+		"audio":2,
 		"name":"弃和",
 		"trigger":"passive/useCardToTargeted",
 		"lock":true,
@@ -79,6 +80,8 @@ func _on_become_card_target(event: RuleEvent) -> void:
 	_handled_card_uids[card_uid] = true
 	var discarded_uid: int = same_suit_uids[picked_index]
 	# 原文顺序：先随机弃置一张，再令此牌对持有者无效。
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill()
 	# 原文顺序由公共步骤持有，费用取消不留下错误的已处理标记。
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.discard_card_from_hand(owner_player_id, discarded_uid),
@@ -86,7 +89,7 @@ func _on_become_card_target(event: RuleEvent) -> void:
 			if sequence.effect_result == null or sequence.effect_result.count <= 0:
 				_handled_card_uids.erase(card_uid)
 				return
-			announce_activation({"card_uid":card_uid, "card_suit":card_suit, "discarded_card_uid":discarded_uid, "target_id":owner_player_id})
+			announce_activation({"card_uid":card_uid, "card_suit":card_suit, "discarded_card_uid":discarded_uid, "target_id":owner_player_id}, presentation)
 			host.exclude_card_target(card_uid, owner_player_id, get_id()),
 	])
 

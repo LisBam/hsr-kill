@@ -144,15 +144,8 @@ const RESPONSE_PATTERN_ACTION_DEFAULTS: Dictionary = {
 	"jiu":CARD_ACTION_USE,
 }
 
-## 技能显式播放抑制窗口（秒）；内容层在发动过程中调用 play_voice() 后，统一出口在该窗口内不再重复请求。
-## 默认3秒足以覆盖“点技能按钮 → 选择材料与目标 → 确认发动”的完整交互，又能在发动被取消后自然过期。
-const EXPLICIT_VOICE_SUPPRESS_WINDOW_SECONDS: float = 3.0
-
 ## 音频请求去重表容量上限；达到上限后清空重建，避免长局中条目无限增长。
 const VOICE_REQUEST_TOKEN_CAPACITY: int = 512
-
-## 技能元数据手动接管取值；技能声明 voice_trigger 为该值时核心层不再自动触发语音，由技能源码自行决定时机。
-const VOICE_TRIGGER_MANUAL: String = "manual"
 
 ## 牌区转移数据中标识摸牌表现批次的私有键；只存在于瞬时信号副本，绝不写入 CardInstance、存档或回放状态。
 const DRAW_PRESENTATION_BATCH_ID_KEY: String = "_draw_presentation_batch_id"
@@ -446,6 +439,9 @@ var _stall_recovery_service = preload("res://scripts/core/stall_recovery_service
 
 ## 技能对手牌、距离、次数和目标限制的聚合查询。
 var _skill_rule_query_service = preload("res://scripts/core/skill_rule_query_service.gd").new(self)
+
+## 单局技能发动表现和规则确认。每次显式声明有独立的身份，不按当前事件推测是否重复。
+var _skill_activation_service = preload("res://scripts/core/skill_activation_service.gd").new(self)
 
 ## 战斗语音请求、去重和角色身份解析，不持有音频节点。
 var _voice_event_service = preload("res://scripts/core/voice_event_service.gd").new(self)
@@ -6508,11 +6504,24 @@ func _submit_cardless_skill_response_choice(player_id: int, skill_id: String) ->
 	return _submit_card_choice(action)
 
 
-## 请求播放一次技能发动语音。
-## 本端口是内容层显式调用与核心统一出口的共同入口：技能源码可在效果代码中调用它自定义播放时机。
-## 同一次发动内的重复请求会被去重表拦截，因此显式调用不会与默认触发重复发声。
-func request_skill_voice(player_id: int, skill_id: String) -> void:
-	_voice_event_service.request_skill_voice(player_id, skill_id)
+## 单独请求语音，不经过日志、次数、历史或时机发布。返回可由本次正式发动消费的表现凭证。
+func request_skill_voice(player_id: int, skill_id: String) -> Dictionary:
+	return _skill_activation_service.play_audio(player_id, skill_id)
+
+
+## 跨角色发动时由技能实例传入持有者，日志和目标线仍归 player_id。类似无名杀的 logSkill，供需要自己决定公开时机的技能使用。
+func log_skill(player_id: int, skill_id: String, context: Dictionary = {}, owner_player_id: int = -1) -> Dictionary:
+	return _skill_activation_service.present(player_id, skill_id, context, owner_player_id)
+
+
+## 为转化用牌预留同一份表现凭证，不得把候选或从网络收到的字典作为发动来源。
+func reserve_skill_card(player_id: int, key: String, targets: Array[int]) -> Dictionary:
+	return _skill_activation_service.reserve_card(player_id, key, targets)
+
+
+## 同次转化声明只选择一种主音源，允许客户端在技能资源缺失时补播普通牌音。
+func request_card_action_voice(actor_id: int, card_id: String, play_mode: String, skill_key: String = "", allow_card_audio: bool = true, presentation: Dictionary = {}) -> Dictionary:
+	return _skill_activation_service.present_card(actor_id, card_id, play_mode, skill_key, allow_card_audio, presentation)
 
 
 ## 请求播放一次卡牌使用或打出语音。
@@ -6550,11 +6559,6 @@ func _resolve_equipment_effect_id(slot: String) -> String:
 	return _voice_event_service._resolve_equipment_effect_id(slot)
 
 
-## 技能发动的默认音频触发；内容层已显式播放或声明手动接管时跳过，保证不重复发声。
-func _request_auto_skill_voice(player_id: int, skill_id: String, skill_metadata: Dictionary) -> void:
-	_voice_event_service._request_auto_skill_voice(player_id, skill_id, skill_metadata)
-
-
 ## 请求桌面把目标指示器指向指定角色；技能可独立调用，不依赖发动提示与日志。
 ## 与 record_skill_activation 完全解耦：本端口只发布表现信号，不写日志、不发语音、不消耗技能次数，
 ## 也不创建或修改任何规则事件，因此技能可以在效果真正指向新目标的任意时刻调用它。
@@ -6583,59 +6587,8 @@ func show_skill_target_indicator(source_player_id: int, target_player_ids: Array
 
 ## 写入一条实际成立的技能发动记录，并通知对局日志与桌面表现；内容技能只能通过本公开端口调用，不能直接改写历史数组。
 ## 参数接受实例键或技能ID：元数据、语音与日志名一律按技能ID求值，历史条目额外记录 instance_key 供按实例追溯。
-func record_skill_activation(player_id: int, skill_id: String, context: Dictionary = {}) -> void:
-	if state == null or state.game_over:
-		return
-	# 实例键与技能ID；实例键用于按实例追溯，技能ID用于查库取元数据、语音与显示名。
-	var instance_key: String = skill_id
-	var base_skill_id: String = SkillDefinition.base_skill_id_of(skill_id)
-	# 技能元数据；离场技允许存活但离场的持有者记录真实成立的触发，普通技能仍保持在场限制。
-	var skill_metadata: Dictionary = GameDatabase.get_skill(base_skill_id)
-	# 发动者状态；未知或死亡角色不能留下新记录，离场角色仅在技能明确声明离场技时例外。
-	var player: PlayerState = state.get_player(player_id)
-	if player == null or not player.alive or (player.out_of_game and not bool(skill_metadata.get("out_of_game_skill", false))):
-		return
-	# 音频表现：技能实际发动成立时默认请求一次技能语音，覆盖主动技、触发技与领袖技的全部发动路径。
-	# 语音按技能ID查找：同一技能的多份实例共用同一段配音，不因实例序号重复登记音频资源。
-	_request_auto_skill_voice(player_id, base_skill_id, skill_metadata)
-	# 技能名称；缺失时回退稳定 ID，保证日志与动画仍能定位来源。
-	# 当前日志说明：稳定ID只保存在结构化历史中，玩家可见名称缺失时统一显示中文“未知技能”。
-	var skill_name: String = format_skill_log_name(base_skill_id)
-	# 永久历史条目；保存技能、触发事件、回合与内容上下文，供回放和未来统计读取。
-	# skill_id 保持技能ID语义（既有读取方如【冰封】与机制测试都按技能ID比较），instance_key 供按实例追溯。
-	player.skill_history.append({"skill_id":base_skill_id, "instance_key":instance_key, "skill_name":skill_name, "event_id":state.current_event_id, "turn_number":state.turn_number, "context":context.duplicate(true)})
-	# 技能目标日志片段；有目标时追加“，目标为xx”。
-	var skill_target_text: String = format_target_log_names(context.get("target_ids", []) as Array)
-	if skill_target_text.is_empty():
-		skill_target_text = format_target_log_names([context.get("target_id", -1)])
-	if skill_target_text.is_empty():
-		for fallback_key: String in ["recipient_id", "slash_user_id", "restricted_target_ids"]:
-			if fallback_key == "restricted_target_ids":
-				skill_target_text = format_target_log_names(context.get(fallback_key, []) as Array)
-			else:
-				skill_target_text = format_target_log_names([context.get(fallback_key, -1)])
-			if not skill_target_text.is_empty():
-				break
-	if skill_target_text.is_empty():
-		add_log("%s发动了【%s】。" % [format_player_state_log_name(player), skill_name])
-	else:
-		add_log("%s发动了【%s】，目标为%s。" % [format_player_state_log_name(player), skill_name, skill_target_text])
-	# 技能表现上下文副本；目标线等客户端表现只读取已经确认的稳定目标字段，不能持有或改写规则历史原字典。
-	var presentation_context: Dictionary = context.duplicate(true)
-	skill_activated.emit(player_id, skill_name, presentation_context)
-	# 实际发动时机；区别于主动按钮提交时的兼容skillAfter，触发技与选择恢复后的发动同样从本入口统一发布。
-	var skill_instance: SkillDefinition = get_skill_instance(player_id, instance_key)
-	# 实际发动的纯数据时机负载；包含原上下文、重复标记与当次唯一令牌。
-	# skill_id 保持技能ID语义，instance_key 供按实例订阅方区分同名技能的多份实例。
-	var actual_timing_data: Dictionary = {
-		"skill_id":base_skill_id,
-		"instance_key":instance_key,
-		"context":context.duplicate(true),
-		"actual_activation":true,
-		"repeated_activation":bool(context.get("repeated_activation", false)),
-		"activation_repeat_token":skill_instance.get_last_activation_repeat_token() if skill_instance != null else -1,
-	}
-	_emit_rule_timing("skillAfter", player_id, player_id, -1, actual_timing_data)
+func record_skill_activation(player_id: int, skill_id: String, context: Dictionary = {}, presentation: Dictionary = {}, owner_player_id: int = -1) -> bool:
+	return _skill_activation_service.commit(player_id, skill_id, context, presentation, owner_player_id)
 
 
 ## 令指定技能按最近一次实际发动入口额外发动；角色代次与技能ID复核避免换将后的旧请求命中新实例。
@@ -8138,13 +8091,13 @@ func _get_equipment_card_by_definition(player_id: int, definition_id: String) ->
 
 ## 创建一张虚拟牌并使用；单材料转化继承材料花色点数，多材料转化按材料聚合花色与颜色。
 ## 可选规则覆写只表达技能的距离、次数或目标上限修正，材料真实花色与颜色由本入口强制写入并参与最终目标校验。
-func execute_virtual_card_use(actor_id: int, virtual_card_definition_id: String, material_card_uids: Array[int], target_ids: Array[int], log_message: String, rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
-	return _card_use_resolution_service.execute_virtual_card_use(actor_id, virtual_card_definition_id, material_card_uids, target_ids, log_message, rule_overrides, virtual_storage)
+func execute_virtual_card_use(actor_id: int, virtual_card_definition_id: String, material_card_uids: Array[int], target_ids: Array[int], log_message: String, rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}, declaration: Dictionary = {}) -> bool:
+	return _card_use_resolution_service.execute_virtual_card_use(actor_id, virtual_card_definition_id, material_card_uids, target_ids, log_message, rule_overrides, virtual_storage, declaration)
 
 
 ## 使用一张没有实体材料的虚拟牌；用于以体力等非牌资源为费用的“视为使用”技能，virtual_storage可携带连续结算稳定标签。
-func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id: String, target_ids: Array[int], log_message: String = "", rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
-	return _card_use_resolution_service.execute_cardless_virtual_card_use(actor_id, virtual_card_definition_id, target_ids, log_message, rule_overrides, virtual_storage)
+func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id: String, target_ids: Array[int], log_message: String = "", rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}, declaration: Dictionary = {}) -> bool:
+	return _card_use_resolution_service.execute_cardless_virtual_card_use(actor_id, virtual_card_definition_id, target_ids, log_message, rule_overrides, virtual_storage, declaration)
 
 
 ## 把位于摸牌堆或弃牌堆的实体牌作为一次**真实用牌**结算。

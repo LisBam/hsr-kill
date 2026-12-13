@@ -96,11 +96,6 @@ var _last_activation_repeat_token: int = 0
 ## 当前是否正在执行额外发动；true时新记录会标记为重复发动，避免额外发动在同一因果链中反复触发自身。
 var _repeat_activation_in_progress: bool = false
 
-## 内容层显式语音请求的引擎毫秒时间戳；0表示本次发动过程中尚未显式请求语音。
-## 核心层据此判断是否跳过默认自动播放：窗口内跳过，窗口外视为过期，避免“调用了却没真正发动”导致后续永久静音。
-var _explicit_voice_request_msec: int = 0
-
-
 ## 保存技能元数据；元数据只在脚本构造时写入，运行时状态应使用独立成员变量保存。
 func _init(metadata: Dictionary = {}) -> void:
 	_metadata = metadata.duplicate(true)
@@ -246,7 +241,7 @@ func observe_identity_behavior(target_ids: Array[int], ai_profile: Dictionary) -
 
 
 ## 记录一次已经实际成立的技能发动；技能应在确认支付费用、执行锁定效果或完成主动目标选择后调用，避免取消询问写入日志。
-func announce_activation(context: Dictionary = {}) -> void:
+func announce_activation(context: Dictionary = {}, presentation: Dictionary = {}) -> void:
 	if host == null or not host.has_method("record_skill_activation"):
 		return
 	# 永久记录上下文副本；只允许基础可序列化值，不能把技能对象或界面节点交给日志、回放或表现层。
@@ -254,7 +249,8 @@ func announce_activation(context: Dictionary = {}) -> void:
 	_prepare_repeat_descriptor(activation_context)
 	if _repeat_activation_in_progress:
 		activation_context["repeated_activation"] = true
-	host.call("record_skill_activation", owner_player_id, get_instance_key(), activation_context)
+	if not bool(host.call("record_skill_activation", owner_player_id, get_instance_key(), activation_context, presentation, owner_player_id)):
+		return
 	consume_intrinsic_use()
 	# 局内获得技能次数；固有技能会由控制器直接返回true且不写入任何额外状态。
 	# 按实例键消耗：同一技能的多份实例各自持有独立额度，用技能 ID 会让第二份实例顶掉第一份的剩余次数。
@@ -275,7 +271,7 @@ func indicate_targets(target_player_ids: Array[int], source_player_id: int = -1)
 
 
 ## 记录一次由指定角色实际支付费用或执行效果的技能发动；领袖技可用此入口将提示与日志归属到本回合发动者。
-func announce_activation_for_player(activator_player_id: int, context: Dictionary = {}) -> void:
+func announce_activation_for_player(activator_player_id: int, context: Dictionary = {}, presentation: Dictionary = {}) -> void:
 	if host == null or not host.has_method("record_skill_activation"):
 		return
 	# 永久记录上下文副本；指定发动者仍须由控制器复核为存活在场角色，避免技能实例直接写入无效日志。
@@ -283,29 +279,43 @@ func announce_activation_for_player(activator_player_id: int, context: Dictionar
 	_prepare_repeat_descriptor(activation_context)
 	if _repeat_activation_in_progress:
 		activation_context["repeated_activation"] = true
-	host.call("record_skill_activation", activator_player_id, get_instance_key(), activation_context)
+	if not bool(host.call("record_skill_activation", activator_player_id, get_instance_key(), activation_context, presentation, owner_player_id)):
+		return
 	consume_intrinsic_use()
 
 
-## 请求播放本技能本次发动的语音；技能源码可在效果代码中调用它以自定义播放时机。
-## 默认情况下核心统一出口已自动触发，重复调用不会导致重复发声。
-func play_voice() -> void:
+## 转化用牌只预留本次发动的身份。用牌合法后由 useCard 声明统一处理语音与牌音回退。
+func view_as_declaration(target_ids: Array[int]) -> Dictionary:
+	return host.call("reserve_skill_card", owner_player_id, get_instance_key(), target_ids)
+
+
+## 显式公开本技能的名称、日志和语音，可传目标数组或包含 target_id/target_ids 的上下文。
+## 本调用不写入技能历史，不消耗次数。之后需要正式提交时将返回值作为 announce_activation 的第二个参数。
+func log_skill(context: Variant = {}, activator_player_id: int = -1) -> Dictionary:
+	if host == null or not host.has_method("log_skill"):
+		return {}
+	# 指定角色决定提示和目标线来源，声音始终使用本实例持有者。
+	var actor_id: int = owner_player_id if activator_player_id < 0 else activator_player_id
+	# 只接受公开表现参数，不把选择响应或内部技能对象传给客户端。
+	var data: Dictionary = {"target_ids":context} if context is Array else context as Dictionary
+	return host.call("log_skill", actor_id, get_instance_key(), data, owner_player_id)
+
+
+## 手动控制时机的技能可在确认处同步公开并提交，保证发动历史、额度与表现各发生一次。
+func log_skill_and_commit(context: Dictionary = {}, activator_player_id: int = -1) -> void:
+	# 跨角色发动仍使用原先的额度与历史归属。提示跟随实际调用角色，语音跟随技能持有者。
+	var presentation: Dictionary = log_skill(context, activator_player_id)
+	if activator_player_id >= 0:
+		announce_activation_for_player(activator_player_id, context, presentation)
+	else:
+		announce_activation(context, presentation)
+
+
+## 对应 trySkillAudio，独立播放不触发其他规则。可复用指定技能的台词或指定配音武将所在座位。
+func play_skill_audio(skill_id: String = "", player_id: int = -1) -> Dictionary:
 	if host == null or not host.has_method("request_skill_voice"):
-		return
-	# 记录显式请求时间戳；核心层会在抑制窗口内跳过本次自动播放，避免同一动作发出两次配音。
-	_explicit_voice_request_msec = Time.get_ticks_msec()
-	host.call("request_skill_voice", owner_player_id, get_id())
-
-
-## 消费一次显式语音请求标记；距离显式调用未超过给定窗口时返回true，由核心层跳过自动播放。
-## 窗口过期后标记自动失效，避免“调用了却没真正发动”导致后续发动被永久静音。
-func consume_explicit_voice_request(window_seconds: float) -> bool:
-	if _explicit_voice_request_msec <= 0:
-		return false
-	# 距显式请求的毫秒数；无论是否命中窗口标记都会清零，保证每次请求只被消费一次。
-	var elapsed_msec: int = Time.get_ticks_msec() - _explicit_voice_request_msec
-	_explicit_voice_request_msec = 0
-	return elapsed_msec >= 0 and elapsed_msec <= int(window_seconds * 1000.0)
+		return {}
+	return host.call("request_skill_voice", owner_player_id if player_id < 0 else player_id, get_instance_key() if skill_id.is_empty() else skill_id)
 
 
 ## 返回限定技或觉醒技是否仍有固有发动额度；普通技能始终返回true。
@@ -941,6 +951,11 @@ func is_cardless_response_cost_satisfied(cost: RefCounted) -> bool:
 ## 可插入的费用使用begin_cardless_response_cost，activate仅做响应声明；此通知不重复支付费用。
 func on_cardless_response_consumed(_response_pattern: String, _virtual_definition_id: String) -> void:
 	pass
+
+
+## 无材料响应可追加已支付费用等事实，不能在消费回调内再次登记发动。
+func cardless_response_facts() -> Dictionary:
+	return {}
 
 
 ## 恢复由控制器完整执行的额外阶段；上下文只包含稳定玩家、技能与阶段来源数据，不持有运行时对象。

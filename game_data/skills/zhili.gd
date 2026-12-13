@@ -35,6 +35,7 @@ var _pending_hp_cost_card_uids: Array[int] = []
 func _init() -> void:
 	super({
 		"id":"zhili",
+		"audio":4,
 		"name":"支离",
 		"lock":true,
 		"ui_enabled":false,
@@ -135,8 +136,10 @@ func _on_starring_slash_damage(event: RuleEvent) -> void:
 	if int(event.data.get("amount", 0)) <= 0:
 		return
 	# 回复主体是主演本人；由权威端口统一处理回复上限与回复事件。
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	host.call("recover", damage_source_id, damage_source_id, STARRING_RECOVER_AMOUNT, get_id())
-	announce_activation({"starring_player_id":damage_source_id, "recover_amount":STARRING_RECOVER_AMOUNT})
+	announce_activation({"starring_player_id":damage_source_id, "recover_amount":STARRING_RECOVER_AMOUNT}, presentation)
 
 
 ## 任意角色死亡后清理指向该角色的待结算标记；死亡角色的【杀】不会再结算完毕。

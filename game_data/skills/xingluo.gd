@@ -19,6 +19,7 @@ var _used_current_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"xingluo",
+		"audio":5,
 		"name":"星落",
 		"trigger":"active",
 		"enable":["phaseUse"],
@@ -101,7 +102,7 @@ func _begin_recast_sequence(other_target_ids: Array[int]) -> bool:
 			return false
 		ordered_player_ids.append(target_id)
 	_used_current_play_phase = true
-	_request_recast_at_index({"kind":"xingluo_recast", "player_ids":ordered_player_ids, "player_index":0, "all_trick":true, "all_red":true, "recast_count":0})
+	_request_recast_at_index({"activation_presentation":log_skill(ordered_player_ids), "kind":"xingluo_recast", "player_ids":ordered_player_ids, "player_index":0, "all_trick":true, "all_red":true, "recast_count":0})
 	return true
 
 
@@ -189,7 +190,7 @@ func _finish_recast_sequence(context: Dictionary) -> void:
 		draw_count += ALL_TRICK_DRAW_COUNT
 	if int(context.get("recast_count", 0)) > 0 and bool(context.get("all_red", false)):
 		draw_count += ALL_RED_DRAW_COUNT
-	announce_activation({"target_ids":_int_values(context.get("player_ids", []) as Array), "recast_count":int(context.get("recast_count", 0)), "draw_count":draw_count})
+	announce_activation({"target_ids":_int_values(context.get("player_ids", []) as Array), "recast_count":int(context.get("recast_count", 0)), "draw_count":draw_count}, context.get("activation_presentation", {}))
 	if draw_count > 0:
 		host.call("draw", owner_player_id, draw_count)
 	# 序列可能结束在流程间隔回调中，此时没有选择提交栈去自动恢复出牌窗口，需显式重新开放。

@@ -10,6 +10,7 @@ var _waiting_owner_turn_end: bool = false
 func _init() -> void:
 	super({
 		"id":"yingchu",
+		"audio":2,
 		"name":"影出",
 		"trigger":"phaseEnd",
 		"ui_enabled":false,
@@ -36,10 +37,12 @@ func _on_phase_end(event: RuleEvent) -> void:
 	var previous_player: PlayerState = host.state.get_previous_alive_player(owner_player_id)
 	if previous_player == null or previous_player.player_id != event.player_id:
 		return
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	if not bool(host.call("restore_player_to_game", owner_player_id, get_id())):
 		return
 	_waiting_owner_turn_end = true
-	announce_activation({"previous_player_id":event.player_id, "returned":true})
+	announce_activation({"previous_player_id":event.player_id, "returned":true}, presentation)
 
 
 ## 貊泽由影出返场后的自身回合完整结束或中断时再次离场；其他角色的phaseAfter不会消费等待标记。

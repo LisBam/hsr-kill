@@ -19,6 +19,7 @@ const REMOVED_ALLY_IDS_STATE_KEY: String = "baie_removed_ally_ids"
 func _init() -> void:
 	super({
 		"id":"lunhui",
+		"audio":2,
 		"name":"轮回",
 		"trigger":"phaseAfter",
 		"ui_enabled":false,

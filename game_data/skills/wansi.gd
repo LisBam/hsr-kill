@@ -41,6 +41,7 @@ var _pending_turn_player_id: int = NO_PENDING_TURN
 func _init() -> void:
 	super({
 		"id":"wansi",
+		"audio":2,
 		"name":"万死",
 		"ui_enabled":false,
 		"description":"每回合限一次，当你受到伤害后，若你的体力值为1，你可于本回合结束后成为“主演”并执行一个额外的回合。",

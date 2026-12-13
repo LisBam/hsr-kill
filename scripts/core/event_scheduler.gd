@@ -760,6 +760,17 @@ func get_current_branch_event_id() -> int:
 	return event.event_id
 
 
+## 只检查当前内容所在的活动父链。其他等待中的同类事件不能成为本次响应的来源。
+func has_active_ancestor(event_name: String) -> bool:
+	# 从当前事件开始逐层读取，避免为查询名称复制整棵事件上下文。
+	var event: GameEvent = _events.get(get_current_event_id()) as GameEvent
+	while event != null:
+		if event.name == event_name:
+			return true
+		event = _events.get(event.parent_id) as GameEvent
+	return false
+
+
 ## 返回当前可变事件仅供调度器内部和调试器使用；普通规则模块应读取 get_event_snapshot。
 func get_current_event() -> GameEvent:
 	return _events.get(get_current_event_id()) as GameEvent

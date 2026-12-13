@@ -316,6 +316,12 @@ func _run_table_replay_flow() -> void:
 	if (animation_layer.get("_line_presentations") as Dictionary).size() < 1 or main_instance.get_node_or_null("SkillActivation_%d" % first_player_id) == null:
 		_fail(null, "replay_presentation_activation")
 		return
+	# 重演只消费公开音源。使用录制时的持有者音色，确认旧对局的音效不会掩盖本步骤。
+	AudioService._voice_player.stop_all()
+	main_instance.call("_on_replay_presentation_step", {"e":"voice", "data":{"kind":"skill", "skill_id":"xinji", "audio_source":"xinji", "player_id":1, "owner_player_id":0, "character_id":"baie"}})
+	if AudioService._voice_player._started_msec.size() != 1 or table_recorder.is_recording():
+		_fail(null, "replay_voice_must_play_once_without_rerecord")
+		return
 	# 重演卡牌使用表现；完整表现数据经正式入口复刻中央飞牌与目标线，动画层新增一张展示牌面与一条线。
 	if GameDatabase.get_card("sha").is_empty():
 		_fail(null, "replay_presentation_card_definition")

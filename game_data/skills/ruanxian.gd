@@ -57,6 +57,7 @@ const AI_INVALID_CHOICE_SCORE: float = -10.0
 func _init() -> void:
 	super({
 		"id": RUANXIAN_SKILL_ID,
+		"audio":2,
 		"name": "阮弦",
 		"trigger": "phaseEnd",
 		"ui_enabled": false,
@@ -193,6 +194,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	var cost_suit: String = cost_card.suit
 	# 原费用牌名；移牌清理临时视为后仍按发动时牌面记录。
 	var cost_definition_id: String = cost_card.definition_id
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.recast_hand_card(owner_player_id, cost_uid),
 		func(sequence: RuleStepSequence) -> void:
@@ -200,7 +203,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 				sequence.finish()
 				return
 			_mark_used_suit(cost_suit)
-			announce_activation({"recast_definition_id":cost_definition_id, "recast_suit":cost_suit, "beneficiary_ids":_get_other_meizhan_holder_ids()}),
+			announce_activation({"recast_definition_id":cost_definition_id, "recast_suit":cost_suit, "beneficiary_ids":_get_other_meizhan_holder_ids()}, presentation),
 		func(_sequence: RuleStepSequence) -> void: _resolve_beneficiary_draw(),
 	])
 	return true

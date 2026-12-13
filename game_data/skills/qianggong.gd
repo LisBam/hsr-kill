@@ -10,6 +10,7 @@ const IDENTITY_TARGET_RESULT: float = -0.8
 func _init() -> void:
 	super({
 		"id":"qianggong",
+		"audio":1,
 		"name":"强攻",
 		"trigger":"useCardToTargeted",
 		"ui_enabled":false,
@@ -53,11 +54,13 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		var parent_card_uid: int = int(context.get("card_uid", -1))
 		# 原目标身份；不通过可变目标游标推测下一名角色。
 		var target_id: int = int(context.get("target_id", -1))
+		# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+		var presentation: Dictionary = log_skill({"target_id":target_id})
 		if is_weapon or cost_color == "red":
 			host.call("add_card_direct_hit_target", parent_card_uid, target_id, get_id())
 		if is_weapon or cost_color == "black":
 			host.call("add_card_target_damage_bonus", parent_card_uid, target_id, 1, get_id())
-		announce_activation({"card_uid":parent_card_uid, "target_id":target_id, "cost_card_uid":cost_card.uid, "direct_hit":is_weapon or cost_color == "red", "damage_bonus":1 if is_weapon or cost_color == "black" else 0})
+		announce_activation({"card_uid":parent_card_uid, "target_id":target_id, "cost_card_uid":cost_card.uid, "direct_hit":is_weapon or cost_color == "red", "damage_bonus":1 if is_weapon or cost_color == "black" else 0}, presentation)
 		observe_identity_behavior([target_id], {"target_result":IDENTITY_TARGET_RESULT, "damage":is_weapon or cost_color == "black", "respond_shan":not (is_weapon or cost_color == "red")})
 	)
 	return true

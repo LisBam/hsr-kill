@@ -10,6 +10,7 @@ const RECOVER_AMOUNT: int = 1
 func _init() -> void:
 	super({
 		"id": "huanyang",
+		"audio":2,
 		"name": "还阳",
 		"trigger": "damageBegin4",
 		"ui_enabled": false,
@@ -39,9 +40,11 @@ func _on_owner_damage_source(event: RuleEvent) -> void:
 	for damage_point_index: int in range(damage_point_count):
 		# 当前伤害点回复前体力；公开回复端口没有返回值，通过前后状态差确认是否产生实际回复。
 		var previous_hp: int = owner.hp
+		# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+		var presentation: Dictionary = log_skill() if previous_hp < owner.max_hp else {}
 		host.call("recover", owner_player_id, owner_player_id, RECOVER_AMOUNT, get_id())
 		if owner.hp > previous_hp:
-			announce_activation({"damage_target_id":event.target_id, "recover":RECOVER_AMOUNT, "damage_point_index":damage_point_index + 1, "damage_total_amount":damage_point_count})
+			announce_activation({"damage_target_id":event.target_id, "recover":RECOVER_AMOUNT, "damage_point_index":damage_point_index + 1, "damage_total_amount":damage_point_count}, presentation)
 
 
 ## 修正伤害牌AI：受伤时按统一1点体力收益优先攻击距离1以内目标，并允许在安全体力下利用属性连环对自己造成可回复伤害。

@@ -61,6 +61,8 @@ var _used_suits: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"yaota",
+		"audio":2,
+		"direct":true,
 		"name":"咬它",
 		"trigger":"phaseBefore",
 		"ui_enabled":false,
@@ -109,7 +111,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		if discarded_count <= 0:
 			_used_suits.erase(cost_card.suit)
 			return
-		announce_activation({"card_uid":cost_card.uid, "suit":cost_card.suit, "target_id":target_id})
+		log_skill_and_commit({"card_uid":cost_card.uid, "suit":cost_card.suit, "target_id":target_id})
 		_dispatch_yaota_effect(target_id)
 	)
 	return true

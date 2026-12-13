@@ -22,6 +22,8 @@ const AI_DEFAULT_CARD_VALUE: float = 1.0
 func _init() -> void:
 	super({
 		"id":"xifa",
+		"audio":2,
+		"direct":true,
 		"name":"戏法",
 		"trigger":"judgeBefore",
 		"ui_enabled":false,
@@ -73,7 +75,7 @@ func _begin_arrangement(context: Dictionary) -> void:
 	var candidates: Array[Dictionary] = host.call("get_top_draw_card_candidates", owner_player_id, VIEW_CARD_COUNT) as Array[Dictionary]
 	if candidates.is_empty():
 		return
-	announce_activation({"judgment_player_id":int(context.get("judgment_player_id", -1)), "view_count":candidates.size()})
+	log_skill_and_commit({"judgment_player_id":int(context.get("judgment_player_id", -1)), "view_count":candidates.size()})
 	# AI排序计划；人类界面可完全忽略该建议并自由拖动两行顺序。
 	var ai_plan: Dictionary = _build_ai_arrangement(candidates, context.get("judgment_ai_context", {}) as Dictionary, int(context.get("judgment_player_id", -1)))
 	request_pile_arrangement("戏法", "请将观看到的牌以任意顺序放回牌堆顶与牌堆底", candidates, {

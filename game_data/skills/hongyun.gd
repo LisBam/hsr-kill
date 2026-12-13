@@ -42,6 +42,7 @@ var _used_this_round: bool = false
 func _init() -> void:
 	super({
 		"id":"hongyun",
+		"audio":2,
 		"name":"鸿运",
 		"trigger":"phaseBefore",
 		"ui_enabled":false,

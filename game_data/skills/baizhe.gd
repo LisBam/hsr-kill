@@ -40,6 +40,7 @@ var _gains_this_turn: int = 0
 func _init() -> void:
 	super({
 		"id":"baizhe",
+		"audio":3,
 		"name":"百折",
 		"trigger":"active/damagePointAfter",
 		"enable":"phaseUse",
@@ -62,6 +63,8 @@ func _on_damage_point_after(event: RuleEvent) -> void:
 	_reset_gain_count_if_needed()
 	if _gains_this_turn >= GAIN_LIMIT_PER_TURN:
 		return
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	# 修改后的“斗志”数量；统一标记端口负责公开快照、上限与界面刷新。
 	var changed_count: int = int(host.call("change_player_mark_count", owner_player_id, DOUZHI_MARK_ID, 1, _build_douzhi_mark_data()))
 	if changed_count <= 0:
@@ -72,7 +75,7 @@ func _on_damage_point_after(event: RuleEvent) -> void:
 		"mark_count":changed_count,
 		"damage_point_index":int(event.data.get("damage_point_index", 1)),
 		"damage_total_amount":int(event.data.get("damage_total_amount", 1)),
-	})
+	}, presentation)
 
 
 ## 判断当前出牌阶段是否至少拥有2枚“斗志”且存在一个合法【决斗】目标。
@@ -115,8 +118,10 @@ func _execute_duel(target_ids: Array[int]) -> bool:
 		return false
 	# 支付后标记数量；先支付再建立牌事件，避免响应与伤害时机看到尚未消费的旧资源。
 	var remaining_count: int = int(host.call("change_player_mark_count", owner_player_id, DOUZHI_MARK_ID, -DUEL_MARK_COST))
-	if bool(host.call("execute_cardless_virtual_card_use", owner_player_id, DUEL_DEFINITION_ID, target_ids, "")):
-		announce_activation({"target_ids":target_ids.duplicate(), "mark_cost":DUEL_MARK_COST, "remaining_mark_count":remaining_count, "virtual_card_id":DUEL_DEFINITION_ID})
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if bool(host.call("execute_cardless_virtual_card_use", owner_player_id, DUEL_DEFINITION_ID, target_ids, "", {}, {}, declaration)):
+		announce_activation({"target_ids":target_ids.duplicate(), "mark_cost":DUEL_MARK_COST, "remaining_mark_count":remaining_count, "virtual_card_id":DUEL_DEFINITION_ID}, declaration)
 		observe_identity_behavior(target_ids, {"target_result":AI_DUEL_TARGET_RESULT, "damage":true, "respond_sha":true})
 		return true
 	host.call("change_player_mark_count", owner_player_id, DOUZHI_MARK_ID, DUEL_MARK_COST, _build_douzhi_mark_data())

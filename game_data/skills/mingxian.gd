@@ -25,6 +25,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"mingxian",
+		"audio":3,
 		"name":"鸣弦",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -92,6 +93,8 @@ func _execute_mingxian(target_ids: Array[int]) -> bool:
 			return false
 		unique_target_ids[target_id] = true
 	_used_this_play_phase = true
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_ids":target_ids.duplicate()})
 	# 成功获得牌的目标ID；移动被其他规则取消时不会把未获得者写入发动收益记录。
 	var gained_target_ids: Array[int] = []
 	# 成功获得并被标记的实体UID；公开技能日志可据此关联移牌与后续离手清理。
@@ -130,7 +133,7 @@ func _execute_mingxian(target_ids: Array[int]) -> bool:
 				gained_card_uids.append(gained_card_uid)
 		)
 	steps.append(func(_sequence: RuleStepSequence) -> void:
-		announce_activation({"target_ids":target_ids.duplicate(), "gained_target_ids":gained_target_ids, "gained_card_uids":gained_card_uids, "hand_mark_tag":HAND_MARK_TAG_LABEL})
+		announce_activation({"target_ids":target_ids.duplicate(), "gained_target_ids":gained_target_ids, "gained_card_uids":gained_card_uids, "hand_mark_tag":HAND_MARK_TAG_LABEL}, presentation)
 		observe_identity_behavior(gained_target_ids, {"target_result":AI_SLASH_GAIN_VALUE})
 	)
 	return run_steps(steps) >= 0

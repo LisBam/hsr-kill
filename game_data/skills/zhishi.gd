@@ -7,6 +7,8 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id":"zhishi",
+		"audio":2,
+		"direct":true,
 		"name":"智识",
 		"trigger":"useCard",
 		"ui_enabled":false,
@@ -34,7 +36,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	if str(context.get("kind", "")) != "zhishi_confirm" or response == null:
 		return false
 	if response.confirmed:
-		announce_activation({"card_uid":int(context.get("card_uid", -1))})
+		log_skill_and_commit({"card_uid":int(context.get("card_uid", -1))})
 		host.call("draw", owner_player_id, 1)
 	return true
 

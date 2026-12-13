@@ -23,6 +23,7 @@ const AI_LETHAL_SELF_HARM_PENALTY: float = 30.0
 func _init() -> void:
 	super({
 		"id":"tiancai",
+		"audio":3,
 		"name":"天裁",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -134,13 +135,13 @@ func _execute_fire_attack_section(section_index: int, round_count: int, target_i
 		for _attack_index: int in range(_get_repeated_fire_attack_count(round_count)):
 			entries.append(_build_fire_attack_entry(target_ids[0]))
 	# 完成上下文；目标副本供公开发动日志与轮回推进使用。
-	var completion_context: Dictionary = {"section_index":section_index, "round_count":round_count, "target_ids":target_ids.duplicate(), "fire_attack_count":entries.size()}
+	var completion_context: Dictionary = {"activation_presentation":log_skill(target_ids), "section_index":section_index, "round_count":round_count, "target_ids":target_ids.duplicate(), "fire_attack_count":entries.size()}
 	return start_cardless_virtual_card_sequence(entries, completion_context)
 
 
 ## 连续火攻全部结束或后续目标失效被跳过时，记录整次技能并推进轮回节。
 func on_virtual_card_sequence_completed(context: Dictionary) -> void:
-	announce_activation({"section_number":int(context.get("section_index", 0)) + 1, "round_count":int(context.get("round_count", 1)), "target_ids":(context.get("target_ids", []) as Array).duplicate(), "fire_attack_count":int(context.get("fire_attack_count", 0))})
+	announce_activation({"section_number":int(context.get("section_index", 0)) + 1, "round_count":int(context.get("round_count", 1)), "target_ids":(context.get("target_ids", []) as Array).duplicate(), "fire_attack_count":int(context.get("fire_attack_count", 0))}, context.get("activation_presentation", {}))
 	complete_reincarnation_activation()
 
 

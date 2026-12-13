@@ -19,6 +19,7 @@ var _used_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id": "linghang",
+		"audio":2,
 		"name": "领航",
 		"trigger": "linkAfter",
 		"ui_enabled": false,

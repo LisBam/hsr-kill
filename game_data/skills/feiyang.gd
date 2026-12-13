@@ -7,6 +7,7 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "feiyang",
+		"audio":true,
 		"name": "飞扬",
 		"trigger": "phaseJudgeBegin",
 		"ui_enabled": false,
@@ -57,18 +58,20 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		host.call("discard_selected_hand_cards", owner_player_id, response.card_ids, func(discarded_count: int) -> void:
 			if discarded_count < 2:
 				return
+			# 费用支付通过后立即公开，判定牌选择不会再次发动。
+			var presentation: Dictionary = log_skill()
 			# 判定区候选；只读当前持有者判定区实体，UID 作为唯一选择边界。
 			var judgment_candidates: Array[Dictionary] = host.call("get_judgment_candidates", owner_player_id, owner_player_id) as Array[Dictionary]
 			if judgment_candidates.is_empty():
-				announce_activation({"hand_card_uids":response.card_ids.duplicate()})
+				announce_activation({"hand_card_uids":response.card_ids.duplicate()}, presentation)
 				return
-			request_card_selection("飞扬", "请弃置判定区内的一张牌", judgment_candidates, 1, 1, false, {"kind":"feiyang_discard_judgment", "hand_card_uids":response.card_ids.duplicate()})
+			request_card_selection("飞扬", "请弃置判定区内的一张牌", judgment_candidates, 1, 1, false, {"activation_presentation":presentation, "kind":"feiyang_discard_judgment", "hand_card_uids":response.card_ids.duplicate()})
 		)
 		return true
 	if choice_kind == "feiyang_discard_judgment":
 		if response != null and not response.card_ids.is_empty():
 			host.call("discard_selected_judgment_card", owner_player_id, response.card_ids[0])
-			announce_activation({"hand_card_uids":context.get("hand_card_uids", []), "judgment_card_uid":response.card_ids[0]})
+			announce_activation({"hand_card_uids":context.get("hand_card_uids", []), "judgment_card_uid":response.card_ids[0]}, context.get("activation_presentation", {}))
 		return true
 	return false
 

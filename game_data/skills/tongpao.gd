@@ -74,6 +74,7 @@ const AI_CARD_SEMANTICS_DISCARD_TARGET: String = "discard_target"
 func _init() -> void:
 	super({
 		"id":"tongpao",
+		"audio":6,
 		"name":"同袍",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -167,8 +168,10 @@ func _execute_self_damage_section() -> bool:
 		return false
 	# 持有者技能端口；伤害与受击对象都是本人。
 	var owner_player: SkillPlayer = get_owner_skill_player()
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":owner_player_id})
 	owner_player.damage(SELF_DAMAGE_AMOUNT, owner_player)
-	announce_activation({"section_number":DAMAGE_SELF_SECTION_INDEX + 1, "round_count":get_reincarnation_round_count(), "target_id":owner_player_id, "damage":SELF_DAMAGE_AMOUNT})
+	announce_activation({"section_number":DAMAGE_SELF_SECTION_INDEX + 1, "round_count":get_reincarnation_round_count(), "target_id":owner_player_id, "damage":SELF_DAMAGE_AMOUNT}, presentation)
 	complete_reincarnation_activation()
 	return true
 
@@ -178,12 +181,14 @@ func _execute_shield_section(target_id: int) -> bool:
 	if not can_activate() or get_reincarnation_section_index() != SHIELD_SECTION_INDEX or not _get_shield_target_ids().has(target_id) or not begin_reincarnation_activation():
 		return false
 	# 实际获得量；护盾上限或免疫规则可能使其低于请求值，但本节仍然照常完成。
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = get_skill_player(target_id).shield(SHIELD_AMOUNT, get_owner_skill_player()),
 		func(sequence: RuleStepSequence) -> void:
 			# 实际获得量；完整护盾后置结束后再推进轮回节。
 			var granted_shield: int = sequence.effect_result.count if sequence.effect_result != null else 0
-			announce_activation({"section_number":SHIELD_SECTION_INDEX + 1, "round_count":get_reincarnation_round_count(), "target_id":target_id, "target_ids":[target_id], "shield":granted_shield})
+			announce_activation({"section_number":SHIELD_SECTION_INDEX + 1, "round_count":get_reincarnation_round_count(), "target_id":target_id, "target_ids":[target_id], "shield":granted_shield}, presentation)
 			observe_identity_behavior([target_id], {"target_result":1.0})
 			complete_reincarnation_activation()
 	])

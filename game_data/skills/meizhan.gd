@@ -32,6 +32,7 @@ const SELL_BLOOD_VALUE: float = 1.0
 func _init() -> void:
 	super({
 		"id": MEIZHAN_SKILL_ID,
+		"audio":2,
 		"name": "梅绽",
 		"trigger": ["damageAfter"],
 		"lock": true,
@@ -58,6 +59,8 @@ func _on_owner_damaged(event: RuleEvent) -> void:
 	var state: GameState = host.state as GameState
 	if state == null:
 		return
+	# 锁定技只有一次公开提示，不为每个受益角色重复播音或支付次数。
+	log_skill()
 	# 按座次顺序遍历全部角色；固定顺序保证摸牌日志顺序与回放结果稳定，与场上座次一致。
 	for player: PlayerState in state.players:
 		# 死亡或已离场的角色不参与摸牌；技能归属仍如实存在，但摸牌这一收益无法兑现。

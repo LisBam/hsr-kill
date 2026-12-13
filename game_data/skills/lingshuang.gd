@@ -35,6 +35,7 @@ const AI_CRITICAL_HP_THRESHOLD: int = 1
 func _init() -> void:
 	super({
 		"id":"lingshuang",
+		"audio":2,
 		"name":"凌霜",
 		"trigger":"useCardToTargeted",
 		"ui_enabled":false,
@@ -79,6 +80,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	if owner == null:
 		return true
 	var was_face_down: bool = owner.face_down
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill({"target_id":int(context.get("target_id", -1))})
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.call("turn_over_player", owner_player_id, owner_player_id, get_id()),
 		func(sequence: RuleStepSequence) -> void:
@@ -95,10 +98,10 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 				_discard_target_hand_cards(target_id, func(discarded_count: int) -> void:
 					# 次数豁免在费用及其触发完整结束后生效。
 					var limit_exempted: bool = _exempt_card_use_limit(card_uid, card_definition_id)
-					announce_activation({"target_id":target_id, "face_down":is_face_down_now, "discarded_count":discarded_count, "limit_exempted":limit_exempted})
+					announce_activation({"target_id":target_id, "face_down":is_face_down_now, "discarded_count":discarded_count, "limit_exempted":limit_exempted}, presentation)
 				)
 			else:
-				announce_activation({"target_id":target_id, "face_down":false, "discarded_count":0, "limit_exempted":false})
+				announce_activation({"target_id":target_id, "face_down":false, "discarded_count":0, "limit_exempted":false}, presentation)
 	])
 	return true
 

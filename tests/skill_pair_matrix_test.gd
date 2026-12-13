@@ -15,6 +15,7 @@ func _run() -> void:
 		_reset_controller()
 		# 左侧常驻技能先装配，右侧每次卸载后必须恢复原有的订阅身份集合。
 		var left: SkillDefinition = _mount(0, left_id)
+		_check(left.get_metadata().has("audio"), "skill missing audio declaration " + left_id)
 		# 保存订阅身份，检测误删和重复安装。
 		var registrations: Dictionary = _controller.trigger_manager._active_registration_ids.duplicate()
 		for right_id: String in ids:

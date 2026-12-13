@@ -26,6 +26,7 @@ var _last_selected_target_ids: Array[int] = []
 func _init() -> void:
 	super({
 		"id":"shihun",
+		"audio":4,
 		"name":"弑魂",
 		"trigger":"active",
 		"enable":"phaseUse",

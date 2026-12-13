@@ -130,6 +130,12 @@ func _test_self_removal() -> void:
 ## 原响应请求先关闭，再等待真正技能前置；取消不支付体力或实体，预览按钮不重复发动。
 func _test_response_front(converted: bool, cancel_activation: bool) -> void:
 	_reset_controller()
+	# 只观察技能音频，排除体力费用产生的全局音效。
+	var voices: Array[Dictionary] = []
+	_controller.voice_presentation_requested.connect(func(data: Dictionary) -> void:
+		if data.kind == "skill":
+			voices.append(data)
+	)
 	# 正式响应技能；安打消费材料，倾力消费体力。
 	var skill: SkillDefinition = GameDatabase.create_skill("anda" if converted else "qingli")
 	skill.bind(_controller, 0)
@@ -155,11 +161,15 @@ func _test_response_front(converted: bool, cancel_activation: bool) -> void:
 	else:
 		_check(_controller.activate_skill(0, "qingli", {"active_entry":"chooseToRespond"}), "cardless response button rejected")
 	_check(_controller.has_pending_card_choice() and _paused_event != null and _paused_event.name == "useSkillBegin" and int(_controller._pending_card_choice.get("request_id", -1)) != request_id and card.zone == "hand" and _controller.state.get_player(0).hp == 20 and observed.is_empty(), "response activation overwrote original choice or paid before window")
+	_check(voices.is_empty(), "preview or pending response emitted voice")
 	if cancel_activation:
 		_paused_event.cancel("test_response_activation_cancel")
 	_submit_choice()
 	await _settle_single()
 	_check(observed == ([""] if cancel_activation else ["sha_fire" if converted else "sha_thunder"]) and card.zone == ("discard_pile" if converted and not cancel_activation else "hand") and _controller.state.get_player(0).hp == (19 if not converted and not cancel_activation else 20), "response activation result/cost mismatch")
+	_check(voices.size() == (0 if cancel_activation else 1) and _controller.state.get_player(0).skill_history.size() == voices.size(), "response voice and history must be unique")
+	if not voices.is_empty():
+		_check(voices[0].fallback_card.card_definition_id == observed[0] and voices[0].activation_id == _controller.state.get_player(0).skill_history[0].activation_id, "response did not preserve declaration identity")
 	_check_clean("response activation")
 
 

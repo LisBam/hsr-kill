@@ -55,6 +55,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"qinniang",
+		"audio":2,
 		"name":"亲酿",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -137,6 +138,8 @@ func _execute_gift(card_uid: int, target_id: int) -> bool:
 	var requires_reveal: bool = selected_card.zone == "hand"
 	# 展示是否有效；失败时后续不移动也不消耗次数。
 	var reveal_succeeded: Array[bool] = [true]
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	# 完成结果槽；只有完整交牌结束后才消费本阶段次数。
 	return run_steps([
 		func(_sequence: RuleStepSequence) -> void:
@@ -149,7 +152,7 @@ func _execute_gift(card_uid: int, target_id: int) -> bool:
 			if _sequence.effect_result == null or not _sequence.effect_result.completed or not bool(_sequence.effect_result.result.get("success", false)):
 				return
 			_used_this_play_phase = true
-			announce_activation({"card_uid":card_uid, "target_id":target_id, "view_as_definition_id":WINE_DEFINITION_ID})
+			announce_activation({"card_uid":card_uid, "target_id":target_id, "view_as_definition_id":WINE_DEFINITION_ID}, presentation)
 			observe_identity_behavior([target_id], {"target_result":AI_TARGET_RESULT, "gain":true}),
 	]) >= 0
 

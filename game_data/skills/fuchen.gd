@@ -19,6 +19,7 @@ const RESPONSE_ACTION_PLAY: String = "play"
 func _init() -> void:
 	super({
 		"id":"fuchen",
+		"audio":2,
 		"name":"伏辰",
 		"trigger":"respond",
 		"lock":true,
@@ -61,4 +62,7 @@ func _on_other_player_played_sha(event: RuleEvent) -> void:
 	# 因此回调执行时该实体已在弃牌堆，权威获得端口可以按弃牌堆来源取回。
 	# 牌在等待期间被其它效果移走时端口返回 false，本技能静默跳过：不写日志、不创建任何选择。
 	# 返回值为独立完成句柄；移动失败记录在result.success，原respond窗口自动等待子移牌内容。
+	# 仅在弃牌堆仍有原牌时请求技能音，不为已经被其它技能取走的牌发声。
+	if str(host.call("get_card_location_snapshot", played_card_uid).get("zone", "")) == "discard_pile":
+		play_skill_audio()
 	host.call("gain_card_to_hand_by_uid", owner_player_id, played_card_uid, get_id())

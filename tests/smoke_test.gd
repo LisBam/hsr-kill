@@ -2,6 +2,9 @@ extends Node
 
 ## 无界面烟雾测试：校验数据规模，并让四名基础 AI 通过统一动作入口运行若干帧。
 
+## 目标线两个采样点相隔 40 毫秒，第二次采样应已超过 20 毫秒绘制与 40 毫秒淡出的总时长。
+const LINE_SAMPLE_INTERVAL: float = 0.04
+
 ## 主战斗场景；测试从其内置卡牌模板复制手牌，并验证桌面节点结构。
 const MAIN_SCENE: PackedScene = preload("res://scenes/main.tscn")
 
@@ -878,12 +881,17 @@ func _run() -> void:
 		printerr("SMOKE_FAIL target_line_presentation=%s" % first_line_presentation)
 		get_tree().quit(1)
 		return
-	await get_tree().create_timer(0.04).timeout
+	# 与生产目标线使用同一补间时钟。SceneTreeTimer 在本帧 Tween 更新之前触发，低帧率下会读到上一帧状态。
+	var line_observation: Tween = animation_layer.create_tween()
+	# 第一采样点检查卡牌队列，第二采样点在同一时钟的 80 毫秒处检查目标线清理。
+	var queue_sample: IntervalTweener = line_observation.tween_interval(LINE_SAMPLE_INTERVAL)
+	line_observation.tween_interval(LINE_SAMPLE_INTERVAL)
+	await queue_sample.finished
 	if first_animation_card.rotation != 0.0 or second_animation_card.rotation != 0.0 or is_equal_approx(first_animation_card.position.x, second_animation_card.position.x):
 		printerr("SMOKE_FAIL discard_animation_queue")
 		get_tree().quit(1)
 		return
-	await get_tree().create_timer(0.04).timeout
+	await line_observation.finished
 	if animation_layer._line_presentations.has(1):
 		printerr("SMOKE_FAIL target_line_fade_after_draw")
 		get_tree().quit(1)

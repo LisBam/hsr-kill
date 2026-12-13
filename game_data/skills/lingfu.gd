@@ -69,6 +69,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": LINGFU_SKILL_ID,
+		"audio":2,
 		"name": "灵赋",
 		"trigger": "active",
 		"enable": "phaseUse",
@@ -209,6 +210,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	var target_id: int = target.player_id
 	# 目标代次快照；换将后本次后续失效。
 	var target_generation: int = target.character_generation
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.recast_hand_card(owner_player_id, cost_uid),
 		func(sequence: RuleStepSequence) -> void:
@@ -217,7 +220,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 				return
 			_mark_used_category(_get_card_category(cost_definition_id))
 			_used_this_play_phase = true
-			announce_activation({"target_id":target_id, "recast_definition_id":cost_definition_id}),
+			announce_activation({"target_id":target_id, "recast_definition_id":cost_definition_id}, presentation),
 		func(_sequence: RuleStepSequence) -> void:
 			# 当前目标；费用已经成立，但换将或离场不得获得旧请求的后续。
 			var current_target: PlayerState = host.state.get_player(target_id)

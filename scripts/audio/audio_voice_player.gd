@@ -3,8 +3,7 @@ extends Node
 
 ## 语音播放组件。
 ## 职责边界：把音频流真正送到音效总线，并在多音效池中做出随机选择。
-## 不判断“该不该播”（去重与时机由核心层事件通道决定），只负责“播哪一个、怎么播”。
-## 不设并发上限与最小重播间隔：多张牌同时结算时各路语音会同时播出。
+## 规则层决定是否发动。播放器只抑制同一路径短时间内的重复请求，不限制不同文件的并发。
 ## 播放器按需分配：空闲播放器优先复用，不足时新建，播放结束后经 finished 信号回收。
 
 
@@ -14,6 +13,21 @@ const SFX_BUS_NAME: String = "SFX"
 ## 是否避免同一音效池连续两次播放同一文件；默认开启，保证“多个配音随机”不退化为单曲循环。
 ## 运行时可关闭，关闭后每次都在整个池内均匀随机。
 @export var avoid_immediate_repeat: bool = true
+
+## 对应无名杀 repeat_audio。运行时可开启，允许同一语音文件在一秒内重复起播。
+@export var repeat_audio: bool = false
+
+## 播放结果必须区分素材缺失和重复保护，只有前者允许转化牌改播牌音。
+enum Playback { MISSING, STARTED, SUPPRESSED }
+
+## 从真正开始播放起算，单位毫秒，仅影响本机听感，不占用规则步骤。
+const REPEAT_INTERVAL_MS: int = 1000
+
+## 路径到上次起播时刻的映射，最多保留每个资源一项，离开对局时清空。
+var _started_msec: Dictionary = {}
+
+## 音频随机与出牌和技能决策隔离，避免客户端静音或素材差异改变规则随机序列。
+var _voice_random := RandomNumberGenerator.new()
 
 ## 空闲播放器缓存；播放结束后回收到本数组复用，避免频繁创建与销毁节点。
 var _idle_players: Array[AudioStreamPlayer] = []
@@ -34,19 +48,43 @@ func _ready() -> void:
 ## pool 为空、音频文件缺失或加载失败都返回 false，调用方无须额外判断。
 ## pool_key 用于记录该池上一次播放的文件，从而避免连续重复；同一技能应传入同一标识。
 func play_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String = "") -> bool:
-	if pool.is_empty() or catalog == null:
+	return try_pool(pool, catalog, pool_key) == Playback.STARTED
+
+
+## 候选加载失败时尝试剩余文件。被重复保护拦截表示素材存在，不能借机改播另一句或牌音。
+func try_pool(pool: Array[String], catalog: AudioCatalog, pool_key: String) -> Playback:
+	if catalog == null:
+		return Playback.MISSING
+	# 当前可尝试的独立候选副本，不能移除资源目录中的缓存条目。
+	var remaining: Array[String] = pool.duplicate()
+	while not remaining.is_empty():
+		# 每条候选只探测一次，避免损坏或缺失音频导致重试死循环。
+		var selected_path: String = _pick_random_path(remaining, pool_key)
+		remaining.erase(selected_path)
+		if selected_path.is_empty():
+			continue
+		# 本次解析得到的流。只有存在可播放资源才进入重复判定。
+		var stream: AudioStream = catalog.load_stream(selected_path)
+		if stream == null:
+			continue
+		if not play_path(selected_path, stream):
+			return Playback.SUPPRESSED
+		if not pool_key.is_empty():
+			_last_played_path_by_pool[pool_key] = selected_path
+		return Playback.STARTED
+	return Playback.MISSING
+
+
+## 仅为有路径的语音使用同文件保护。基础出牌声和通用效果音沿用直接播放。
+func play_path(path: String, stream: AudioStream) -> bool:
+	# 使用单调时间，从首次起播算一秒，被拦截的请求不延长时限。
+	var now: int = Time.get_ticks_msec()
+	if not repeat_audio and _started_msec.has(path) and now - int(_started_msec[path]) < REPEAT_INTERVAL_MS:
 		return false
-	# 本次选中的资源路径；池内随机且按池标识规避连续重复。
-	var selected_path: String = _pick_random_path(pool, pool_key)
-	if selected_path.is_empty():
+	if not play_stream(stream):
 		return false
-	# 音频流；文件缺失或类型不符时由 load_stream 返回 null，此处静默跳过。
-	var stream: AudioStream = catalog.load_stream(selected_path)
-	if stream == null:
-		return false
-	if not pool_key.is_empty():
-		_last_played_path_by_pool[pool_key] = selected_path
-	return play_stream(stream)
+	_started_msec[path] = now
+	return true
 
 
 ## 直接播放一条音频流；返回是否真正开始播放。
@@ -73,6 +111,8 @@ func stop_all() -> void:
 		player.stream = null
 		_idle_players.append(player)
 	_busy_players.clear()
+	_started_msec.clear()
+	_last_played_path_by_pool.clear()
 
 
 ## 返回当前正在播放的语音数量；仅用于诊断与自动化测试断言。
@@ -100,7 +140,7 @@ func _pick_random_path(pool: Array[String], pool_key: String) -> String:
 				filtered_candidates.append(path)
 		if not filtered_candidates.is_empty():
 			candidates = filtered_candidates
-	return candidates[randi() % candidates.size()]
+	return candidates[_voice_random.randi_range(0, candidates.size() - 1)]
 
 
 ## 取得一个可用的播放器；优先复用空闲实例，全部占用时新建，因此不存在并发上限。

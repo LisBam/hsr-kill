@@ -63,6 +63,7 @@ const AI_LAST_CHANCE_BONUS: float = 1.0
 func _init() -> void:
 	super({
 		"id":"duanjie",
+		"audio":2,
 		"name":"断界",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -179,6 +180,8 @@ func _execute_option(option_id: String, target_id: int) -> bool:
 		if target.face_down != expected_face_down:
 			return false
 	# 效果执行结果；三种状态变更端口都以返回值表示是否受理。
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	return run_steps([
 		func(sequence: RuleStepSequence) -> void:
 			if option_id == OPTION_LINK_TARGET:
@@ -195,7 +198,7 @@ func _execute_option(option_id: String, target_id: int) -> bool:
 			# 效果成立后才消耗额度并删除列表最后一项；第四项因此只在第一次发动时可用。
 			_used_current_play_phase = true
 			_delete_last_option()
-			announce_activation({"target_id":target_id, "target_ids":[target_id], "option_id":option_id})
+			announce_activation({"target_id":target_id, "target_ids":[target_id], "option_id":option_id}, presentation)
 	]) >= 0
 
 

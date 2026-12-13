@@ -16,6 +16,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id":"huanri",
+		"audio":1,
 		"name":"换日",
 		"trigger":"active",
 		"enable":"phaseUse",
@@ -68,9 +69,11 @@ func _execute_huanri(target_id: int) -> bool:
 	if coin_count <= 0:
 		return false
 	_used_this_play_phase = true
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	host.call("change_player_mark_count", owner_player_id, COIN_MARK_ID, -coin_count)
 	host.call("change_hand_limit_bonus", owner_player_id, -coin_count, get_id())
-	announce_activation({"target_id":target_id, "removed_coin_count":coin_count, "damage":coin_count})
+	announce_activation({"target_id":target_id, "removed_coin_count":coin_count, "damage":coin_count}, presentation)
 	observe_identity_behavior([target_id], {"target_result":IDENTITY_TARGET_RESULT, "damage":true})
 	get_owner_skill_player().damage(coin_count, get_skill_player(target_id))
 	return true

@@ -98,6 +98,7 @@ var _queue_defer_registered: bool = false
 func _init() -> void:
 	super({
 		"id": "fengkou",
+		"audio":2,
 		"name": "风口",
 		"trigger": "active/phaseUse",
 		"enable": "phaseUse",
@@ -291,6 +292,8 @@ func _execute_clause2(target_id: int) -> void:
 	var target_generation: int = host.state.get_player(target_id).character_generation
 	# 本次内容的停止标志；失败不重试同一张牌，也不重新随机补费用。
 	var stopped: Array[bool] = [false]
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	# 当前一张独立结果；后一条记录步骤读取后，下一次取牌才覆盖。
 	# 有限重复内容；一次取得包含其完整lose/gain/批次After。
 	var steps: Array[Callable] = []
@@ -330,7 +333,7 @@ func _execute_clause2(target_id: int) -> void:
 	steps.append(func(_sequence: RuleStepSequence) -> void:
 		if gained_count[0] <= 0:
 			return
-		announce_activation({ACTIVATION_TARGET_KEY:target_id, ACTIVATION_GAINED_KEY:gained_count[0], ACTIVATION_REPEAT_KEY:repeat_total})
+		announce_activation({ACTIVATION_TARGET_KEY:target_id, ACTIVATION_GAINED_KEY:gained_count[0], ACTIVATION_REPEAT_KEY:repeat_total}, presentation)
 		observe_identity_behavior([target_id], {"target_result":-1.0})
 		host.call("remove_skill", owner_player_id, get_id(), SKILL_LOST_REASON)
 	)

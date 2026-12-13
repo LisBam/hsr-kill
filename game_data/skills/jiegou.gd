@@ -66,6 +66,7 @@ const RECAST_PRIORITY_AI_SCORE: float = 50.0
 func _init() -> void:
 	super({
 		"id":"jiegou",
+		"audio":4,
 		"name":"解构",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",
@@ -117,6 +118,8 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	# 记录用的稳定牌名；在重铸前固化，避免重铸后实体易主或进入弃牌堆导致读不到定义。
 	var recorded_definition_id: String = target_card.definition_id
 	# 独立费用结果；补摸及其子触发完成后才记录本次牌名。
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	run_steps([
 		func(sequence: RuleStepSequence) -> void: sequence.effect_result = host.recast_hand_card(owner_player_id, response.card_ids[0]),
 		func(sequence: RuleStepSequence) -> void:
@@ -129,7 +132,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 				# 首次记录时在武将牌上声明查看按钮；条目常驻，是否渲染由表现层按“记录是否为空”决定，
 				# 因此清空记录的【看破】不需要知道【解构】的存在，两个技能保持互不引用。
 				_ensure_record_button_entry(get_owner_skill_player().get_state())
-			announce_activation({"card_definition_id":recorded_definition_id, "recorded":_is_recordable_definition(recorded_definition_id)})
+			announce_activation({"card_definition_id":recorded_definition_id, "recorded":_is_recordable_definition(recorded_definition_id)}, presentation)
 	])
 	return true
 

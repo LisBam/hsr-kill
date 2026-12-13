@@ -96,6 +96,7 @@ var _used_this_play_phase: int = 0
 func _init() -> void:
 	super({
 		"id":"linggan",
+		"audio":6,
 		"name":"灵感",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",
@@ -230,7 +231,10 @@ func _execute_virtual_use(effect_id: String, target_mode_id: String, target_ids:
 	if effect_id.is_empty():
 		return
 	var rule_overrides: Dictionary = _build_rule_overrides(effect_id, target_mode_id)
-	var used: bool = bool(host.call("execute_cardless_virtual_card_use", owner_player_id, effect_id, target_ids, "", rule_overrides, {"source_skill_id":get_id()}))
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	# 真实用牌是否受理。失败时不登记这次发动，也不消费技能额度。
+	var used: bool = bool(host.call("execute_cardless_virtual_card_use", owner_player_id, effect_id, target_ids, "", rule_overrides, {"source_skill_id":get_id()}, declaration))
 	if not used:
 		return
 	# 次数消费时机：只有“视为使用”真正成立才占用“出牌阶段限一次”额度。
@@ -240,7 +244,7 @@ func _execute_virtual_use(effect_id: String, target_mode_id: String, target_ids:
 	host.call("remove_recorded_card_name", owner_player_id, effect_id)
 	if not target_mode_id.is_empty() and target_mode_id != effect_id:
 		host.call("remove_recorded_card_name", owner_player_id, target_mode_id)
-	announce_activation({"effect_definition_id":effect_id, "target_mode_definition_id":target_mode_id})
+	announce_activation({"effect_definition_id":effect_id, "target_mode_definition_id":target_mode_id}, declaration)
 
 
 ## 构造虚拟牌覆写；目标重定向通过通用定义补丁实现，核心层不含任何牌名特例。

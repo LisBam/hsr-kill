@@ -10,6 +10,7 @@ var _removed_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id":"huanying",
+		"audio":true,
 		"name":"幻影",
 		"trigger":"damageAfter",
 		"ui_enabled":false,

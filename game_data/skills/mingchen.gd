@@ -25,6 +25,7 @@ var _invalid_until_turn_end: bool = false
 func _init() -> void:
 	super({
 		"id": "mingchen",
+		"audio":2,
 		"name": "冥谶",
 		"trigger": "loseAfter",
 		"ui_enabled": false,

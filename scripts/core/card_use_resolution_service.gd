@@ -470,7 +470,7 @@ func _get_equipment_card_by_definition(player_id: int, definition_id: String) ->
 
 ## 创建一张虚拟牌并使用；单材料转化继承材料花色点数，多材料转化按材料聚合花色与颜色。
 ## 可选规则覆写只表达技能的距离、次数或目标上限修正，材料真实花色与颜色由本入口强制写入并参与最终目标校验。
-func execute_virtual_card_use(actor_id: int, virtual_card_definition_id: String, material_card_uids: Array[int], target_ids: Array[int], log_message: String, rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
+func execute_virtual_card_use(actor_id: int, virtual_card_definition_id: String, material_card_uids: Array[int], target_ids: Array[int], log_message: String, rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}, declaration: Dictionary = {}) -> bool:
 	if virtual_card_definition_id.is_empty() or material_card_uids.is_empty():
 		return false
 	# 单材料转化牌的花色；多材料时改由材料聚合结果覆盖。
@@ -534,12 +534,12 @@ func execute_virtual_card_use(actor_id: int, virtual_card_definition_id: String,
 		return false
 	if not log_message.is_empty():
 		_host.add_log(log_message)
-	_execute_card_use(actor_id, virtual_card, normalized_target_ids, material_card_uids, true, target_ids, virtual_storage, presentation_faces)
+	_execute_card_use(actor_id, virtual_card, normalized_target_ids, material_card_uids, true, target_ids, virtual_storage, presentation_faces, false, declaration)
 	return true
 
 
 ## 使用一张没有实体材料的虚拟牌；用于以体力等非牌资源为费用的“视为使用”技能，virtual_storage可携带连续结算稳定标签。
-func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id: String, target_ids: Array[int], log_message: String = "", rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}) -> bool:
+func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id: String, target_ids: Array[int], log_message: String = "", rule_overrides: Dictionary = {}, virtual_storage: Dictionary = {}, declaration: Dictionary = {}) -> bool:
 	if _host.state == null or _host.state.game_over or virtual_card_definition_id.is_empty():
 		return false
 	# 无花色无点数代理牌；其只存在于本次CardUseEvent处理区生命周期，不会成为牌堆实体。
@@ -561,7 +561,7 @@ func execute_cardless_virtual_card_use(actor_id: int, virtual_card_definition_id
 		return false
 	if not log_message.is_empty():
 		_host.add_log(log_message)
-	_execute_card_use(actor_id, virtual_card, normalized_target_ids, [], true, target_ids, virtual_storage)
+	_execute_card_use(actor_id, virtual_card, normalized_target_ids, [], true, target_ids, virtual_storage, [], false, declaration)
 	return true
 
 
@@ -686,7 +686,7 @@ func _find_owned_virtual_material(player_id: int, card_uid: int) -> CardInstance
 
 ## 执行已通过合法性校验的出牌动作。
 ## presentation_faces 为“有实体材料的转化牌”逐张材料的展示牌面数据；空数组表示绘制逻辑牌本身（真实牌与无材料视为使用）。
-func _execute_card_use(actor_id: int, card: CardInstance, target_ids: Array[int], material_card_uids: Array[int] = [], virtual_proxy: bool = false, requested_target_ids: Array[int] = [], virtual_storage: Dictionary = {}, presentation_faces: Array[Dictionary] = [], materials_already_moved: bool = false) -> void:
+func _execute_card_use(actor_id: int, card: CardInstance, target_ids: Array[int], material_card_uids: Array[int] = [], virtual_proxy: bool = false, requested_target_ids: Array[int] = [], virtual_storage: Dictionary = {}, presentation_faces: Array[Dictionary] = [], materials_already_moved: bool = false, declaration: Dictionary = {}) -> void:
 	if _host.state == null or _host.state.game_over or card == null:
 		return
 	if _host.card_use_event_service == null:
@@ -776,6 +776,8 @@ func _execute_card_use(actor_id: int, card: CardInstance, target_ids: Array[int]
 		"virtual_proxy":virtual_proxy,
 		# 牌堆用牌在入口已通过权威移牌进入处理区；避免后续 lose 子事件错误要求材料仍在使用者手中。
 		"materials_moved":materials_already_moved,
+		# 转化技能专属声明只放在本局用牌上下文，绝不从牌面或可变的 virtual_storage 推断。
+		"skill_declaration":declaration,
 		# 逐张材料展示牌面；非空时声明步骤按材料逐张发表现，空数组表示仍绘制逻辑牌本身。
 		"presentation_faces":presentation_faces.duplicate(true),
 		"destination":"pending",
@@ -805,6 +807,10 @@ func _card_use_step_declare(event: GameEvent, scheduler: EventScheduler) -> void
 		scheduler.create_child(event.event_id, "lose", "card_move", [_execute_use_card_lose_event], lose_context)
 		card_use_context["materials_moved"] = true
 		_host._card_use_contexts[card_uid] = card_use_context
+		# 对应 useCard 第一步。登记失牌子事件后立即声明技能，不等材料触发的后续效果。
+		var declaration: Dictionary = card_use_context.get("skill_declaration", {})
+		if not declaration.is_empty():
+			_host.request_card_action_voice(int(card_use_context.actor_id), str(card_use_context.card_definition_id), _host.VOICE_PLAY_MODE_USE, str(declaration.instance_key), true, declaration)
 		event.redo()
 		return
 	if bool(card_use_context.get("declared", false)) or bool(card_use_context.get("cancelled", false)):
@@ -867,7 +873,8 @@ func _card_use_step_declare(event: GameEvent, scheduler: EventScheduler) -> void
 			# 且展示载体 UID 与材料 UID 不同，无法也不应登记弃牌认领。
 			_host._emit_card_presentation(presentation_face_variant as Dictionary, actor_id, event.target_ids, "useCard", event.event_id, false, presentation_indicator_stages)
 	# 音频表现：声明使用后请求一次卡牌语音；与“打出”共用同一份音效，虚拟牌按实际结算定义取音。
-	_host.request_card_voice(actor_id, card.definition_id, _host.VOICE_PLAY_MODE_USE)
+	if (card_use_context.get("skill_declaration", {}) as Dictionary).is_empty():
+		_host.request_card_voice(actor_id, card.definition_id, _host.VOICE_PLAY_MODE_USE)
 	# 兼容扩展事件；现有独立技能仍可监听 card_used，新的源码级技能应优先监听真实 useCard 时机子事件。
 	_host._dispatch_rule_event(RuleEvent.new("card_used", actor_id, event.target_ids[0] if not event.target_ids.is_empty() else -1, {"card_uid":card.uid, "card_id":card.definition_id, "target_ids":event.target_ids.duplicate()}))
 	card_use_context["declared"] = true

@@ -27,6 +27,7 @@ var _applied: bool = false
 func _init() -> void:
 	super({
 		"id": "chouma",
+		"audio":1,
 		"name": "筹码",
 		"trigger": "gameStart",
 		"lock": true,

@@ -420,6 +420,12 @@ func _test_xinji_first_damage_advance() -> bool:
 	var xinji: SkillDefinition = _install_skill(0, "xinji")
 	if xinji == null or cancelled_skill == null or advanced_skill == null:
 		return _fail("xinji_install")
+	# 仅收集薪继的公开语音，验证拒绝时保持静默、确认时仍使用领袖的武将身份。
+	var xinji_voices: Array[Dictionary] = []
+	_controller.voice_presentation_requested.connect(func(data: Dictionary) -> void:
+		if data.get("skill_id") == "xinji":
+			xinji_voices.append(data)
+	)
 	# 2号先推进一个轮回节；让“取消发动不推进”的断言拥有与初始状态不同的可区分基准。
 	if not _controller.enter_next_reincarnation_section(2, "kansha") or cancelled_skill.get_reincarnation_section_index() != 1:
 		return _fail("xinji_setup_section=%d" % cancelled_skill.get_reincarnation_section_index())
@@ -432,6 +438,8 @@ func _test_xinji_first_damage_advance() -> bool:
 		return false
 	if not _controller.get_player_mark(0, "huozhong").is_empty() or cancelled_skill.get_reincarnation_section_index() != 1 or cancelled_skill.get_reincarnation_round_count() != 1:
 		return _fail("xinji_cancel=%s/%d/%d" % [_controller.get_player_mark(0, "huozhong"), cancelled_skill.get_reincarnation_round_count(), cancelled_skill.get_reincarnation_section_index()])
+	if not xinji_voices.is_empty():
+		return _fail("xinji_cancel_voice")
 	# 同一角色再次受伤不再询问：本局首次机会已经消耗，无论上次是否实际发动。
 	_controller.emit_rule_timing("damageAfter", 2, 1, 2, {"amount":1, "nature":"normal", "damage_event_id":202})
 	if not _controller._pending_card_choice.is_empty():
@@ -442,6 +450,8 @@ func _test_xinji_first_damage_advance() -> bool:
 		return false
 	if int(_controller.get_player_mark(0, "huozhong").get("count", 0)) != 1 or advanced_skill.get_reincarnation_round_count() != 2 or advanced_skill.get_reincarnation_section_index() != 0:
 		return _fail("xinji_confirm=%s/%d/%d" % [_controller.get_player_mark(0, "huozhong"), advanced_skill.get_reincarnation_round_count(), advanced_skill.get_reincarnation_section_index()])
+	if xinji_voices.size() != 1 or xinji_voices[0].player_id != 3 or xinji_voices[0].owner_player_id != 0 or xinji_voices[0].character_id != "baie":
+		return _fail("xinji_voice_owner=%s" % [xinji_voices])
 	# 非翁法罗斯势力角色首次受伤不满足原文条件，也不产生任何询问。
 	_controller.state.get_player(1).character_id = "bronya"
 	_controller.emit_rule_timing("damageAfter", 1, 2, 1, {"amount":1, "nature":"normal", "damage_event_id":204})

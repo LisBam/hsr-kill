@@ -665,6 +665,7 @@ func _ready() -> void:
 	match_controller.draw_presentation_batch_finished.connect(_on_draw_presentation_batch_finished)
 	match_controller.card_animation_ownership_reset_requested.connect(_on_card_animation_ownership_reset_requested)
 	match_controller.skill_activated.connect(_on_skill_activated)
+	match_controller.voice_presentation_requested.connect(_on_voice_for_replay)
 	match_controller.skill_target_indicated.connect(_on_skill_target_indicated)
 	match_controller.equipment_activated.connect(_on_equipment_activated)
 	match_controller.card_choice_requested.connect(_on_card_choice_requested)
@@ -1632,6 +1633,11 @@ func _record_replay_snapshot(snapshot: Dictionary) -> void:
 	_match_replay_recorder.record_snapshot(snapshot)
 
 
+## 回放只记录权威公开请求，不记录具体文件、随机结果或本机静音状态。
+func _on_voice_for_replay(data: Dictionary) -> void:
+	_record_replay_presentation({"e":"voice", "data":data.duplicate(true)})
+
+
 ## 把一步桌面表现送入回放录制器；表现字典为纯数据（稳定玩家 ID、名称、牌面快照），不携带坐标或节点引用。
 ## 回放重演期间不录制，与快照入口的旁路规则一致；录制器未激活时该调用为空操作。
 func _record_replay_presentation(presentation: Dictionary) -> void:
@@ -1735,6 +1741,8 @@ func _on_replay_presentation_step(presentation: Dictionary) -> void:
 	var presentation_kind: String = str(presentation.get("e", ""))
 	if presentation_kind == "activation":
 		_show_character_card_activation(int(presentation.get("player_id", -1)), str(presentation.get("name", "")), {"target_ids":presentation.get("target_ids", [])})
+	elif presentation_kind == "voice":
+		AudioService.play_voice_presentation(presentation.get("data", {}) as Dictionary)
 	elif presentation_kind == "card_presentation":
 		_on_card_presentation_requested(presentation.get("data", {}) as Dictionary)
 	elif presentation_kind == "card_transfer":

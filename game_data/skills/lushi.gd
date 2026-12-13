@@ -14,6 +14,7 @@ const AI_UNKNOWN_DRAW_VALUE: float = NonameAIEvaluator.RECAST_DRAW_VALUE
 func _init() -> void:
 	super({
 		"id": "lushi",
+		"audio":2,
 		"name": "录事",
 		"trigger": "active",
 		"enable": "phaseUse",
@@ -72,13 +73,15 @@ func _execute_discard_and_draw(selected_uids: Array[int]) -> bool:
 		var right_is_hand: bool = owner != null and owner.find_hand_card(right_uid) != null
 		return int(left_is_hand) < int(right_is_hand)
 	)
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	run_steps([
 		func(sequence: RuleStepSequence) -> void:
 			sequence.effect_result = host.call("begin_discard_cards", owner_player_id, ordered_uids, ["hand", "equipment"] as Array[String], owner_player_id, get_id()),
 		func(sequence: RuleStepSequence) -> void:
 			if sequence.effect_result == null or sequence.effect_result.selected_count != ordered_uids.size():
 				return
-			announce_activation({"card_uids":selected_uids.duplicate()})
+			announce_activation({"card_uids":selected_uids.duplicate()}, presentation)
 			host.call("draw", owner_player_id, DRAW_COUNT)
 	])
 	return true

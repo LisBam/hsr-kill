@@ -40,6 +40,7 @@ var _marked_target_id: int = -1
 func _init() -> void:
 	super({
 		"id":"mingding",
+		"audio":2,
 		"name":"酩酊",
 		"trigger":"active/damagePointAfter",
 		"enable":"phaseUse",
@@ -133,9 +134,11 @@ func _on_damage_point_after(event: RuleEvent) -> void:
 		return
 	# 回复前体力；仅在实际回复成立时记录技能发动，满体力调用保持无副作用。
 	var previous_hp: int = damage_source.hp
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill() if previous_hp < damage_source.max_hp else {}
 	host.call("recover", owner_player_id, event.source_id, RECOVER_AMOUNT, get_id())
 	if damage_source.hp > previous_hp:
-		announce_activation({"damage_source_id":event.source_id, "marked_target_id":_marked_target_id, "recover":RECOVER_AMOUNT, "damage_point_index":int(event.data.get("damage_point_index", 1)), "damage_total_amount":int(event.data.get("damage_total_amount", 1))})
+		announce_activation({"damage_source_id":event.source_id, "marked_target_id":_marked_target_id, "recover":RECOVER_AMOUNT, "damage_point_index":int(event.data.get("damage_point_index", 1)), "damage_total_amount":int(event.data.get("damage_total_amount", 1))}, presentation)
 
 
 ## 持有者下个实际回合进入phaseBegin时令酩酊效果到期；翻面跳过整个回合时不会触发本回调。

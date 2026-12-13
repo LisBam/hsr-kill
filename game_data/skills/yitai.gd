@@ -75,6 +75,7 @@ var _mint_sequence_id: int = -1
 func _init() -> void:
 	super({
 		"id":"yitai",
+		"audio":1,
 		"name":"以太",
 		"trigger":"phaseAfter",
 		"enable":"phaseUse",
@@ -149,6 +150,8 @@ func _on_phase_after(_event: RuleEvent) -> void:
 	var minted_uids: Array[int] = host.call("get_discard_pile_card_uids_by_skill", MINTED_SKILL_ID) as Array[int]
 	if minted_uids.is_empty():
 		return
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill()
 	host.call("set_starring_role", owner_player_id)
 	# 实际洗入的牌数；逐张洗入，每张都独立写随机历史，保证回放能复原同一牌序。
 	var washed_count: int = 0
@@ -157,7 +160,7 @@ func _on_phase_after(_event: RuleEvent) -> void:
 			washed_count += 1
 	if washed_count <= 0:
 		return
-	announce_activation({ACTIVATION_WASHED_COUNT_KEY:washed_count, "card_uids":minted_uids.duplicate()})
+	announce_activation({ACTIVATION_WASHED_COUNT_KEY:washed_count, "card_uids":minted_uids.duplicate()}, presentation)
 
 
 ## 执行造牌；解析控制项并调用造牌端口，失败时不消耗限定技额度。

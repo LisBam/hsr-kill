@@ -19,6 +19,7 @@ const AI_THUNDER_PRIORITY_METADATA_KEY: String = "ai_thunder_slash_priority_bonu
 func _init() -> void:
 	super({
 		"id": "gangfeng",
+		"audio":2,
 		"name": "罡风",
 		"trigger": "active",
 		"enable": ["phaseUse", "chooseToRespond"],
@@ -106,9 +107,11 @@ func _execute_conversion(material_card_uid: int, target_ids: Array[int]) -> bool
 	var owner: PlayerState = get_owner_skill_player().get_state()
 	# 单张材料UID数组；显式Array[int]类型保证动态host.call与核心端口的强类型参数一致。
 	var material_card_uids: Array[int] = [material_card_uid]
-	if owner == null or not bool(host.call("execute_virtual_card_use", owner_player_id, THUNDER_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", {})):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if owner == null or not bool(host.call("execute_virtual_card_use", owner_player_id, THUNDER_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", {}, {}, declaration)):
 		return false
-	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":THUNDER_SLASH_DEFINITION_ID})
+	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":THUNDER_SLASH_DEFINITION_ID}, declaration)
 	observe_identity_behavior(target_ids, {"target_result":-1.5, "damage":true, "respond_shan":true, "nature_damage":true})
 	return true
 
@@ -153,11 +156,6 @@ func can_convert_response_card(card: CardInstance, response_patterns: Array[Stri
 ## 返回罡风响应转化后的雷【杀】定义；提交时条件失效则返回空字符串。
 func get_converted_response_definition_id(card: CardInstance, response_patterns: Array[String]) -> String:
 	return THUNDER_SLASH_DEFINITION_ID if can_convert_response_card(card, response_patterns) else ""
-
-
-## 黑色材料已经实际转化并响应成功后记录罡风发动；用于公开日志与机缘授予的每回合三次额度。
-func on_converted_response_consumed(card: CardInstance, response_pattern: String, virtual_definition_id: String) -> void:
-	announce_activation({"material_card_uid":card.uid if card != null else -1, "response_pattern":response_pattern, "virtual_card_id":virtual_definition_id})
 
 
 ## 向AI合法动作列表追加每个黑色材料与雷【杀】目标的合法组合。

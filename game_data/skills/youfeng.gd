@@ -22,6 +22,7 @@ const AI_VULNERABILITY_WEIGHT: float = 1.2
 func _init() -> void:
 	super({
 		"id":"youfeng",
+		"audio":3,
 		"name":"幽锋",
 		"trigger":"roundStart",
 		"ui_enabled":false,

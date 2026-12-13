@@ -88,6 +88,7 @@ var _used_this_play_phase: int = 0
 func _init() -> void:
 	super({
 		"id":"zhuoshi",
+		"audio":2,
 		"name":"濯世",
 		"trigger":"active/phaseUse",
 		"enable":"phaseUse",
@@ -155,12 +156,14 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 			return true
 		# 第一段费用；权威端口只接受仍在持有者手牌区中的所选实体。
 		var cost_uids: Array[int] = [int(response.card_ids[0])]
+		# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+		var presentation: Dictionary = log_skill({"target_id":target_id})
 		host.call("discard_selected_hand_cards", owner_player_id, cost_uids, func(discarded_count: int) -> void:
 			if discarded_count != COST_CARD_COUNT:
 				return
 			# 阶段额度只在第一段费用真实进入弃牌堆后才消费；此前的任何取消都不占额度。
 			_used_this_play_phase += 1
-			announce_activation({"target_id":target_id, "card_uid":int(response.card_ids[0])})
+			announce_activation({"target_id":target_id, "card_uid":int(response.card_ids[0])}, presentation)
 			# 雷电属性时机的身份行为上报口径与【追歼】一致：本技能确实造成了属性伤害。
 			observe_identity_behavior([target_id], {"target_result":-1.0, "damage":true, "nature_damage":true})
 			_begin_target_hand_discard(target_id)

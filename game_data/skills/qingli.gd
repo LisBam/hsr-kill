@@ -13,6 +13,7 @@ const HP_COST: int = 1
 func _init() -> void:
 	super({
 		"id":"qingli",
+		"audio":3,
 		"name":"倾力",
 		"trigger":"active",
 		"enable":["phaseUse", "chooseToRespond"],
@@ -82,9 +83,11 @@ func _execute_use(target_ids: Array[int]) -> bool:
 
 ## 在费用完整结算后建立雷【杀】CardUseEvent；持有者死亡或离场时统一入口会拒绝。
 func _finish_use(target_ids: Array[int]) -> bool:
-	if not bool(host.call("execute_cardless_virtual_card_use", owner_player_id, THUNDER_SLASH_DEFINITION_ID, target_ids, "")):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_cardless_virtual_card_use", owner_player_id, THUNDER_SLASH_DEFINITION_ID, target_ids, "", {}, {}, declaration)):
 		return false
-	announce_activation({"target_ids":target_ids.duplicate(), "virtual_card_id":THUNDER_SLASH_DEFINITION_ID})
+	announce_activation({"target_ids":target_ids.duplicate(), "virtual_card_id":THUNDER_SLASH_DEFINITION_ID}, declaration)
 	observe_identity_behavior(target_ids, {"target_result":-1.5, "damage":true, "respond_shan":true, "nature_damage":true})
 	return true
 
@@ -102,11 +105,6 @@ func begin_cardless_response_cost(_response_patterns: Array[String], _context: D
 ## 倾力要求完整失去固定1点体力；被前置防止或改成其他数量时不提供雷杀。
 func is_cardless_response_cost_satisfied(cost: RefCounted) -> bool:
 	return cost != null and cost.completed and cost.count == HP_COST
-
-
-## 无材料雷【杀】已经实际响应成功后记录倾力发动；用于公开日志与机缘授予的每回合三次额度。
-func on_cardless_response_consumed(response_pattern: String, virtual_definition_id: String) -> void:
-	announce_activation({"response_pattern":response_pattern, "virtual_card_id":virtual_definition_id})
 
 
 ## 返回主动使用雷【杀】的全部合法单目标。

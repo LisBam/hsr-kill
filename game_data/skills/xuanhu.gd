@@ -12,6 +12,7 @@ const PEACH_DEFINITION_ID: String = "tao"
 func _init() -> void:
 	super({
 		"id":"xuanhu",
+		"audio":3,
 		"name":"悬壶",
 		"lock":true,
 		"ui_enabled":false,
@@ -47,11 +48,13 @@ func _on_player_died(_event: RuleEvent) -> void:
 		# 仅保留本次选定身份；不把循环内牌实体带入后续步骤。
 		var card_uid: int = card.uid
 		# 获得结果槽；没有明确完成成功时不记录发动收益。
+		# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+		var presentation: Dictionary = log_skill()
 		run_steps([
 			func(_sequence: RuleStepSequence) -> void: _sequence.effect_result = host.gain_draw_pile_card_by_uid(owner_player_id, card_uid, get_id()),
 			func(_sequence: RuleStepSequence) -> void:
 				if _sequence.effect_result != null and _sequence.effect_result.completed and bool(_sequence.effect_result.result.get("success", false)):
-					announce_activation({"gained_card_uid":card_uid, "gained_card_id":PEACH_DEFINITION_ID}),
+					announce_activation({"gained_card_uid":card_uid, "gained_card_id":PEACH_DEFINITION_ID}, presentation),
 		])
 		return
 	# 牌堆中没有【桃】时本效果无牌可得；不洗牌、不改动牌堆，也不产生任何日志与错误。

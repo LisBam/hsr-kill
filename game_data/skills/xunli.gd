@@ -91,6 +91,8 @@ var _turn_player_id: int = NO_TURN_PLAYER
 func _init() -> void:
 	super({
 		"id":"xunli",
+		"audio":3,
+		"direct":true,
 		"name":"巡礼",
 		"trigger":"phaseBegin",
 		"ui_enabled":false,
@@ -145,7 +147,7 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	_snapshot_override_targets(turn_player_id)
 	# 快照完成后才开启改写，保证接下来的三个阶段都使用同一份目标集合。
 	_distance_override_active = true
-	announce_activation({"turn_player_id":_turn_player_id, "round_number":_used_round_number, "distance_target_ids":_override_target_ids.keys()})
+	log_skill_and_commit({"turn_player_id":_turn_player_id, "round_number":_used_round_number, "distance_target_ids":_override_target_ids.keys()})
 	# 本确认窗口此刻仍在等待响应，控制器会拒绝“已有待响应选择”期间创建的新请求，
 	# 而额外阶段一开始就要派发自己的阶段窗口，因此先延后到统一结算管线清空后再启动阶段链。
 	if host.has_pending_card_choice():

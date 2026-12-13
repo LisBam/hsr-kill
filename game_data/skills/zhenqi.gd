@@ -52,6 +52,9 @@ const AI_RECOVER_NEED_PER_MISSING_HP: float = NonameAIEvaluator.HP_RESOURCE_VALU
 func _init() -> void:
 	super({
 		"id": "zhenqi",
+		# 其他角色可代为发动，框架按当前持有者身份解析专属配音。
+		"audio":3,
+		"direct":true,
 		"name": "振旗",
 		"trigger": "phaseBegin",
 		"ui_enabled": false,
@@ -193,7 +196,7 @@ func _continue_recipient(context: Dictionary, response: ChoiceResponse) -> bool:
 			else:
 				return
 			# 发动表现目标；保留原受益者字段供结算历史读取，同时写入通用target_id让桌面动态指示线稳定指向受益角色。
-			announce_activation_for_player(turn_player_id, {"cost_option_id":cost_option_id, "recipient_id":recipient_id, "target_id":recipient_id})
+			log_skill_and_commit({"cost_option_id":cost_option_id, "recipient_id":recipient_id, "target_id":recipient_id}, turn_player_id)
 			observe_identity_behavior([recipient_id], {"target_result":IDENTITY_TARGET_RESULT})
 			if effect_id == DRAW_EFFECT_ID:
 				host.draw(recipient_id, EFFECT_AMOUNT)

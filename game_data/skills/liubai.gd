@@ -22,6 +22,7 @@ const SKILL_LOSS_COST: float = 1.0
 func _init() -> void:
 	super({
 		"id":"liubai",
+		"audio":1,
 		"name":"留白",
 		"trigger":["active", "phaseEnd"],
 		"enable":"phaseUse",
@@ -55,11 +56,13 @@ func can_activate(_context: Dictionary = {}) -> bool:
 func activate(_context: Dictionary = {}) -> String:
 	if not can_activate():
 		return "【留白】当前不满足发动条件。"
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	# 重置全部其他技能；排除项为自身稳定ID，避免自身的限定技标记被一并清零而变成可重复发动。
 	var reset_count: int = int(host.call("reset_all_other_skills", owner_player_id, get_id()))
 	_clear_turn_number = host.state.turn_number
 	# 技能正文只承诺“重置”与“失去”，重置数量写入公告供界面与AI复盘，不参与任何规则判定。
-	announce_activation({"reset_count":reset_count, "clear_turn_number":_clear_turn_number})
+	announce_activation({"reset_count":reset_count, "clear_turn_number":_clear_turn_number}, presentation)
 	return ""
 
 

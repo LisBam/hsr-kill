@@ -25,6 +25,7 @@ var _used_current_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": "quanlei",
+		"audio":3,
 		"name": "全垒",
 		"trigger": "active",
 		"enable": ["phaseUse"],
@@ -127,10 +128,12 @@ func _execute_conversion(material_card_uid: int, target_ids: Array[int]) -> bool
 		return false
 	# 单材料数组；用于控制器统一移动、回放和最终弃牌。
 	var material_card_uids: Array[int] = [material_card_uid]
-	if not bool(host.call("execute_virtual_card_use", owner_player_id, THUNDER_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", VIRTUAL_RULE_OVERRIDES)):
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if not bool(host.call("execute_virtual_card_use", owner_player_id, THUNDER_SLASH_DEFINITION_ID, material_card_uids, target_ids, "", VIRTUAL_RULE_OVERRIDES, {}, declaration)):
 		return false
 	_used_current_play_phase = true
-	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":THUNDER_SLASH_DEFINITION_ID})
+	announce_activation({"material_card_uid":material_card_uid, "target_ids":target_ids.duplicate(), "virtual_card_id":THUNDER_SLASH_DEFINITION_ID}, declaration)
 	observe_identity_behavior(target_ids, {"target_result":-1.5, "damage":true, "respond_shan":true, "nature_damage":true})
 	return true
 

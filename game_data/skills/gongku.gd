@@ -7,6 +7,8 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "gongku",
+		"audio":true,
+		"direct":true,
 		"name": "共苦",
 		"trigger": "dieAfter",
 		"ui_enabled": false,
@@ -51,11 +53,11 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 	# 选择项稳定 ID；仅接受 recover 与 draw_two。
 	var control_id: String = str(response.control_id)
 	if control_id == "recover":
-		announce_activation({"choice":"recover", "victim_id":int(context.get("victim_id", -1))})
+		log_skill_and_commit({"choice":"recover", "victim_id":int(context.get("victim_id", -1))})
 		host.call("recover", owner_player_id, owner_player_id, 1, "gongku")
 		return true
 	if control_id == "draw_two":
-		announce_activation({"choice":"draw_two", "victim_id":int(context.get("victim_id", -1))})
+		log_skill_and_commit({"choice":"draw_two", "victim_id":int(context.get("victim_id", -1))})
 		host.call("draw", owner_player_id, 2)
 		return true
 	return true

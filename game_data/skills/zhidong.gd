@@ -43,6 +43,7 @@ const AI_DUEL_TARGET_DOUZHI_DETERRENT: float = 1.0
 func _init() -> void:
 	super({
 		"id":"zhidong",
+		"audio":3,
 		"name":"制动",
 		"trigger":"active/damageBegin3",
 		"enable":["phaseUse", "chooseToRespond"],
@@ -71,8 +72,10 @@ func _on_damage_begin_three(event: RuleEvent) -> void:
 	var direct_response_count: int = int(host.call("get_card_direct_response_count_excluding_player", parent_card_uid, owner_player_id))
 	if direct_response_count <= 0:
 		return
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	event.data["amount"] = maxi(int(event.data.get("amount", 0)), 0) + direct_response_count
-	announce_activation({"parent_card_uid":parent_card_uid, "direct_response_count":direct_response_count, "damage_bonus":direct_response_count, "damage_target_id":event.target_id})
+	announce_activation({"parent_card_uid":parent_card_uid, "direct_response_count":direct_response_count, "damage_bonus":direct_response_count, "damage_target_id":event.target_id}, presentation)
 
 
 ## 判断制动在主动使用或打出【杀】入口是否有至少1枚“斗志”并满足对应牌规则。
@@ -126,8 +129,10 @@ func _execute_slash(target_ids: Array[int]) -> bool:
 		return false
 	# 支付后的剩余“斗志”；成功记录中公开该值供回放和学习调试。
 	var remaining_count: int = int(host.call("change_player_mark_count", owner_player_id, DOUZHI_MARK_ID, -SLASH_MARK_COST))
-	if bool(host.call("execute_cardless_virtual_card_use", owner_player_id, SLASH_DEFINITION_ID, target_ids, "")):
-		announce_activation({"target_ids":target_ids.duplicate(), "mark_cost":SLASH_MARK_COST, "remaining_mark_count":remaining_count, "virtual_card_id":SLASH_DEFINITION_ID})
+	# 只预留技能身份，取消或未通过用牌校验不会发声。正式声明时由牌事件选用语音。
+	var declaration: Dictionary = view_as_declaration(target_ids)
+	if bool(host.call("execute_cardless_virtual_card_use", owner_player_id, SLASH_DEFINITION_ID, target_ids, "", {}, {}, declaration)):
+		announce_activation({"target_ids":target_ids.duplicate(), "mark_cost":SLASH_MARK_COST, "remaining_mark_count":remaining_count, "virtual_card_id":SLASH_DEFINITION_ID}, declaration)
 		observe_identity_behavior(target_ids, {"target_result":AI_SLASH_TARGET_RESULT, "damage":true, "respond_shan":true})
 		return true
 	host.call("change_player_mark_count", owner_player_id, DOUZHI_MARK_ID, SLASH_MARK_COST, _build_douzhi_mark_data())
@@ -139,9 +144,9 @@ func get_cardless_response_definition_id(response_patterns: Array[String]) -> St
 	return SLASH_DEFINITION_ID if response_patterns.has("sha") else ""
 
 
-## 无材料【杀】实际打出后记录制动响应发动；标记费用不会在此重复扣除。
-func on_cardless_response_consumed(response_pattern: String, virtual_definition_id: String) -> void:
-	announce_activation({"response_pattern":response_pattern, "mark_cost":SLASH_MARK_COST, "remaining_mark_count":_get_douzhi_count(), "virtual_card_id":virtual_definition_id})
+## 额外写入制动的已付标记和剩余量，其余响应事实由统一消费步骤登记一次。
+func cardless_response_facts() -> Dictionary:
+	return {"mark_cost":SLASH_MARK_COST, "remaining_mark_count":_get_douzhi_count()}
 
 
 ## 返回普通【杀】当前全部合法单目标；统一规则服务处理攻击范围、次数和来牌限制。

@@ -7,6 +7,7 @@ extends SkillDefinition
 func _init() -> void:
 	super({
 		"id": "jianlei",
+		"audio":2,
 		"name": "坚垒",
 		"trigger": "useCardToPlayer",
 		"ui_enabled": false,
@@ -64,11 +65,12 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 			if sequence.effect_result == null or sequence.effect_result.count <= 0 or current_target == null or not current_target.alive or current_target.out_of_game or current_target.character_generation != target_generation or not host.is_processing_black_slash(card_uid):
 				sequence.finish()
 				return
+			sequence.context["presentation"] = log_skill([target_id])
 			# 横置状态切换；目标已横置时再次横置会恢复竖直，但仍照常令本次黑色【杀】无效。
 			host.toggle_player_linked(target_id, owner_player_id, get_id()),
 		func(_sequence: RuleStepSequence) -> void:
 			host.exclude_card_target(card_uid, target_id, get_id())
-			announce_activation({"card_uid":card_uid, "cost_card_uid":shan_uid, "target_id":target_id})
+			announce_activation({"card_uid":card_uid, "cost_card_uid":shan_uid, "target_id":target_id}, _sequence.context.presentation)
 			observe_identity_behavior([target_id], {"target_result":1.0}),
 	])
 	return true

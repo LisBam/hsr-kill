@@ -47,6 +47,7 @@ var _pending_batches: Dictionary = {}
 func _init() -> void:
 	super({
 		"id":"fanyin",
+		"audio":2,
 		"name":"泛音",
 		"trigger":"active/cardsDiscardedBatchAfter",
 		"enable":"phaseUse",
@@ -201,8 +202,10 @@ func _finish_batch(batch_id: int) -> void:
 	var owner: PlayerState = get_owner_skill_player().get_state()
 	if owner == null or not owner.alive or owner.out_of_game:
 		return
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill()
 	host.call("draw", owner_player_id, RED_DRAW_COUNT)
-	announce_activation({"effect":"red", "round_count":get_reincarnation_round_count(), "draw_count":RED_DRAW_COUNT, "discard_batch_id":batch_id})
+	announce_activation({"effect":"red", "round_count":get_reincarnation_round_count(), "draw_count":RED_DRAW_COUNT, "discard_batch_id":batch_id}, presentation)
 
 
 ## 返回持有者手牌区与装备区中当前轮回节要求花色的候选；公开花色由持有者本人查看。

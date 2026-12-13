@@ -72,6 +72,7 @@ const AI_INVALID_PENALTY: float = -100.0
 func _init() -> void:
 	super({
 		"id":"lijie",
+		"audio":2,
 		"name":"礼节",
 		"trigger":"cardsGainedBatchAfter/recoverAfter",
 		"ui_enabled":false,
@@ -174,9 +175,11 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 			return true
 		# 回复前体力；只有实际回复成立时才记录发动，满体力调用保持无副作用。
 		var previous_hp: int = host.state.get_player(source_id).hp
+		# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+		var presentation: Dictionary = log_skill({"target_id":source_id}) if previous_hp < host.state.get_player(source_id).max_hp else {}
 		host.call("recover", owner_player_id, source_id, RECOVER_AMOUNT, REASON_LIJIE)
 		if host.state.get_player(source_id).hp > previous_hp:
-			announce_activation({"target_id":source_id, "recover":RECOVER_AMOUNT})
+			announce_activation({"target_id":source_id, "recover":RECOVER_AMOUNT}, presentation)
 		return true
 	return false
 

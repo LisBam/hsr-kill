@@ -61,6 +61,7 @@ var _applied_game_start: bool = false
 func _init() -> void:
 	super({
 		"id":"zhuru",
+		"audio":4,
 		"name":"注入",
 		"trigger":"",
 		"ui_enabled":false,
@@ -193,6 +194,8 @@ func _grant_composed_skill(grant_target_id: int, pool_kind: String, timing_key: 
 		return
 	# 授予前已安装的实例键集合；授予后做差集即可精确定位新实例。
 	var keys_before: Array = host.call("get_installed_skill_keys", grant_target_id) as Array
+	# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+	var presentation: Dictionary = log_skill({"target_id":grant_target_id})
 	# 新实例的运行时配置；必须在授予时一并写入，否则安装阶段读不到配置（会订阅不到任何时机）。
 	var runtime_data: Dictionary = {ComposedSkillBase.RUNTIME_KEY_TIMING:timing_key, ComposedSkillBase.RUNTIME_KEY_EFFECT:effect_key}
 	# 实例键；由控制器在同一处完成「分配实例键 → 写配置 → 安装」，因此这里拿到的一定是已生效的实例。
@@ -203,7 +206,7 @@ func _grant_composed_skill(grant_target_id: int, pool_kind: String, timing_key: 
 		return
 	# 动态正文；严格等于「锁定技，<时机>，<效果>。每回合限一次。」，按实例键写入以便多份实例各自显示。
 	host.call("set_skill_display_description", grant_target_id, instance_key, ZhuruComposePools.compose_description(_timing_text(timing_key), _effect_text(pool_kind, effect_key)))
-	announce_activation({"grant_target_id":grant_target_id, "pool_kind":pool_kind, "timing_key":timing_key, "effect_key":effect_key, "instance_key":instance_key})
+	announce_activation({"grant_target_id":grant_target_id, "pool_kind":pool_kind, "timing_key":timing_key, "effect_key":effect_key, "instance_key":instance_key}, presentation)
 
 
 ## 返回时机键对应的玩家可见文本；键非法时回落到键本身，保证正文永远可读而不是空字符串。

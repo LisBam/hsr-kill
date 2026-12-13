@@ -19,6 +19,7 @@ var _tracked_slash_dealt_damage: bool = false
 func _init() -> void:
 	super({
 		"id": "zaixian",
+		"audio":2,
 		"name": "再现",
 		"trigger": "useCardToTargeted",
 		"ui_enabled": false,

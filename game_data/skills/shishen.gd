@@ -16,6 +16,7 @@ const DAMAGE_BONUS_PER_TARGET: int = 1
 func _init() -> void:
 	super({
 		"id":"shishen",
+		"audio":2,
 		"name":"弑神",
 		"trigger":"useCardToTargeted",
 		"ui_enabled":false,

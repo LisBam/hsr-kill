@@ -16,6 +16,7 @@ var _skipped_play_phase_this_turn: bool = false
 func _init() -> void:
 	super({
 		"id": "xingjun",
+		"audio":2,
 		"name": "行军",
 		"trigger": "phaseUseBegin",
 		"enable": "phaseUse",

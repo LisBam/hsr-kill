@@ -8,7 +8,7 @@ extends RefCounted
 ## 导出包中音频资源的磁盘文件名会被改写为 .oggvorbisstr 等导入名，目录扫描结果不可靠。
 
 
-## 技能音效目录；技能音效文件名以技能源码文件名（即技能ID）为基准。
+## 技能音效目录；技能音效以稳定技能 ID 或 audio 声明的音源别名为基准。
 const SKILL_AUDIO_DIR: String = "res://game_data/skills/audio"
 
 ## 卡牌音效目录；性别专属配音放在该目录的 male/female 子目录中，根目录保留不分性别的通用文件。
@@ -20,7 +20,7 @@ const CARD_GENDER_MALE: String = "male"
 ## 卡牌音效的女声子目录名；与角色定义中的 gender 取值完全一致。
 const CARD_GENDER_FEMALE: String = "female"
 
-## 卡牌基础伴随音效基名；与具体牌名无关，每一张牌被使用或打出时都会播放。
+## 卡牌基础伴随音效基名；与具体牌名无关，仅在选用牌音时播放。
 ## 它是叠加在专属牌名配音之下的固定一层，因此不是“缺失时才用”的兜底素材。
 const CARD_DEFAULT_AUDIO_BASENAME: String = "default"
 
@@ -111,7 +111,7 @@ func resolve_skill_voice_pool(skill_id: String, character_id: String) -> Array[S
 
 ## 解析卡牌被使用或打出时应当播放的全部音效路径，按播放先后排列。
 ## 卡牌音效由两层叠加而成：
-## 一、基础伴随音效 default：每一张牌被使用或打出时都会播放，与牌名无关，因此任何卡牌都至少有它；
+## 一、基础伴随音效 default：仅在选用牌音时播放，与牌名无关，因此任何卡牌都至少有它；
 ## 二、专属牌名配音：按“性别 → 名称体系”由精确到笼统逐级解析，命中哪一级就用哪一级，缺失时不播放。
 ## 返回数组可能只含基础音效（该牌没有专属配音），也可能为空（连基础素材都缺失）。
 ## 同一张牌的“使用”与“打出”共用同一组音效，因此本函数不需要动作模式参数。

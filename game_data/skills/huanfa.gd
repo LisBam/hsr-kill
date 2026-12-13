@@ -31,6 +31,8 @@ const INVALID_EXTRA_PLAY_PHASE_TARGET_SCORE: float = -20.0
 func _init() -> void:
 	super({
 		"id": "huanfa",
+		"audio":2,
+		"direct":true,
 		"name": "焕发",
 		"trigger": "phaseEnd",
 		"ui_enabled": false,
@@ -66,8 +68,10 @@ func continue_selection(context: Dictionary, response: ChoiceResponse) -> bool:
 		if get_skill_player(target_id).addPlayPhase():
 			_used_this_round = true
 			# 原文“摸一张牌并执行一个额外的出牌阶段”；阶段已进入排队，摸牌会在该阶段实际开始前完成。
+			# 校验通过后公开发动，效果完成时沿用该凭证提交实际结果与次数。
+			var presentation: Dictionary = log_skill({"target_id":target_id})
 			host.call("draw", target_id, TARGET_DRAW_CARD_COUNT)
-			announce_activation({"target_id":target_id})
+			announce_activation({"target_id":target_id}, presentation)
 			observe_identity_behavior([target_id], {"target_result":1.0})
 	return true
 

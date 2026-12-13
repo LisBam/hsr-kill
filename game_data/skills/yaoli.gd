@@ -13,6 +13,7 @@ var _used_this_play_phase: bool = false
 func _init() -> void:
 	super({
 		"id": "yaoli",
+		"audio":2,
 		"name": "药理",
 		"trigger": "active",
 		"enable": "phaseUse",
@@ -79,6 +80,8 @@ func _execute_gift(card_uid: int, target_id: int) -> bool:
 	var card: CardInstance = owner.find_hand_card(card_uid) if owner != null else null
 	if card == null or card.get_color() != "red":
 		return false
+	# 本次公开发动先于效果，异步完成后只结算实际结果。
+	var presentation: Dictionary = log_skill({"target_id":target_id})
 	# 本次结果仅运行期持有；后一步读取完整完成状态，不把请求受理当作交牌成功。
 	return run_steps([
 		func(_sequence: RuleStepSequence) -> void: _sequence.effect_result = host.transfer_hand_card_as(owner_player_id, target_id, card_uid, MEDICINE_DEFINITION_ID, get_id()),
@@ -86,7 +89,7 @@ func _execute_gift(card_uid: int, target_id: int) -> bool:
 			if _sequence.effect_result == null or not _sequence.effect_result.completed or not bool(_sequence.effect_result.result.get("success", false)):
 				return
 			_used_this_play_phase = true
-			announce_activation({"card_uid":card_uid, "target_id":target_id})
+			announce_activation({"card_uid":card_uid, "target_id":target_id}, presentation)
 			observe_identity_behavior([target_id], {"target_result":1.0, "gain":true}),
 	]) >= 0
 
