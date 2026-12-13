@@ -200,7 +200,6 @@ static func apply_interaction_button(button: Button, background_color: Color = U
 	button.add_theme_stylebox_override("normal", make_decade_button(resolved_background_color, resolved_border_color, emphasized))
 	button.add_theme_stylebox_override("hover", make_decade_button(resolved_background_color.lightened(0.10), resolved_border_color.lightened(0.08), emphasized))
 	button.add_theme_stylebox_override("pressed", make_decade_button(resolved_background_color.darkened(0.12), resolved_border_color, emphasized))
-	button.add_theme_stylebox_override("focus", make_decade_button(resolved_background_color, resolved_border_color, emphasized))
 	button.add_theme_stylebox_override("disabled", make_decade_button(get_color("disabled_button"), get_color("disabled_button_border"), false))
 	button.add_theme_color_override("font_color", get_color("button_font"))
 	button.add_theme_color_override("font_hover_color", get_color("button_hover_font"))

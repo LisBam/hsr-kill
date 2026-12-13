@@ -1020,6 +1020,11 @@ func _run() -> void:
 	if first_candidate.scale.x <= 1.0 or information_box.is_hover_information_visible():
 		_fail("selection_hover_scale:%s" % first_candidate.scale)
 		return
+	# 检查放大后的实际徽章范围，牌身在框内时徽章也必须完整显示。
+	var badge_rect := (first_candidate.get_node("FactionBadge") as Control).get_global_rect()
+	if not candidate_area.get_global_rect().encloses(badge_rect):
+		_fail("selection_hover_badge_clipped:%s" % badge_rect)
+		return
 	await _wait_for_hover_information_delay()
 	if not information_box.is_hover_information_visible() or information_box.get_hover_title_text() != "杰帕德" or not information_box.get_hover_description_text().contains(str(hovered_character_skill.get("description", ""))):
 		_fail("selection_hover_information:%s" % information_box.get_hover_title_text())

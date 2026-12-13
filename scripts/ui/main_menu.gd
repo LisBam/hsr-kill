@@ -1981,7 +1981,6 @@ func _apply_spin_box_style(spin_box: SpinBox) -> void:
 	# 直接指定全局回退字体，保证运行时创建的 SpinBox 编辑框与菜单其余中文控件使用同一字体来源。
 	line_edit.add_theme_font_override("font", Typography.MEDIUM)
 	line_edit.add_theme_stylebox_override("normal", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("panel"), BattleUIStyle.get_color("border"), false))
-	line_edit.add_theme_stylebox_override("focus", MENU_STYLE.make_decade_button(BattleUIStyle.get_color("action_button"), BattleUIStyle.get_color("accent"), true))
 	line_edit.add_theme_color_override("font_color", BattleUIStyle.get_color("text_primary"))
 	line_edit.add_theme_color_override("font_selected_color", BattleUIStyle.get_color("text_primary"))
 	line_edit.add_theme_color_override("font_uneditable_color", BattleUIStyle.get_color("text_secondary"))

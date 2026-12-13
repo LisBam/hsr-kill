@@ -868,7 +868,6 @@ func _apply_line_edit_style(line_edit: LineEdit) -> void:
 		return
 	line_edit.add_theme_font_override("font", Typography.MEDIUM)
 	line_edit.add_theme_stylebox_override("normal", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("border"), false))
-	line_edit.add_theme_stylebox_override("focus", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("action_button"), BATTLE_STYLE.get_color("accent"), true))
 	line_edit.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
 	line_edit.add_theme_color_override("font_placeholder_color", BATTLE_STYLE.get_color("text_muted"))
 	line_edit.add_theme_color_override("caret_color", BATTLE_STYLE.get_color("accent"))

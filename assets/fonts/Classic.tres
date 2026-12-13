@@ -6,6 +6,8 @@
 [ext_resource type="FontVariation" path="res://assets/fonts/Bold.tres" id="Bold"]
 [ext_resource type="FontVariation" path="res://assets/fonts/Caption.tres" id="Caption"]
 
+[sub_resource type="StyleBoxEmpty" id="NoFocusRing"]
+
 [resource]
 default_font = ExtResource("Regular")
 Label/fonts/font = ExtResource("Medium")
@@ -28,3 +30,22 @@ ItemList/fonts/font = ExtResource("Medium")
 Tree/fonts/font = ExtResource("Medium")
 PopupMenu/fonts/font = ExtResource("Medium")
 TextEdit/fonts/font = ExtResource("Medium")
+Button/styles/focus = SubResource("NoFocusRing")
+OptionButton/styles/focus = SubResource("NoFocusRing")
+MenuButton/styles/focus = SubResource("NoFocusRing")
+CheckBox/styles/focus = SubResource("NoFocusRing")
+CheckButton/styles/focus = SubResource("NoFocusRing")
+LinkButton/styles/focus = SubResource("NoFocusRing")
+LineEdit/styles/focus = SubResource("NoFocusRing")
+TextEdit/styles/focus = SubResource("NoFocusRing")
+RichTextLabel/styles/focus = SubResource("NoFocusRing")
+Tree/styles/focus = SubResource("NoFocusRing")
+ItemList/styles/focus = SubResource("NoFocusRing")
+ScrollContainer/styles/focus = SubResource("NoFocusRing")
+PanelContainer/styles/focus = SubResource("NoFocusRing")
+TabBar/styles/focus = SubResource("NoFocusRing")
+TabContainer/styles/focus = SubResource("NoFocusRing")
+HSlider/styles/focus = SubResource("NoFocusRing")
+VSlider/styles/focus = SubResource("NoFocusRing")
+ColorPickerButton/styles/focus = SubResource("NoFocusRing")
+CodeEdit/styles/focus = SubResource("NoFocusRing")

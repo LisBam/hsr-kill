@@ -504,7 +504,6 @@ func _apply_spin_box_style(spin_box: SpinBox) -> void:
 	# 局内重开设置与主菜单共用全局回退字体，避免车轮战候选数量输入在主题刷新后使用不同的默认字形。
 	line_edit.add_theme_font_override("font", Typography.MEDIUM)
 	line_edit.add_theme_stylebox_override("normal", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("border"), false))
-	line_edit.add_theme_stylebox_override("focus", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), true))
 	line_edit.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
 	line_edit.add_theme_color_override("font_selected_color", BATTLE_STYLE.get_color("text_primary"))
 	line_edit.add_theme_color_override("font_uneditable_color", BATTLE_STYLE.get_color("text_secondary"))
@@ -519,7 +518,6 @@ func _apply_option_button_style(option_button: OptionButton) -> void:
 	option_button.add_theme_stylebox_override("normal", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("border"), false))
 	option_button.add_theme_stylebox_override("hover", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("action_button"), BATTLE_STYLE.get_color("accent"), false))
 	option_button.add_theme_stylebox_override("pressed", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("action_button").darkened(0.12), BATTLE_STYLE.get_color("accent"), true))
-	option_button.add_theme_stylebox_override("focus", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("panel"), BATTLE_STYLE.get_color("accent"), true))
 	option_button.add_theme_stylebox_override("disabled", BATTLE_STYLE.make_decade_button(BATTLE_STYLE.get_color("disabled_button"), BATTLE_STYLE.get_color("disabled_button_border"), false))
 	option_button.add_theme_color_override("font_color", BATTLE_STYLE.get_color("text_primary"))
 	option_button.add_theme_color_override("font_hover_color", BATTLE_STYLE.get_color("button_hover_font"))

@@ -119,6 +119,8 @@ const IDENTITY_OPTIONS: Array[Dictionary] = [
 
 ## 候选武将悬停时的放大倍数；默认1.08提供清晰反馈且不会明显遮挡相邻牌，运行时无需动态修改。
 @export_range(1.0, 1.25, 0.01) var candidate_hover_scale: float = 1.08
+## 放大时在徽章、牌框和滚动区边缘之间保留的逻辑像素，避免贴边裁切。
+const HOVER_EDGE_GAP := 2.0
 
 ## 候选武将悬停放大与恢复的过渡时长；默认0.14秒兼顾响应速度与缩放可见性，运行时无需动态修改。
 @export_range(0.0, 0.5, 0.01) var candidate_hover_transition_seconds: float = 0.14
@@ -1534,6 +1536,18 @@ func _on_candidate_hover_changed(hovered: bool, character_id: String) -> void:
 	var base_position: Vector2 = _candidate_base_positions[character_id]
 	# 当前目标位置；Node2D 默认以左上角为原点，因此需要显式中心补偿。
 	var target_position: Vector2 = base_position - character_view.card_size * (target_scale_value - base_scale_value) * 0.5
+	if hovered:
+		# 滚动区的可视范围换算到候选内容坐标，排除右侧滚动条。
+		var viewport_rect := Rect2(-_candidate_content.position, _candidate_area.size)
+		var scroll_bar := (_candidate_area as ScrollContainer).get_v_scroll_bar()
+		if scroll_bar.visible:
+			viewport_rect.size.x -= scroll_bar.size.x
+		# 已滚出一部分的牌不强行拉回视口，避免鼠标悬停时跨行跳动。
+		if viewport_rect.encloses(Rect2(base_position, character_view.card_size * base_scale_value)):
+			# 势力章向左上突出，牌体原点并非可见外沿。
+			var badge := character_view.get_node("FactionBadge") as Control
+			var safe_rect := viewport_rect.grow(-HOVER_EDGE_GAP)
+			target_position = target_position.clamp(safe_rect.position - badge.position * target_scale_value, safe_rect.end - character_view.card_size * target_scale_value)
 	character_view.z_index = 10 if hovered else 0
 	if candidate_hover_transition_seconds <= 0.0:
 		character_view.scale = Vector2.ONE * target_scale_value

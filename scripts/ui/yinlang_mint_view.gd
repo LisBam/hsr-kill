@@ -163,7 +163,6 @@ func refresh_ui_style() -> void:
 	_card_scroll.add_theme_stylebox_override("panel", BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), 1, 6))
 	# 输入框样式；深蓝底与蓝青描边，聚焦时描边换成强调色。
 	_name_edit.add_theme_stylebox_override("normal", BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_border"), 1, 4))
-	_name_edit.add_theme_stylebox_override("focus", BATTLE_STYLE.make_panel(BATTLE_STYLE.get_color("tech_panel"), BATTLE_STYLE.get_color("tech_accent"), 2, 4))
 	_name_edit.add_theme_color_override("font_color", BATTLE_STYLE.get_color("tech_accent"))
 	_name_edit.add_theme_color_override("caret_color", BATTLE_STYLE.get_color("tech_accent"))
 	_name_edit.add_theme_color_override("font_placeholder_color", BATTLE_STYLE.get_color("text_muted"))

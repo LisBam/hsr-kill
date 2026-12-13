@@ -53,16 +53,11 @@ static func tab(button: Button, profile: bool = false) -> void:
 
 ## 搜索框使用暗底放大镜，昵称使用浅底编辑图标。文字区域避开图标与清除键。
 static func field(edit: LineEdit, search: bool) -> void:
-	for state: String in ["normal", "focus"]:
-		# 焦点边框保持输入区尺寸稳定。
-		var box := ART.flat(Color("191b1ec4") if search else Color("f6efe1"), Color("94866d") if search else Color("bc9d6d"))
-		box.content_margin_left = 39 if search else 13
-		box.content_margin_right = 12
-		if state == "focus":
-			box.border_color = Color("eac887")
-			box.shadow_size = 6
-			box.shadow_color = Color("dfbb7544")
-		edit.add_theme_stylebox_override(state, box)
+	# 焦点边框保持输入区尺寸稳定。
+	var box := ART.flat(Color("191b1ec4") if search else Color("f6efe1"), Color("94866d") if search else Color("bc9d6d"))
+	box.content_margin_left = 39 if search else 13
+	box.content_margin_right = 12
+	edit.add_theme_stylebox_override("normal", box)
 	edit.add_theme_color_override("font_color", ART.LIGHT if search else ART.INK)
 	edit.add_theme_color_override("font_placeholder_color", Color("d1be9a"))
 	edit.add_theme_color_override("caret_color", ART.GOLD if search else ART.INK)

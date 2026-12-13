@@ -76,9 +76,6 @@ static func apply_interaction_button(button: Button, background_color: Color = U
 	button.add_theme_stylebox_override("pressed", make_decade_button(background.darkened(0.10), border, true))
 	button.add_theme_stylebox_override("hover_pressed", make_decade_button(background.darkened(0.04), border.lightened(0.12), true))
 	# 焦点只描边；透明底防止Godot叠加focus样式遮住hover/pressed状态。
-	var focus_style: StyleBoxFlat = make_decade_button(Color.TRANSPARENT, BattleUIStyle.get_color("text_primary"), true)
-	focus_style.set_border_width_all(2)
-	button.add_theme_stylebox_override("focus", focus_style)
 	button.add_theme_stylebox_override("disabled", make_decade_button(BattleUIStyle.get_color("disabled_button"), BattleUIStyle.get_color("disabled_button_border")))
 	# 主要按钮使用深字以保持金色实底上的对比度，普通按钮使用主题文字语义。
 	var text_color: Color = BattleUIStyle.readable_ink(background)

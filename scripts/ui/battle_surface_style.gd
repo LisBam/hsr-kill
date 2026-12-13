@@ -96,12 +96,9 @@ static func apply_interaction_button(button: Button, background_color: Color = U
 	button.add_theme_stylebox_override("disabled", make_decade_button(get_color("disabled_button"), get_color("disabled_button_border")))
 	button.add_theme_color_override("font_disabled_color", get_color("disabled_button_font"))
 	# 焦点只绘制亮色细边，不给键盘焦点叠加浅色背景。
-	var focus: StyleBoxFlat = make_decade_button(Color.TRANSPARENT, get_color("accent"), true)
-	focus.set_border_width_all(2)
-	button.add_theme_stylebox_override("focus", focus)
 	if button.get_parent() != null and button.get_parent().name == &"ActionRow":
 		button.add_theme_font_override("font", Typography.SEMIBOLD)
-		for state: String in ["normal", "pressed", "hover", "hover_pressed", "disabled", "focus"]:
+		for state: String in ["normal", "pressed", "hover", "hover_pressed", "disabled"]:
 			# 只修改本次新建的按钮材质，不改变场景资源和其他按钮的圆角。
 			var pill := button.get_theme_stylebox(state) as StyleBoxFlat
 			pill.set_corner_radius_all(21)

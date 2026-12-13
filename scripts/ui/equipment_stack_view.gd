@@ -254,7 +254,6 @@ func _create_equipment_row(slot: String, equipment_card: Dictionary, card_defini
 	var hover_style: StyleBoxFlat = _make_row_style(BattleUIStyle.get_color("equipment_hover_background"), row_border_color, border_width)
 	equipment_row.add_theme_stylebox_override("normal", normal_style)
 	equipment_row.add_theme_stylebox_override("disabled", normal_style)
-	equipment_row.add_theme_stylebox_override("focus", normal_style)
 	equipment_row.add_theme_stylebox_override("hover", hover_style)
 	equipment_row.add_theme_stylebox_override("pressed", hover_style)
 	# 装备完整说明；悬停时同时展示槽位、当前名称和卡牌规则描述，空槽只说明槽位名称。

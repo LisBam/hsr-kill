@@ -115,9 +115,9 @@ static func paper_check(check: CheckBox) -> void:
 
 ## 编辑区保持纸面底色，焦点只改变金边，避免输入文字被选中态的亮底淹没。
 static func input_field(edit: LineEdit) -> void:
-	for state: String in ["normal", "focus", "read_only"]:
+	for state: String in ["normal", "read_only"]:
 		# 相同内边距防止输入框获得焦点后文字跳动。
-		var box := flat(Color("fffaf0"), Color("b48742") if state == "focus" else Color("c4ac86"), 6)
+		var box := flat(Color("fffaf0"), Color("c4ac86"), 6)
 		box.content_margin_left = 12
 		box.content_margin_right = 10
 		edit.add_theme_stylebox_override(state, box)

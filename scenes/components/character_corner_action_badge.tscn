@@ -40,5 +40,4 @@ theme_override_font_sizes/font_size = 10
 theme_override_styles/normal = SubResource("StyleActionNormal")
 theme_override_styles/hover = SubResource("StyleActionHover")
 theme_override_styles/pressed = SubResource("StyleActionHover")
-theme_override_styles/focus = SubResource("StyleActionNormal")
 script = ExtResource("1_script")
