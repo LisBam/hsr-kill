@@ -294,6 +294,8 @@ func _execute_clause2(target_id: int) -> void:
 	var stopped: Array[bool] = [false]
 	# 本次公开发动先于效果，异步完成后只结算实际结果。
 	var presentation: Dictionary = log_skill({"target_id":target_id})
+	# 仅主动段随公开语音切入一次，首段弃牌和每次重复取牌都不触发。
+	cut_in()
 	# 当前一张独立结果；后一条记录步骤读取后，下一次取牌才覆盖。
 	# 有限重复内容；一次取得包含其完整lose/gain/批次After。
 	var steps: Array[Callable] = []

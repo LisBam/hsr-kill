@@ -543,6 +543,14 @@ func _test_fengkou_clause1_triggers_in_game_start_window() -> bool:
 ## 【风口】第二段：按「1 + 第一段发动次数」连续获得随机手牌，随后永久失去本技能。
 func _test_fengkou_clause2_repeats_and_loses_skill() -> bool:
 	_reset_state(2)
+	_controller.state.get_player(0).character_id = "shajin"
+	# 记录两段中的立绘请求，首段与等待选人时应为空，两次取牌只有一次切入。
+	var cut_ins: Array[String] = []
+	# 局部监听器，确认目标后解除，避免影响后续用例。
+	var capture := func(data: Dictionary) -> void:
+		if data.kind == "skill_cut_in":
+			cut_ins.append(str(data.skill_id))
+	_controller.voice_presentation_requested.connect(capture)
 	if _install_skill(0, "fengkou") == null:
 		return _fail("fengkou_clause2_install")
 	_fill_draw_pile(6)
@@ -576,8 +584,13 @@ func _test_fengkou_clause2_repeats_and_loses_skill() -> bool:
 		return _fail("fengkou_clause2_kind=%s" % _pending_kind())
 	if int((_controller._pending_card_choice.get("context", {}) as Dictionary).get("repeat_total", -1)) != 2:
 		return _fail("fengkou_repeat_total=%d" % int((_controller._pending_card_choice.get("context", {}) as Dictionary).get("repeat_total", -1)))
+	if not cut_ins.is_empty():
+		return _fail("fengkou_early_cut_in")
 	if not _submit_choice(0, [], [1], true):
 		return false
+	_controller.voice_presentation_requested.disconnect(capture)
+	if cut_ins != ["fengkou"]:
+		return _fail("fengkou_cut_in_count")
 	if _controller.state.get_player(0).hand.size() != 2:
 		return _fail("fengkou_gained=%d" % _controller.state.get_player(0).hand.size())
 	if _controller.state.get_player(1).hand.size() != 1:

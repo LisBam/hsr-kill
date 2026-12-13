@@ -85,6 +85,7 @@ func present_card(actor_id: int, card_id: String, play_mode: String, key: String
 		_show(result, {"virtual_card_id":card_id, "target_ids":result.get("target_ids", [])}, metadata, fallback)
 	else:
 		result["shown"] = true
+		_send_cut_in(result, metadata)
 	if allow_card_audio and not metadata.get("audio", true):
 		_host.request_card_voice(actor_id, card_id, play_mode)
 	return result
@@ -122,6 +123,13 @@ func _show(ticket: Dictionary, context: Dictionary, metadata: Dictionary, fallba
 	presentation_context["activation_id"] = ticket.activation_id
 	_host.skill_activated.emit(player_id, skill_name, presentation_context)
 	_send_voice(ticket, metadata, fallback)
+	_send_cut_in(ticket, metadata)
+
+
+## 普通发动紧随语音。关闭提示的技能也可单独开启立绘，独立点播音频不等于发动。
+func _send_cut_in(ticket: Dictionary, metadata: Dictionary) -> void:
+	if metadata.get("Cut_in", false):
+		_host.request_skill_cut_in(int(ticket.player_id), SkillDefinition.base_skill_id_of(str(ticket.instance_key)), str(metadata.get("name", "")))
 
 
 ## 普通发动自动执行表现。手动声明、静默维护、关闭 popup 以及转化牌已接管的路径只提交规则事实。
@@ -160,6 +168,8 @@ func commit(player_id: int, skill_id: String, context: Dictionary, presentation:
 	player.skill_history.append({"skill_id":base_skill_id, "instance_key":instance_key, "skill_name":skill_name, "event_id":_host.state.current_event_id, "turn_number":_host.state.turn_number, "context":context.duplicate(true), "activation_id":ticket.activation_id})
 	if not bool(presentation.get("defer_to_card", false)) and not bool(metadata.get("direct", false)) and bool(metadata.get("popup", not bool(metadata.get("silent", false)))) and bool(context.get("skill_popup", true)):
 		_show(ticket, context, metadata, {})
+	elif not ticket.get("shown", false) and not ticket.get("defer_to_card", false):
+		_send_cut_in(ticket, metadata)
 	# 实际发动时机；区别于主动按钮提交时的兼容skillAfter，触发技与选择恢复后的发动同样从本入口统一发布。
 	var skill_instance: SkillDefinition = _host.get_skill_instance(player_id, instance_key)
 	# 实际发动的纯数据时机负载；包含原上下文、重复标记与当次唯一令牌。

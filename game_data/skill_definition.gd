@@ -31,6 +31,13 @@ const PLAY_PHASE_USAGE_FIELDS: Array[String] = ["_used_this_play_phase", "_used_
 ## 当前技能的完整静态元数据；由具体技能脚本构造并在数据库建立索引时读取。
 var _metadata: Dictionary = {}
 
+## 公开发动时是否随技能语音播放全幅画。限定技与觉醒技默认开启；在 _init 中配置，不影响手动 cut_in()。
+var Cut_in: bool:
+	get:
+		return bool(_metadata.get("Cut_in", false))
+	set(value):
+		_metadata["Cut_in"] = value
+
 ## 当前技能所属玩家 ID；未安装到对局时为 -1，安装后保持稳定 player_id。
 var owner_player_id: int = -1
 
@@ -108,6 +115,8 @@ func _init(metadata: Dictionary = {}) -> void:
 	_metadata["lock"] = lock
 	_metadata["limited"] = limited
 	_metadata["awakening"] = awakening
+	# 复用已包含觉醒技的限定判定，显式 false 优先，兼容小写配置。
+	Cut_in = bool(metadata.get("Cut_in", metadata.get("cutin", limited)))
 	# 锁定技标签位置；索引大于0表示正文具有非锁定前段，索引为0则是完整锁定技。
 	var locked_label_index: int = description.find("锁定技")
 	half_locked = bool(_metadata.get("half_locked", not lock and locked_label_index > 0))
@@ -316,6 +325,12 @@ func play_skill_audio(skill_id: String = "", player_id: int = -1) -> Dictionary:
 	if host == null or not host.has_method("request_skill_voice"):
 		return {}
 	return host.call("request_skill_voice", owner_player_id if player_id < 0 else player_id, get_instance_key() if skill_id.is_empty() else skill_id)
+
+
+## 单独公开本技能的立绘，不发声也不提交发动。默认使用持有者，代发动可指定实际发动者座位。
+func cut_in(player_id: int = -1) -> void:
+	if host != null and host.has_method("request_skill_cut_in"):
+		host.call("request_skill_cut_in", owner_player_id if player_id < 0 else player_id, get_id(), str(_metadata.get("name", "")))
 
 
 ## 返回限定技或觉醒技是否仍有固有发动额度；普通技能始终返回true。

@@ -73,6 +73,7 @@ var _revealed_material_definition_id: String = ""
 func _init() -> void:
 	super({
 		"id":"jianying",
+		"Cut_in":false,
 		"audio":true,
 		"name":"鉴映",
 		"trigger":"active",

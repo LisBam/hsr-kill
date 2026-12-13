@@ -12,6 +12,9 @@ const CHARACTERS_DIRECTORY: String = "res://game_data/characters"
 ## 武将插画自动发现目录；插画基础名必须与对应武将脚本文件名完全一致，运行时不需要在武将元数据中手填路径。
 const CHARACTER_IMAGE_DIRECTORY: String = CHARACTERS_DIRECTORY + "/image"
 
+## 立绘专用目录，与头像独立投放，按武将脚本文件名查找。
+const CHARACTER_FULL_IMAGE_DIRECTORY: String = CHARACTERS_DIRECTORY + "/full_image"
+
 ## 武将插画格式检查顺序；同时存在同名文件时优先使用支持透明通道的 PNG，其次使用 JPG。
 const CHARACTER_IMAGE_EXTENSIONS: Array[String] = ["png", "jpg"]
 
@@ -648,13 +651,24 @@ func get_card_ids_by_type(card_type: String) -> Array[String]:
 	return result
 
 
+## 仅从已注册角色的源码解析全幅画，联机或回放传入的 ID 不参与路径拼接。
+func get_full_image_path(character_id: String) -> String:
+	_ensure_loaded()
+	# 已注册的定义；缺失时跳过演出，不回退到头像。
+	var definition: CharacterDefinition = character_definitions.get(character_id)
+	if definition == null:
+		return ""
+	return _find_character_art_path(definition.get_script().resource_path, CHARACTER_FULL_IMAGE_DIRECTORY)
+
+
 ## 根据武将源码文件基础名自动查找插画；只接受 image 目录中的同名小写 PNG 或 JPG 文件。
-func _find_character_art_path(character_script_path: String) -> String:
+## 全幅画复用相同扩展名顺序，调用方显式传入全幅画目录。
+func _find_character_art_path(character_script_path: String, directory: String = CHARACTER_IMAGE_DIRECTORY) -> String:
 	# 当前武将源码文件基础名；例如 buluoniya.gd 会得到 buluoniya，并且不依赖武将稳定 ID。
 	var character_file_base_name: String = character_script_path.get_file().get_basename()
 	for image_extension: String in CHARACTER_IMAGE_EXTENSIONS:
 		# 当前格式对应的候选资源路径；目录、基础名和扩展名共同组成唯一自动匹配位置。
-		var candidate_path: String = "%s/%s.%s" % [CHARACTER_IMAGE_DIRECTORY, character_file_base_name, image_extension]
+		var candidate_path: String = "%s/%s.%s" % [directory, character_file_base_name, image_extension]
 		if ResourceLoader.exists(candidate_path):
 			return candidate_path
 	return ""

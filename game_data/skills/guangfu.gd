@@ -34,6 +34,7 @@ var _activation_turn_number: int = -1
 func _init() -> void:
 	super({
 		"id":"guangfu",
+		"Cut_in":false,
 		"audio":true,
 		"name":"光覆",
 		"trigger":["active", "phaseEnd"],

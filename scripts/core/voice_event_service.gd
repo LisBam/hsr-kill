@@ -35,6 +35,16 @@ func request_skill_voice(player_id: int, skill_id: String, metadata: Dictionary,
 	return true
 
 
+## 冻结发动者此刻的武将，避免换将或代发动时按语音持有者取错立绘。纯画面类别由音频端忽略。
+func request_skill_cut_in(player_id: int, skill_id: String, skill_name: String) -> void:
+	if _host.state == null or _host.state.game_over or skill_id.is_empty() or skill_name.is_empty():
+		return
+	# 只发送公开角色 ID，空值表示座位无武将，不能用本机视角兜底。
+	var character_id: String = _resolve_player_character_id(player_id)
+	if not character_id.is_empty():
+		_publish({"kind":"skill_cut_in", "player_id":player_id, "character_id":character_id, "skill_id":skill_id, "skill_name":skill_name})
+
+
 ## 同一局的表现序号随可靠通道发送。规则、资源路径与播放结果不进入网络协议。
 func _publish(data: Dictionary) -> void:
 	data["match_id"] = _host.state.match_id

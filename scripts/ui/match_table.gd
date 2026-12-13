@@ -300,6 +300,9 @@ var match_chat_panel: MatchChatPanel
 ## 阿哈时刻过场动画组件；只订阅控制器的阿哈时刻开始信号播放绿幕视频，规则流程不等待其播放结果。
 var ahha_moment_cutscene: AhhaMomentCutscene
 
+## 技能立绘演出层，单桌复用一个队列，统一管理暂停与跨局清理。
+var _skill_cut_in := preload("res://scripts/ui/skill_cut_in.gd").new()
+
 ## 开发者菜单窗口组件；默认隐藏，仅离线对局由局内菜单入口打开。
 ## 组件只发意图信号，所有效果仍由 MatchController 在统一结算管线的空闲边界权威执行。
 var developer_console_panel: DeveloperConsolePanel
@@ -657,6 +660,9 @@ func _ready() -> void:
 	_create_game_settlement_panel()
 	_create_match_chat_panel()
 	_create_ahha_moment_cutscene()
+	_skill_cut_in.pause_service = match_controller.gameplay_pause_service
+	add_child(_skill_cut_in)
+	match_controller.voice_presentation_requested.connect(_skill_cut_in.present)
 	_create_developer_console_panel()
 	_create_identity_mark_menu()
 	_create_match_clock_timer()
@@ -1574,12 +1580,14 @@ func _has_local_pending_choice_request() -> bool:
 
 ## 整局结束时结束过场动画；终局后不再有新的演出，残留的暂停令牌会让终局界面无法操作。
 func _on_match_finished_for_ahha_cutscene(_winner: String) -> void:
+	_skill_cut_in.stop()
 	if ahha_moment_cutscene != null and is_instance_valid(ahha_moment_cutscene):
 		ahha_moment_cutscene.stop_cutscene()
 
 
 ## 联机会话意外关闭时结束过场动画；随后不再有快照与表现事件，过场也永远等不到视频结束。
 func _on_lan_session_closed_for_ahha_cutscene(_message: String) -> void:
+	_skill_cut_in.stop()
 	if ahha_moment_cutscene != null and is_instance_valid(ahha_moment_cutscene):
 		ahha_moment_cutscene.stop_cutscene()
 
@@ -1766,6 +1774,7 @@ func _on_replay_presentation_step(presentation: Dictionary) -> void:
 	if presentation_kind == "activation":
 		_show_character_card_activation(int(presentation.get("player_id", -1)), str(presentation.get("name", "")), {"target_ids":presentation.get("target_ids", [])})
 	elif presentation_kind == "voice":
+		_skill_cut_in.present(presentation.get("data", {}) as Dictionary, true)
 		AudioService.play_voice_presentation(presentation.get("data", {}) as Dictionary)
 	elif presentation_kind == "card_presentation":
 		_on_card_presentation_requested(presentation.get("data", {}) as Dictionary)
@@ -1801,6 +1810,7 @@ func _on_replay_exit_requested() -> void:
 func _end_replay_session() -> void:
 	if not _replay_session_active:
 		return
+	_skill_cut_in.stop()
 	_replay_session_active = false
 	if _match_replay_playback_driver != null and is_instance_valid(_match_replay_playback_driver):
 		_match_replay_playback_driver.stop_playback()
@@ -4125,6 +4135,7 @@ func _on_restart_requested(player_count: int) -> bool:
 
 ## 清空上一局残留的全部本地表现与临时交互状态；普通重开与存档恢复开局共用本入口。
 func _reset_presentation_for_new_match() -> void:
+	_skill_cut_in.stop()
 	# 过场动画先于其它表现清理：它可能正持有对局暂停令牌，不释放会让新局一开始就停住。
 	if ahha_moment_cutscene != null and is_instance_valid(ahha_moment_cutscene):
 		ahha_moment_cutscene.stop_cutscene()
@@ -4279,6 +4290,7 @@ func _sync_match_menu_visibility() -> void:
 	var main_menu_visible: bool = main_menu.visible
 	# 主菜单可见是所有返回入口的最终界面边界；即使未来入口漏掉主动清理，也不能让终局模态继续覆盖主菜单。
 	if main_menu_visible:
+		_skill_cut_in.stop()
 		_hide_game_settlement_panel_for_main_menu()
 		# 选将遮罩同样属于“覆盖主菜单”的局内浮层：任何返回入口漏掉主动关闭时，这里也必须收起它。
 		# 车轮战抓将候选牌携带“我方选择”“对方选择”文本，只隐藏遮罩不清理候选会把这些文本永久留在屏幕上。

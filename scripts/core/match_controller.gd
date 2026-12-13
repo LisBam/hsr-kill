@@ -6513,6 +6513,11 @@ func request_skill_voice(player_id: int, skill_id: String) -> Dictionary:
 	return _skill_activation_service.play_audio(player_id, skill_id)
 
 
+## 切入与语音共用有序公开表现通道，素材是否存在由各端判断。
+func request_skill_cut_in(player_id: int, skill_id: String, skill_name: String) -> void:
+	_voice_event_service.request_skill_cut_in(player_id, skill_id, skill_name)
+
+
 ## 跨角色发动时由技能实例传入持有者，日志和目标线仍归 player_id。类似无名杀的 logSkill，供需要自己决定公开时机的技能使用。
 func log_skill(player_id: int, skill_id: String, context: Dictionary = {}, owner_player_id: int = -1) -> Dictionary:
 	return _skill_activation_service.present(player_id, skill_id, context, owner_player_id)
